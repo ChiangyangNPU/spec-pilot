@@ -1,0 +1,134 @@
+/**
+ * 只向宿主提交固定文档的正文及双版本。Markdown 预览使用文本节点，隔离不可信内容。
+ * @param {Function} bridge 桌面调用。
+ * @param {Function} published 发布成功后同步项目清单。
+ * @returns {object} 项目切换钩子和未保存保护。
+ */
+function initializeEditor(bridge, published) {
+  const panel = document.querySelector('#editor-panel')
+  const status = document.querySelector('#editor-status')
+  const text = document.querySelector('#srs')
+  const preview = document.querySelector('#srs-preview')
+  const history = document.querySelector('#revisions')
+  const original = document.querySelector('#srs-original')
+  const read = document.querySelector('#read-srs')
+  const save = document.querySelector('#save-draft')
+  const publish = document.querySelector('#publish-srs')
+  const template = document.querySelector('#srs-template')
+  let view
+
+  /** 大文档只预览开头，保留编辑区完整内容，避免构造过量节点。 */
+  function paint() {
+    preview.replaceChildren()
+    let table
+    const body = text.value.slice(0, 24000)
+    for (const line of body.split('\n').slice(0, 400)) {
+      if (/^\|.+\|$/.test(line.trim())) {
+        if (!table) {
+          table = document.createElement('table')
+          preview.append(table)
+        }
+        const row = table.insertRow()
+        for (const cell of line.trim().slice(1, -1).split('|').slice(0, 16)) row.insertCell().textContent = cell.trim()
+      } else {
+        table = null
+        const node = document.createElement(/^#+ /.test(line) ? 'h3' : 'p')
+        node.textContent = line.replace(/^#+ /, '')
+        preview.append(node)
+      }
+    }
+    if (body.length < text.value.length || body.split('\n').length > 400) preview.append('…预览已截断')
+  }
+
+  /** 记录未落盘输入，导航时保留同一个编辑控件。 */
+  function changed() {
+    view.dirty = true
+    status.textContent = '尚未保存 · 发布将写入项目需求文件'
+    paint()
+  }
+
+  /** 重新读取和切换目录前，确保用户知道将丢弃的内容。 */
+  function discard() {
+    return !view || (!view.busy && (!view.dirty || window.confirm('尚有未保存的需求内容，确认丢弃？')))
+  }
+
+  /** 一次只允许一项读取或保存。失败保留编辑内容，迟到结果不得进入新项目。 */
+  async function request(event) {
+    const current = view
+    const target = event?.currentTarget
+    if (!current || current.busy) return
+    if ((target === read || target === history) && !discard()) {
+      history.value = ''
+      return
+    }
+    const write = target === publish || target === save
+    if (target === publish && !window.confirm('将写入 docs/01-srs.md 并保存修订。已有审批需按新版本重新核对，确认发布？')) return
+    panel.inert = current.busy = true
+    status.textContent = '正在核对需求…'
+    try {
+      const selection = current.selection
+      if (target === history) {
+        const id = Number(history.value)
+        const value = id ? await bridge('requirement_revision', {selection, revision: id}) : current.data.text
+        if (view === current) {
+          text.value = value
+          changed()
+          history.value = ''
+        }
+        return
+      }
+      const edit = write ? {generation: current.data.generation, base: current.data.base, text: text.value, publish: target === publish} : null
+      const data = await bridge('requirement', {selection, edit})
+      if (view !== current) return
+      current.data = data
+      current.dirty = false
+      original.textContent = data.text
+      text.value = data.draft ?? data.text
+      history.replaceChildren(new Option('载入修订…', ''), new Option('磁盘原文', '0'))
+      for (const version of data.versions) history.add(new Option('修订 #' + version, version))
+      status.textContent = data.conflict ? '草稿的基线已变化，请展开磁盘原文手动合并。' :
+        target === publish ? '已发布 · ' + data.base.slice(0, 12) : data.draft != null ? '本机草稿 · 尚未发布' : '磁盘版本 · ' + data.base.slice(0, 12)
+      paint()
+      if (target === publish) published()
+    } catch (error) {
+      if (view === current) status.textContent = typeof error === 'string' ? error : '读写失败，请保留输入后刷新。'
+    } finally {
+      if (view === current) {
+        panel.inert = current.busy = false
+        for (const field of [save, publish, text, history, template]) field.disabled = !current.data
+      }
+    }
+  }
+
+  /** 模板只填入空编辑区，示例占位项要求用户补全后再确认。 */
+  function insert() {
+    if (text.value.trim()) {
+      status.textContent = '为避免覆盖，请先清空编辑区。'
+      return
+    }
+    text.value = '## 功能需求\n| FR-1 | 目标 | 行为 | AC-1 验收条件 |\n## 非功能需求\n| NFR-1 | 约束 | 阈值 | AC-2 验证方式 |\n## 待确认问题\n| 1 | 请补全需求并删除本行 | 未解决 | 待确认 |'
+    changed()
+    text.focus()
+  }
+
+  /** 延迟至首次访问编辑页再读取正文，首页选择只触发清单与运行摘要。 */
+  function enter() {
+    if (location.hash === '#editor' && view && !view.data) request()
+  }
+  /** 清空旧项目正文，包括隐藏的预览与版本列表。 */
+  function select(selection) {
+    view = selection == null ? null : {selection}
+    panel.hidden = !view
+    document.querySelector('#editor-empty').hidden = !!view
+    text.value = original.textContent = status.textContent = ''
+    preview.replaceChildren()
+    history.replaceChildren()
+    enter()
+  }
+  text.addEventListener('input', changed)
+  template.addEventListener('click', insert)
+  for (const button of [read, save, publish]) button.addEventListener('click', request)
+  history.addEventListener('change', request)
+  window.addEventListener('hashchange', enter)
+  return {select, discard}
+}

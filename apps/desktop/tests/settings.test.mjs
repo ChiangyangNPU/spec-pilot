@@ -101,6 +101,10 @@ function installDesktop(config = {}) {
       case 'preview_repair':
         return [{phase: 'Ready', failures: 0}, {phase: 'Tripped', failures: 5}]
       case 'forget_project': return true
+      case 'requirement_revision': return '旧版'
+      case 'requirement':
+        window.edit = args.edit
+        return {base: 'old', generation: args.edit ? 1 : 0, text: args.edit?.publish ? args.edit.text : '', draft: args.edit?.publish ? null : args.edit?.text, versions: [1]}
       case 'workflow': {
         const timeline = window.timeline
         if (args.request) {
@@ -724,3 +728,24 @@ test('run center pins policy and resets on project change', async function cente
 function sampleProject() {
   return {selection: 0, root: '/demo', git: 'absent', buildFiles: [], guidance: [], documents: [], missing: [], skipped: []}
 }
+
+/** 切换页面保留输入，保存草稿没有发布权限，发布与读取历史均只传固定字段。 */
+test('editor separates draft, history and explicit publish', async function editor(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#editor"]')
+  await page.fill('#srs', '## 需求\n<b>原文</b>')
+  await page.click('a[href="#center"]')
+  await page.click('a[href="#editor"]')
+  assert.equal(await page.locator('#srs-preview b').count(), 0)
+  assert.match(await page.textContent('#srs-preview'), /<b>/)
+  await page.click('#save-draft')
+  assert.equal(await page.evaluate(() => window.edit.publish), false)
+  page.once('dialog', dialog => dialog.accept())
+  await page.click('#publish-srs')
+  const edit = await page.evaluate(() => window.edit)
+  assert.deepEqual(edit, {text: '## 需求\n<b>原文</b>', publish: true, generation: 1, base: 'old'})
+  await page.selectOption('#revisions', '1')
+  await page.waitForFunction(() => document.querySelector('#srs').value === '旧版')
+  assert.match(await page.textContent('#srs-original'), /需求/)
+})

@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+specpilot-workspace = { path = "../specpilot-workspace" }
 specpilot-core = { path = "../specpilot-core" }
 sha2 = "0.10"
 rusqlite = { version = "0.44.0", features = ["bundled","backup"] }

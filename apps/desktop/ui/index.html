@@ -16,6 +16,7 @@
   <script src="runs.js" defer></script>
   <script src="home.js" defer></script>
   <script src="center.js" defer></script>
+  <script src="editor.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -28,6 +29,7 @@
       <div class="caption">项目</div>
       <a href="#home"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3Z"/></svg>项目首页</a>
       <a href="#center"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z M10 8l6 4-6 4z"/></svg>运行中心</a>
+      <a href="#editor"><svg viewBox="0 0 24 24"><path d="M4 19v-4L17 2l5 5L9 20H4z M14 5l5 5 M13 21h8"/></svg>需求编辑</a>
       <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
@@ -86,7 +88,7 @@
           <button type="button" id="refresh-flow">刷新</button>
         </div>
         <p id="center-status" role="status"></p>
-        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p>
+        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p><button type="button" class="jump" data-page="editor">编辑需求 →</button>
           <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
         </div>
         <div class="panel"><h2>运行时间线</h2>
@@ -94,6 +96,24 @@
           <div id="flow-events"></div>
           <button type="button" id="flow-more" hidden>更早事件</button>
         </div>
+      </div>
+    </section>
+    <section id="editor" class="workspace" hidden>
+      <p id="editor-empty">请先在项目首页打开本机目录。</p>
+      <div id="editor-panel" hidden>
+        <div class="tools">
+          <button type="button" id="publish-srs" class="primary">发布需求</button>
+          <button type="button" id="save-draft">保存本机草稿</button>
+          <button type="button" id="read-srs">重新读取</button>
+          <select id="revisions" aria-label="查看需求版本"></select>
+        </div>
+        <p id="editor-status" role="status"></p>
+        <div class="columns">
+          <div class="panel"><div class="tools"><h2>docs/01-srs.md</h2><button type="button" id="srs-template">插入模板</button></div>
+            <textarea spellcheck="false" id="srs" aria-label="需求 Markdown" placeholder="填写目标、功能、非功能需求及验收标准…"></textarea></div>
+          <div class="panel"><h2>内容预览</h2><div id="srs-preview"></div></div>
+        </div>
+        <details class="panel"><summary>比对磁盘原文</summary><pre id="srs-original"></pre></details>
       </div>
     </section>
     <form>

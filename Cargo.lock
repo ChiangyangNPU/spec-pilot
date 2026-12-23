@@ -3292,6 +3292,7 @@ dependencies = [
  "sha2",
  "specpilot-core",
  "specpilot-executor",
+ "specpilot-workspace",
  "tempfile",
 ]
 

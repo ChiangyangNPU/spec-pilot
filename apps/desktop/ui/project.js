@@ -14,6 +14,16 @@ function initializeProject(invoke) {
   const open = document.querySelector('#home-open')
   const hint = document.querySelector('#home-status')
   open.addEventListener('click', choose)
+  let selected
+  /** 发布成功后只更新已知的需求条目，其他清单保持上次预检结果。 */
+  function published() {
+    const name = '01-srs.md'
+    if (!selected) return
+    if (!selected.documents.includes(name)) selected.documents.push(name)
+    selected.missing = selected.missing.filter(file => file !== name)
+    render(selected)
+  }
+  const editor = initializeEditor(invoke, published)
   const selectCenter = initializeCenter(invoke)
   const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
@@ -29,6 +39,8 @@ function initializeProject(invoke) {
 
   /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
   function clear() {
+    selected = null
+    editor.select(null)
     display(null)
     hint.textContent = ''
     selectCenter(null)
@@ -47,8 +59,12 @@ function initializeProject(invoke) {
    */
   function render(snapshot) {
     display(snapshot)
-    selectCenter(snapshot.selection)
-    selectRuns(snapshot.selection)
+    if (selected !== snapshot) {
+      selected = snapshot
+      editor.select(snapshot.selection)
+      selectCenter(snapshot.selection)
+      selectRuns(snapshot.selection)
+    }
     const {root, git, buildFiles, guidance, changes, documents, missing, skipped: warnings} = snapshot
     const names = [...documents, ...missing].sort()
     path.textContent = root
@@ -78,7 +94,7 @@ function initializeProject(invoke) {
    * @returns {Promise<void>} 对话框和本次预检均已结束。
    */
   async function choose() {
-    if (button.disabled) return
+    if (button.disabled || !editor.discard()) return
     open.disabled = button.disabled = remove.disabled = true
     hint.textContent = '正在等待选择…'
     const previous = status.textContent
@@ -98,6 +114,10 @@ function initializeProject(invoke) {
 
   clear()
   button.addEventListener('click', choose)
-  remove.addEventListener('click', clear)
+  /** 清除预检也会撤销编辑授权。 */
+  function forget() {
+    if (editor.discard()) clear()
+  }
+  remove.addEventListener('click', forget)
   button.hidden = false
 }

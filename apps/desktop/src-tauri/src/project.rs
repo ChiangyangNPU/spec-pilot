@@ -252,3 +252,37 @@ pub(crate) async fn workflow(
     })
     .await
 }
+
+/// 手动读取、存草稿或发布固定需求文件，不接受路径。
+///
+/// # Errors
+/// 原文、草稿或项目代次已变化时要求重新比对。
+#[tauri::command]
+pub(crate) async fn requirement(
+    app: AppHandle,
+    selection: u32,
+    edit: Option<specpilot_storage::manuscript::Edit>,
+) -> Result<specpilot_storage::manuscript::Manuscript, String> {
+    with_project(app,selection,move |root,store|{
+        match edit {Some(change)=>store.edit(root,change),None=>store.manuscript(root)}
+        .map_err(|_|"无法读写需求，可能发生外部修改、草稿冲突、文件异常或超出 1 MiB。请保留输入并重新读取比对。".into())
+    }).await
+}
+
+/// 按当前项目内的修订号读取需求原文。
+///
+/// # Errors
+/// 旧项目、无效修订或损坏内容拒绝加载。
+#[tauri::command]
+pub(crate) async fn requirement_revision(
+    app: AppHandle,
+    selection: u32,
+    revision: i64,
+) -> Result<String, String> {
+    with_project(app, selection, move |_, store| {
+        store
+            .revision(revision)
+            .map_err(|_| "无法验证历史版本。".into())
+    })
+    .await
+}

@@ -45,3 +45,10 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #stage-line [aria-current]::before { content: '●'; }
 #flow-events details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; white-space: pre-wrap; }
 #flow-more { margin-top: 14px; }
+.workspace textarea, .workspace pre { background: var(--nav); color: var(--text); font: var(--sample)/1.65 ui-monospace, monospace; padding: 12px; border: 1px solid var(--line); border-radius: 9px; width: 100%; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace textarea { margin-top: 12px; min-height: 120px; }
+#srs { height: 48vh; }
+#srs-preview { max-height: 52vh; overflow: auto; }
+#srs-preview p { white-space: pre-wrap; font-size: var(--sample); }
+#srs-preview table { border-collapse: collapse; width: 100%; }
+#srs-preview td { border: 1px solid var(--line); padding: 5px; }

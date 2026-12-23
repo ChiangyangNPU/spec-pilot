@@ -83,7 +83,7 @@ function initializeCenter(bridge) {
       if (view === session) panel.inert = false
     }
   }
-  for (const button of panel.querySelectorAll('button')) button.addEventListener('click', update)
+  for (const button of panel.querySelectorAll('button:not([data-page])')) button.addEventListener('click', update)
 
   /** 重置页面与分页游标。选择号 0 也合法，不能用真假值判断。 */
   return function select(selection) {

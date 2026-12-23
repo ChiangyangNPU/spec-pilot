@@ -70,6 +70,60 @@ fn read(root: &Path, name: &str) -> io::Result<String> {
     Ok(text)
 }
 
+/// 读取需求基线。尚未建立时返回空串，其他失败不能当作新文件。
+///
+/// # Errors
+/// 非本地普通目录、链接、不可读和异常文件拒绝作为编辑基线。
+pub fn requirement(root: &Path) -> io::Result<String> {
+    if !root.is_absolute() || entry(root) != Entry::Directory {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    match entry(&root.join("docs")) {
+        Entry::Absent => Ok(String::new()),
+        Entry::Directory if entry(&root.join(FILES[1])) == Entry::Absent => Ok(String::new()),
+        Entry::Directory => read(root, FILES[1]),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+/// 只发布指定的需求文件。首次创建禁止覆盖，替换已有文件前再次比较完整基线。
+///
+/// # Errors
+/// 目录异常、原文变化、输入过大、同步和原子替换失败均返回错误。
+pub fn publish_requirement(root: &Path, previous: &str, body: &str) -> io::Result<()> {
+    use std::io::Write;
+    if body.trim().is_empty() || body.len() as u64 > LIMIT || requirement(root)? != previous {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let dir = root.join("docs");
+    if entry(&dir) == Entry::Absent {
+        fs::create_dir(&dir)?
+    }
+    if entry(&dir) != Entry::Directory {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let path = root.join(FILES[1]);
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(body.as_bytes())?;
+    if !previous.is_empty() {
+        let permissions = fs::symlink_metadata(&path)?.permissions();
+        if permissions.readonly() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        file.as_file().set_permissions(permissions)?;
+    }
+    file.as_file().sync_all()?;
+    if requirement(root)? != previous {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    if previous.is_empty() {
+        file.persist_noclobber(path)?;
+    } else {
+        file.persist(path)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

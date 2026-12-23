@@ -205,7 +205,7 @@ mod tests {
         let store = open();
         store
             .db
-            .execute_batch("DROP TABLE workflow; PRAGMA user_version=2;")
+            .execute_batch("DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
             .unwrap();
         drop(store);
         let mut store = open();
