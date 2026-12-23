@@ -3191,6 +3191,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "specpilot-executor"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "specpilot-workspace"
 version = "0.0.1"
 dependencies = [

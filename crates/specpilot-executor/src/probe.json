@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "executor": "single-line",
+  "input": "写周报\n发送给同事",
+  "timeout_ms": 8000
+}
