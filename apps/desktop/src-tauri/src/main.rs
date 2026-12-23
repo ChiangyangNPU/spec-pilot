@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 
 mod commands;
+mod environment;
 mod settings;
 mod updater;
 
@@ -21,6 +22,7 @@ fn main() {
             commands::save_settings,
             commands::set_appearance,
             commands::preview_strategy,
+            environment::inspect_environment,
             updater::update_info,
             updater::check_update,
             updater::install_update

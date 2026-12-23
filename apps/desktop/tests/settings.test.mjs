@@ -58,6 +58,7 @@ function installDesktop(config = {}) {
   window.disk = config.disk ?? null
   window.checks = 0
   window.installs = []
+  window.inspections = 0
 
   /**
    * 按命令模拟异步响应。首个请求可由测试主动释放，避免依赖机器执行速度。
@@ -67,6 +68,10 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'inspect_environment':
+        window.inspections++
+        if (window.inspections === 2) throw new Error('temporary failure')
+        return config.environment
       case 'update_info':
         return {version: '0.0.1', supported: true, restriction: config.restriction}
       case 'check_update':
@@ -405,4 +410,31 @@ test('development restrictions and check failures are visible', async t => {
   await offline.locator('#check-update').click()
   assert.match(await offline.locator('#update-status').textContent(), /检查网络/)
   assert.equal(await offline.locator('#check-update').isEnabled(), true)
+})
+
+/** 仅用户主动检查才读取环境。缺项和长路径按文本显示，失败后清空旧结果并允许重试。 */
+test('environment checks are local, explicit and recoverable', async t => {
+  const web = await open(t)
+  await web.locator('a[href="#environment"]').click()
+  await web.waitForSelector("#environment")
+  assert.equal(await web.locator('#inspect-environment').isVisible(), false)
+  const environment = {git: '/tools/' + 'long'.repeat(40) + '/<b>git</b>', codex: null, docker: null, storageWritable: false}
+  const page = await open(t, installDesktop, {environment})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.locator('a[href="#environment"]').click()
+  await page.waitForSelector("#environment")
+  assert.equal(await page.evaluate(() => window.inspections), 0)
+  assert.equal(await page.locator('#reset').isVisible(), false)
+  const button = page.locator('#inspect-environment')
+  await button.click()
+  assert.equal(await page.locator('#environment-list li').count(), 4)
+  assert.equal(await page.locator('#environment-list p').first().textContent(), environment.git)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  assert.deepEqual(await page.locator('#environment-list span').allTextContents(), ['已找到', '未找到', '未找到', '检查失败'])
+  await button.click()
+  assert.equal(await page.locator('#environment-list').isVisible(), false)
+  assert.match(await page.locator('#environment-status').textContent(), /重试/)
+  await button.click()
+  assert.equal(await page.locator('#environment-list').isVisible(), true)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
 })

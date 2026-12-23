@@ -109,7 +109,7 @@ function showSection() {
   current = document.querySelector(active.hash)
   document.querySelector('#heading').textContent = active.textContent
   document.querySelector('.preview').hidden = !['appearance', 'reading'].includes(current.id)
-  reset.hidden = current.id === 'about'
+  reset.hidden = !['appearance', 'reading', 'strategy'].includes(current.id)
   if (current.id === 'strategy') preview()
   else {
     ++previewId
@@ -202,6 +202,7 @@ async function initialize() {
   document.body.inert = false
   preferences.dark.addEventListener('change', systemAppearanceChanged)
   syncWindow(true)
+  initializeEnvironment(invoke)
   initializeUpdates(preferences)
 }
 
