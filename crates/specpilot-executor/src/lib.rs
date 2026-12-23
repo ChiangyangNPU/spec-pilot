@@ -3,16 +3,20 @@
 
 #![deny(missing_docs)]
 
+mod tree;
+pub mod workspace;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::File,
     io::{self, Read, Seek},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
+use tree::Tree;
+use workspace::{Permission, Plan};
 
 /// 仅当它是唯一用户参数时进入子进程，避免普通启动误执行。
 const PROBE_ARG: &str = "--specpilot-probe-v1";
@@ -117,26 +121,21 @@ fn classify(status: ExitStatus) -> Outcome {
     Outcome::WaitFailed
 }
 
-/// 对唯一的内置子进程请求停止并回收。若恰好自行结束，优先使用可观察的自然状态。
-fn stop(child: &mut Child, reason: Outcome) -> Outcome {
-    if child.kill().is_err() {
-        return match child.try_wait() {
-            Ok(Some(status)) => classify(status),
-            _ => Outcome::WaitFailed,
-        };
-    }
-    match child.wait() {
-        Ok(_) => reason,
-        Err(_) => Outcome::WaitFailed,
+/// 无法确认停止时保留异常状态，防止将结果当作已取消。
+fn stop(tree: &mut Tree, reason: Outcome) -> Outcome {
+    if tree.stop().is_ok() {
+        reason
+    } else {
+        Outcome::WaitFailed
     }
 }
 
 /// 等待已启动的子进程。自然结束优先于迟到的取消，异常时仍尝试回收。
-fn observe(child: &mut Child, cancel: &AtomicBool, timeout: Duration) -> Outcome {
+fn observe(child: &mut Tree, cancel: &AtomicBool, timeout: Duration) -> Outcome {
     let started = Instant::now();
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return classify(status),
+        match child.child.try_wait() {
+            Ok(Some(status)) => return stop(child, classify(status)),
             Err(_) => return stop(child, Outcome::WaitFailed),
             Ok(None) => {}
         }
@@ -169,17 +168,35 @@ fn launch(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> io::Result<(Outcome, Option<String>)> {
-    let work = tempfile::tempdir()?;
+    let work = Plan {
+        id: 1,
+        required: Permission::Local,
+        isolated: false,
+        inputs: vec![],
+    }
+    .authorize(Permission::Local)?
+    .prepare()?;
+    // 测试用例通过环境选择退出值，生产程序只传入编译时固定参数。
+    #[cfg(test)]
+    let fixture = command
+        .get_envs()
+        .find(|(k, _)| *k == "SPECPILOT_TEST_CHILD")
+        .and_then(|(_, v)| v.map(|s| s.to_owned()));
+    work.configure(command);
+    #[cfg(test)]
+    if let Some(value) = fixture {
+        command.env("SPECPILOT_TEST_CHILD", value);
+    }
     let stderr = tempfile::tempfile()?;
     if cancel.load(Ordering::Acquire) {
         return Ok((Outcome::Cancelled, None));
     }
-    let mut child = command
-        .current_dir(work.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr.try_clone()?)
-        .spawn()?;
+    let mut child = Tree::spawn(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(stderr.try_clone()?),
+    )?;
     let outcome = observe(&mut child, cancel, timeout);
     Ok((outcome, diagnostic(stderr)))
 }

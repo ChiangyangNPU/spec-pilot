@@ -58,7 +58,7 @@ fn handles_missing_executable_and_pre_cancel() {
 #[test]
 fn stops_and_reaps_child() {
     for (cancel, expected) in [(false, Outcome::TimedOut), (true, Outcome::Cancelled)] {
-        let mut child = fixture("slow").stdout(Stdio::null()).spawn().unwrap();
+        let mut child = Tree::spawn(fixture("slow").stdout(Stdio::null())).unwrap();
         assert_eq!(
             observe(
                 &mut child,
@@ -67,7 +67,7 @@ fn stops_and_reaps_child() {
             ),
             expected
         );
-        assert!(child.try_wait().unwrap().is_some());
+        assert!(child.child.try_wait().unwrap().is_some());
     }
 }
 
@@ -104,4 +104,47 @@ fn bounds_diagnostic() {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&[b'x'; 8192]).unwrap();
     assert_eq!(diagnostic(file).unwrap().len(), STDERR_LIMIT as usize);
+}
+/// 父进程创建迟延写文件的孙进程，收到就绪标记后终止全组，验证后续写入没有发生。
+#[test]
+fn descendants_stop_together() {
+    let exe = env::current_exe().unwrap();
+    let args = ["--exact", "tests::descendants_stop_together", "--nocapture"];
+    match env::var("TREE_ROLE").as_deref() {
+        Ok("writer") => {
+            std::fs::write("ready", "1").unwrap();
+            thread::sleep(Duration::from_millis(450));
+            std::fs::write("late", "1").unwrap();
+            return;
+        }
+        Ok("parent") => {
+            Command::new(exe)
+                .args(args)
+                .env("TREE_ROLE", "writer")
+                .status()
+                .unwrap();
+            return;
+        }
+        _ => {}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut tree = Tree::spawn(
+        Command::new(exe)
+            .args(args)
+            .current_dir(dir.path())
+            .env("TREE_ROLE", "parent")
+            .stdout(Stdio::null()),
+    )
+    .unwrap();
+    let start = Instant::now();
+    while !dir.path().join("ready").exists() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        observe(&mut tree, &AtomicBool::new(true), Duration::from_secs(5)),
+        Outcome::Cancelled
+    );
+    thread::sleep(Duration::from_millis(550));
+    assert!(!dir.path().join("late").exists());
 }
