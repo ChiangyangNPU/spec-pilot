@@ -88,8 +88,22 @@ pub(crate) struct Action {
     node: Node,
 }
 
+/// 人工新指引，目标运行和修复日志版本必须仍然匹配。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Guidance {
+    /// 所属项目运行。
+    run: i64,
+    /// 修复日志版本，与项目清单事件序号独立。
+    expected: u32,
+    /// 本次命令编号。
+    command: String,
+    /// 不含凭证的人工建议。
+    text: String,
+}
+
 /// 执行一次只读检查，不解释用户项目的脚本。
-fn check(root: &Path, node: Node) -> (ResultKind, String) {
+fn check(root: &Path, node: Node, blocked: bool) -> (ResultKind, String) {
     match node {
         Node::Inventory => match inspect(root) {
             Ok(r) => (
@@ -105,7 +119,10 @@ fn check(root: &Path, node: Node) -> (ResultKind, String) {
         Node::Contracts => {
             let docs = specpilot_workspace::documents(root);
             // 历史 Markdown 没有宿主签发的审批或执行记录，只能用于定位结构问题。
-            let report = docs.evaluate(&Default::default());
+            let report = docs.evaluate(&specpilot_workspace::Evidence {
+                blocked,
+                ..Default::default()
+            });
             if docs != specpilot_workspace::documents(root) {
                 return (
                     ResultKind::Failed,
@@ -131,6 +148,7 @@ pub(crate) async fn project_runs(
     app: AppHandle,
     selection: u32,
     action: Option<Action>,
+    guidance: Option<Guidance>,
     before: Option<i64>,
 ) -> Result<Snapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -149,12 +167,29 @@ pub(crate) async fn project_runs(
         }
         let mut store =
             ProjectStore::open(&base, root).map_err(|_| "运行记录不可用或被占用，请稍后重试。")?;
+        if let Some(g) = guidance {
+            if action.is_some() || before.is_some() {
+                return Err("指引需单独提交。".into());
+            }
+            store
+                .record_repair(
+                    g.run,
+                    &g.command,
+                    g.expected,
+                    &specpilot_core::repair::Change::Guide(g.text),
+                )
+                .map_err(|_| "指引为空、重复或版本已过期，请核对并刷新。")?;
+        }
         if let Some(a) = action {
             let key = store
                 .begin(a.node, &a.command, a.expected, a.retry)
                 .map_err(|_| "运行状态发生变化，请刷新记录。")?;
             if key.fresh {
-                let (result, detail) = check(root, a.node);
+                let blocked = !store
+                    .active_repairs()
+                    .map_err(|_| "修复记录无法验证。")?
+                    .is_empty();
+                let (result, detail) = check(root, a.node, blocked);
                 store
                     .finish(key, result, &detail)
                     .map_err(|_| "检查结果未保存，请重新打开记录。")?;

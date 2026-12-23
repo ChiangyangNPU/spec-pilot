@@ -13,7 +13,28 @@ function initializeRuns(invoke) {
   const contracts = panel.querySelector('#contracts')
   const start = panel.querySelector('#inventory')
   const labels = {running: '开始', finished: '检查结束', failed: '失败', interrupted: '中断', blocked: '阻塞'}
+  const repairs = panel.querySelector('#active-repairs')
   let current
+
+  /**
+   * 指导语单独提交。失败时保留用户输入，不对旧项目回写。
+   * @param {object} guidance 绑定运行、版本和命令编号的人工指导。
+   */
+  async function guide(guidance) {
+    const view = current
+    if (!view || view.busy) return
+    view.busy = true
+    for (const button of buttons) button.disabled = true
+    try {
+      const snapshot = await invoke('project_runs', {selection: view.selection, guidance})
+      if (current === view) show(snapshot, false)
+    } catch (error) {
+      if (current === view) status.textContent = typeof error === 'string' ? error : '指引保存失败。'
+    } finally {
+      view.busy = false
+      if (current === view) for (const button of buttons) button.disabled = false
+    }
+  }
 
   /**
    * 分页追加，不把项目文本解释为 HTML。首屏才允许更新可执行版本。
@@ -23,6 +44,7 @@ function initializeRuns(invoke) {
   function show(snapshot, append) {
     if (!append) {
       list.replaceChildren()
+      renderRepairs(repairs, snapshot.repairs ?? [], guide)
       current.version = snapshot.version
       current.latest = snapshot.events[0]
       retry.hidden = !['interrupted', 'failed'].includes(current.latest?.kind)
@@ -77,6 +99,7 @@ function initializeRuns(invoke) {
   return function select(selection) {
     if (current && selection == null) invoke('forget_project', {selection: current.selection}).catch(() => {})
     current = selection == null ? null : {selection}
+    repairs.replaceChildren()
     panel.hidden = !current
     list.replaceChildren()
     for (const button of buttons) button.disabled = false

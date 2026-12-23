@@ -96,11 +96,13 @@ function installDesktop(config = {}) {
         if (config.cancelError && window.cancelled.length === 1) throw '发送失败'
         if (config.pauseCancel) return new Promise(resolve => { window.finishCancel = resolve })
         return true
+      case 'preview_repair':
+        return [{phase: 'Ready', failures: 0}, {phase: 'Tripped', failures: 5}]
       case 'forget_project': return true
       case 'project_runs': {
         window.runCalls.push(args)
         const seq = args.action ? 4 : 2
-        return {version: seq, events: [{seq, run: 1, node: 'inventory', attempt: seq / 2, kind: args.action ? 'finished' : 'interrupted', at: 1, detail: '<b>记录</b>'}]}
+        return {version: seq, repairs: args.guidance ? [] : config.repairs, events: [{seq, run: 1, node: 'inventory', attempt: seq / 2, kind: args.action ? 'finished' : 'interrupted', at: 1, detail: '<b>记录</b>'}]}
       }
       case 'choose_project':
         window.projects.push(args)
@@ -634,4 +636,34 @@ test('project attempts are scoped and versioned', async function projectHistory(
   assert.deepEqual(Object.keys(inspected.action).sort(), ['command', 'expected', 'node', 'retry'])
   assert.equal(await page.locator('#project-runs li b').count(), 0)
   assert.match(await page.locator('#project-runs ol').textContent(), /检查结束/)
+})
+/** 演练只提交固定情景，活动缺陷需要单独的非空指引，项目历史按文本展示。 */
+test('repair rehearsal is isolated from real guidance', async function repairGuidance(t) {
+  const project = {selection: 5, root: '/test', git: 'absent', buildFiles: [], guidance: [], documents: [], missing: [], skipped: []}
+  const repairs = [{run: 8, rounds: ['<b>第五轮</b>'], state: {phase: 'Tripped', failed: ['TC-1'], version: 6, cycle: 1, failures: 5, unresolved: 0}}]
+  const page = await open(t, installDesktop, {project, repairs})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.click('a[href="#strategy"]')
+  await page.click('[data-scenario=budget]')
+  await page.waitForSelector('#repair-preview li')
+  assert.match(await page.locator('#repair-preview ol').textContent(), /已熔断/)
+  assert.deepEqual(await page.evaluate(() => window.runCalls), [])
+  await page.click('a[href="#project"]')
+  await page.click('#choose-project')
+  await page.click('#load-runs')
+  const button = page.locator('#active-repairs button')
+  await button.waitFor()
+  assert.equal(await page.locator('#active-repairs b').count(), 0)
+  await page.fill('#active-repairs textarea', '  ')
+  assert.equal(await button.isDisabled(), true)
+  await page.fill('#active-repairs textarea', '核对输入边界')
+  await button.click()
+  await page.waitForSelector('#active-repairs button', {state: 'hidden'})
+  const call = await page.evaluate(() => window.runCalls.at(-1))
+  assert.equal(call.guidance.expected, 6)
+  assert.equal(call.guidance.run, 8)
+  assert.equal(call.guidance.text, '核对输入边界')
+  assert.equal(call.action, undefined)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
 })

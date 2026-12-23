@@ -11,6 +11,7 @@
   <script src="environment.js" defer></script>
   <script src="probe.js" defer></script>
   <script src="codex.js" defer></script>
+  <script src="repair.js" defer></script>
   <script src="runs.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
@@ -71,7 +72,7 @@
       <section id="strategy" hidden>
         <fieldset>
           <legend>新运行的默认策略</legend>
-          <p>此处保存偏好并预览阶段出口。当前版本不会启动 Agent 或修改项目。</p>
+          <p>此处只保存偏好并预览阶段出口，不启动 Agent 或修改项目。</p>
           <label class="choice"><input type="radio" name="strategy" value="auto"><span><strong>自动流</strong><small>门禁通过后自动继续，保留需求确认和最终验收。</small></span></label>
           <label class="choice"><input type="radio" name="strategy" value="review"><span><strong>逐阶段审批</strong><small>设计和编码完成后分别等待人工放行。</small></span></label>
           <label class="choice"><input type="radio" name="strategy" value="step"><span><strong>手动单步</strong><small>完成当前节点后停下，由你选择下一步。</small></span></label>
@@ -79,6 +80,17 @@
         <div id="policy" hidden>
           <h2>各阶段通过门禁后</h2>
           <dl><dt>需求</dt><dd></dd><dt>设计</dt><dd></dd><dt>编码</dt><dd></dd><dt>测试</dt><dd></dd></dl>
+        </div>
+        <div id="repair-preview" hidden>
+          <h2>修复熔断演练</h2>
+          <p>选择情景查看每轮决定。演练使用内置样例，不会消耗项目修复次数。</p>
+          <div class="row">
+            <button type="button" data-scenario="budget">连续五轮失败</button>
+            <button type="button" data-scenario="repeated">重复根因</button>
+            <button type="button" data-scenario="blocked">环境阻塞</button>
+            <button type="button" data-scenario="resolved">回归通过</button>
+          </div>
+          <ol aria-live="polite"></ol>
         </div>
       </section>
       <section id="environment" hidden>
@@ -138,7 +150,7 @@
             <h2>项目运行记录</h2>
             <div class="row"><button type="button" id="load-runs">刷新记录</button><button type="button" id="inventory" hidden>检查清单</button><button type="button" id="contracts" hidden>核对阶段文档</button><button type="button" id="retry-node" hidden>重试上次检查</button></div>
             <p>核对将读取 00～06 和 README 正文，仅在本机分析。审批和测试证据缺失会阻塞门禁。</p>
-            <p role="status"></p><ol></ol><button type="button" id="older-events" hidden>加载更早事件</button>
+            <p role="status"></p><div id="active-repairs"></div><ol></ol><button type="button" id="older-events" hidden>加载更早事件</button>
           </div>
         </div>
         <p class="about-foot">选择目录时只核对文件清单。阶段检查需单独发起，不会更改工作树。</p>

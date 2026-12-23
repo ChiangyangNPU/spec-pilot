@@ -169,3 +169,12 @@ dialog p { margin-top: 12px; }
 #project-runs .row { flex-wrap: wrap; justify-content: flex-start; margin-top: 12px; }
 #project-runs ol { list-style: none; padding: 0; }
 #project-runs li { padding: 10px 0; border-top: 1px solid var(--line); white-space: pre-line; font-size: 13px; overflow-wrap: anywhere; }
+/* 演练和运行记录分开显示，长编号与中文指引在最窄窗口内换行。 */
+#repair-preview { margin-top: 26px; }
+#repair-preview .row { margin-top: 12px; flex-wrap: wrap; justify-content: flex-start; }
+#repair-preview ol { padding: 0; list-style: none; font-size: 13px; }
+#repair-preview li { padding: 6px 10px; border-left: 2px solid var(--line); }
+#repair-preview li:last-child { border-color: var(--accent); background: var(--soft); color: var(--accent); }
+#active-repairs > div { margin-top: 12px; padding: 12px; background: var(--nav); border-radius: 10px; overflow-wrap: anywhere; }
+#active-repairs p { white-space: pre-line; }
+#active-repairs textarea { display: block; width: 100%; min-height: 72px; margin: 12px 0; padding: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 6px; font: inherit; resize: vertical; }

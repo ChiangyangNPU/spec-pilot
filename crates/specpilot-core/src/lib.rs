@@ -4,6 +4,7 @@
 //! 这里不依赖窗口、语言环境、文件系统或具体的 Agent。
 
 #![deny(missing_docs)]
+pub mod repair;
 
 /// 通过门禁后，设计和编码两个中间阶段的推进方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

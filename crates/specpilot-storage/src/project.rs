@@ -80,6 +80,8 @@ pub struct Snapshot {
     pub version: i64,
     /// 最新事件在前的窗口。
     pub events: Vec<RunEvent>,
+    /// 活动修复的状态和历史摘要，独立版本由修复日志管理。
+    pub repairs: Vec<crate::repairs::ActiveRepair>,
 }
 
 /// 每个项目的本地运行存储，连接关闭后才释放锁。
@@ -148,8 +150,26 @@ impl ProjectStore {
                 tx.pragma_update(None, "application_id", APP)?;
                 tx.pragma_update(None, "user_version", 1)?;
             }
-            (APP, 1) => {}
+            (APP, 1) => {
+                // 独占锁仍在，读事务已固定 v1 视图。备份失败时不开始结构变更。
+                let backup = tempfile::Builder::new()
+                    .prefix("before-v2-")
+                    .tempdir_in(&dir)
+                    .map_err(|_| StoreError::Unavailable)?;
+                tx.backup(
+                    rusqlite::MAIN_DB,
+                    backup.path().join("runs.sqlite3"),
+                    None::<fn(rusqlite::backup::Progress)>,
+                )?;
+                let _ = backup.keep();
+            }
+            (APP, 2) => {}
             _ => return Err(StoreError::Unsupported),
+        }
+        // v1 只有节点历史。修复表和版本必须同时写入或同时回滚。
+        if version < 2 {
+            tx.execute_batch(include_str!("repairs.sql"))?;
+            tx.pragma_update(None, "user_version", 2)?;
         }
         let pending: Option<i64> = tx
             .query_row("SELECT id FROM attempts WHERE state='running'", [], |r| {
@@ -265,7 +285,11 @@ impl ProjectStore {
         let events = q
             .query_map([before.unwrap_or(i64::MAX)], read_event)?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Snapshot { version, events })
+        Ok(Snapshot {
+            version,
+            events,
+            repairs: self.active_repairs()?,
+        })
     }
 }
 

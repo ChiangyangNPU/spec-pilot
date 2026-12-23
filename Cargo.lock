@@ -3247,6 +3247,9 @@ dependencies = [
 [[package]]
 name = "specpilot-core"
 version = "0.0.1"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "specpilot-desktop"
@@ -3287,6 +3290,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "specpilot-core",
  "specpilot-executor",
  "tempfile",
 ]

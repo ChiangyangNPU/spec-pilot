@@ -3,6 +3,7 @@
 
 #![deny(missing_docs)]
 pub mod project;
+pub mod repairs;
 
 use rusqlite::{params, Connection};
 use serde::Serialize;

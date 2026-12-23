@@ -206,6 +206,7 @@ async function initialize() {
   initializeProbe(invoke)
   initializeCodex(invoke)
   initializeProject(invoke)
+  initializeRepairPreview(invoke)
   initializeUpdates(preferences)
 }
 

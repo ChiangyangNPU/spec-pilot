@@ -8,6 +8,7 @@ mod commands;
 mod environment;
 mod probe;
 mod project;
+mod repair;
 mod settings;
 mod updater;
 
@@ -33,6 +34,7 @@ fn main() {
             commands::save_settings,
             commands::set_appearance,
             commands::preview_strategy,
+            repair::preview_repair,
             environment::inspect_environment,
             codex::check_codex,
             codex::cancel_codex,

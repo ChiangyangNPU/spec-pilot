@@ -1,11 +1,12 @@
 //! 本地工作区的只读项目清单。
 //!
-//! 调用方负责获取用户选定的目录。仅查询固定名称的元数据，拒绝链接与特殊文件。
+//! 调用方负责获取用户选定的目录。预检仅查询元数据，独立的文档检查仅按白名单读取。
 //! 文件存在不代表内容有效，也不构成运行、写入、审批或恢复历史状态的依据。
 
 #![deny(missing_docs)]
 mod documents;
 pub use documents::documents;
+pub use specpilot_contracts::Evidence;
 
 use serde::Serialize;
 use std::{fs, io, path::Path};
