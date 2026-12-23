@@ -25,7 +25,8 @@ function initializeHome(bridge) {
     name.textContent = snapshot ? context.textContent : '打开你的研发项目'
     path.textContent = root || '选择一个本机目录，查看阶段文档和项目约束。新项目可以从空目录开始。'
     open.textContent = snapshot ? '切换项目' : '打开项目'
-    summary.hidden = !snapshot
+    summary.hidden = document.querySelector('#home-current').hidden = !snapshot
+    document.querySelector('#home-welcome').hidden = !!snapshot
     list.replaceChildren()
     if (!snapshot) return
     const {documents, missing, guidance, buildFiles, skipped} = snapshot

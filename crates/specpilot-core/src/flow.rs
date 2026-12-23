@@ -49,6 +49,15 @@ pub struct Flow {
     /// 正在执行的宿主任务名，仅作中断恢复标记。
     #[serde(default)]
     pub pending: String,
+    /// 当前候选的构建与验收证明，旧运行默认空。
+    #[serde(default)]
+    pub proof: Option<Proof>,
+    /// 当前冻结范围内的修复事件，恢复时重放领域状态机。
+    #[serde(default)]
+    pub repairs: Vec<crate::repair::Change>,
+    /// 首次失败源码摘要，未修改的重跑不能冒充修复。
+    #[serde(default)]
+    pub failed_source: String,
 }
 impl Flow {
     /// 按上一状态和下一个事件序号判定转换。非法动作返回空，不更改原状态。
@@ -65,6 +74,9 @@ impl Flow {
                 confirmed: String::new(),
                 frozen: String::new(),
                 pending: String::new(),
+                proof: None,
+                repairs: Vec::new(),
+                failed_source: String::new(),
             });
         }
         let mut next = previous?.clone();
@@ -109,4 +121,21 @@ impl Flow {
         }
         Self::transition(None, self.run, Control::Create(self.strategy))
     }
+}
+
+/// 运行服务取得的执行证据，未执行的计划不能通过空集合推断成功。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
+    /// 绑定完整原文和源码的版本。
+    pub revision: String,
+    /// 当前真实尝试引用。
+    pub execution: String,
+    /// 编译与单元测试退出码。
+    pub commands: std::collections::BTreeMap<String, i32>,
+    /// 审阅时明确确认已完成的编码任务。
+    pub tasks: std::collections::BTreeSet<String>,
+    /// 实际运行过的行为判据。
+    pub results: std::collections::BTreeMap<String, bool>,
+    /// 人工代码与非功能项核对意见。
+    pub review: String,
 }

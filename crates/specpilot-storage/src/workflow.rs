@@ -127,14 +127,52 @@ impl ProjectStore {
         flow: &Flow,
         detail: &str,
     ) -> Result<(), StoreError> {
+        self.record_with_archive(command, expected, fingerprint, flow, detail, None)
+    }
+
+    /// 验收时将交付正文与决定原子提交。普通事件不创建副本。
+    ///
+    /// # Errors
+    /// 任何一张表写入失败都回滚，不能单独留下交付状态。
+    pub(crate) fn record_with_archive(
+        &mut self,
+        command: &str,
+        expected: i64,
+        fingerprint: &str,
+        flow: &Flow,
+        detail: &str,
+        archive: Option<String>,
+    ) -> Result<(), StoreError> {
+        let tx = self.db.transaction()?;
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| StoreError::Unavailable)?
             .as_millis() as i64;
         let state = serde_json::to_string(flow).map_err(|_| StoreError::Unsupported)?;
-        if self.db.execute("INSERT INTO workflow SELECT ?,?,?,?,?,? WHERE (SELECT coalesce(max(seq),0) FROM workflow)=?",params![expected+1,command,fingerprint,at,state,detail,expected])?!=1{
-            return Err(StoreError::Busy)
+        // 由 SQL 在写入点再次比较最新序号，避免错误调用者基于历史快照提交。
+        let inserted = tx.execute(
+            "INSERT INTO workflow(seq,command,fingerprint,at_ms,state,detail)
+             SELECT ?,?,?,?,?,? WHERE (SELECT coalesce(max(seq),0) FROM workflow)=?",
+            params![
+                expected + 1,
+                command,
+                fingerprint,
+                at,
+                state,
+                detail,
+                expected
+            ],
+        )?;
+        if inserted != 1 {
+            return Err(StoreError::Busy);
         }
+        if let Some(files) = archive {
+            tx.execute(
+                "INSERT INTO deliveries(event,files) VALUES(?,?)",
+                params![expected + 1, files],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -205,7 +243,7 @@ mod tests {
         let store = open();
         store
             .db
-            .execute_batch("DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
+            .execute_batch("DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
             .unwrap();
         drop(store);
         let mut store = open();

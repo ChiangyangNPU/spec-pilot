@@ -81,11 +81,25 @@ function installDesktop(config = {}) {
         args.onStarted.onmessage(0)
         if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
         return new Promise(resolve => { window.codexDone = resolve })
+      case 'pipeline':
+        if (args.change) window.change = args.change
+        return {version: 4, run: 1, stage: 'Implementation', revision: window.change ? 'second' : 'first',
+          names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs'],
+          files: ['', '', '', '', '', '', '', '', window.change?.body ?? ''], editable: [5, 7, 8],
+          tasks: ['T1'], repair: {phase: 'Empty', failed: []}, behavior: true}
+      case 'run_pipeline':
+        window.review = args.review
+        args.onStarted.onmessage(0)
+        args.onText.onmessage('<b>命令</b>')
+        return new Promise((resolve, reject) => { window.cancelExecution = reject })
+      case 'cancel_pipeline':
+        if (args.id === 0) window.cancelExecution('已取消')
+        return true
       case 'agent_turn':
         args.onStarted.onmessage(0)
         window.stream = args.onText
         window.stream.onmessage('<b>回复</b>')
-        return new Promise(resolve => { window.codexDone = result => resolve(result.status) })
+        return new Promise(resolve => { window.codexDone = resolve })
       case 'cancel_codex':
         window.codex.push(args.id)
         window.codexDone({status: 'Cancelled'})
@@ -405,10 +419,10 @@ test('installation requires confirmation and surfaces progress and errors', asyn
   await page.locator('#check-update').click()
   assert.equal(await page.locator('#release-notes').textContent(), candidate.notes)
   await page.locator('#install-update').click()
-  await page.locator('dialog button[value=cancel]').click()
+  await page.locator('#update-confirm button[value=cancel]').click()
   assert.deepEqual(await page.evaluate(() => window.installs), [])
   await page.locator('#install-update').click()
-  await page.locator('dialog button[value=install]').click()
+  await page.locator('#update-confirm button[value=install]').click()
   await page.waitForSelector('#update-progress[value="35"]')
   assert.deepEqual(await page.evaluate(() => window.installs), ['0.0.2'])
   await page.evaluate(() => window.finishDownload())
@@ -425,7 +439,7 @@ test('failed preference writes block installation', async t => {
   await page.locator('[name=autoCheck]').check()
   await page.locator('#check-update').click()
   await page.locator('#install-update').click()
-  await page.locator('dialog button[value=install]').click()
+  await page.locator('#update-confirm button[value=install]').click()
   await page.locator('#update-status').filter({hasText: '尚未保存'}).waitFor()
   assert.deepEqual(await page.evaluate(() => window.installs), [])
   assert.equal(await page.locator('[name=autoCheck]').isEnabled(), true)
@@ -445,7 +459,7 @@ test('installation waits for saved settings and locks navigation until failure',
   await page.locator('#install-update').click()
   await page.keyboard.press('Meta+,')
   assert.equal(new URL(page.url()).hash, '#about')
-  await page.locator('dialog button[value=install]').click()
+  await page.locator('#update-confirm button[value=install]').click()
   await page.locator('#update-status').filter({hasText: '正在确认设置已保存'}).waitFor()
   assert.deepEqual(await page.evaluate(() => window.installs), [])
   assert.equal(await page.locator('[name=autoCheck]').isDisabled(), true)
@@ -749,8 +763,9 @@ test('editor separates draft, history and explicit publish', async function edit
   assert.match(await page.textContent('#srs-preview'), /<b>/)
   await page.click('#save-draft')
   assert.equal(await page.evaluate(() => window.edit.publish), false)
-  page.once('dialog', dialog => dialog.accept())
   await page.click('#publish-srs')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => window.edit?.publish)
   const edit = await page.evaluate(() => window.edit)
   assert.deepEqual(edit, {text: '## 需求\n<b>原文</b>', publish: true, generation: 1, base: 'old'})
   await page.selectOption('#revisions', '1')
@@ -766,8 +781,8 @@ test('approval sends only an explicit decision on a visible revision', async fun
   await page.click('#approve-stage')
   assert.match(await page.textContent('#review-status'), /填写/)
   await page.fill('#review-note', '核对环境')
-  page.once('dialog', dialog => dialog.accept())
   await page.click('#approve-stage')
+  await page.click('#decision button[value=accept]')
   await page.waitForSelector('#approve-stage:disabled')
   const vote = await page.evaluate(() => window.vote)
   assert.equal(vote.revision, 'abc')
@@ -797,4 +812,67 @@ test('agent streams plain text before cancellation and ignores late messages', a
   assert.equal(await page.textContent('#agent-output'), '<b>回复</b>')
   assert.deepEqual(await page.evaluate(() => window.codex), [0])
   assert.match(await page.textContent('#agent-status'), /Cancelled/)
+})
+
+/** 模板只能提交所见修订与明确核对的任务。造假的命令输出不解释为 HTML。 */
+test('pipeline binds review and streams host observations', async function pipeline(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.click('#pipe-start')
+  assert.match(await page.textContent('#pipe-status'), /逐项/)
+  await page.fill('#pipe-text', 'fn main() {}')
+  await page.click('#pipe-publish')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => window.change?.index === 8)
+  assert.deepEqual(await page.evaluate(() => window.change), {index: 8, revision: 'first', body: 'fn main() {}'})
+  await page.check('#pipe-tasks input')
+  await page.fill('#pipe-note', '核对实现与工时')
+  await page.click('#pipe-start')
+  await page.waitForSelector('#pipe-cancel')
+  assert.equal(await page.locator('#pipe-log b').count(), 0)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  const review = await page.evaluate(() => window.review)
+  assert.deepEqual(review, {revision: 'second', tasks: ['T1'], note: '核对实现与工时', cause: ''})
+  await page.click('#pipe-cancel')
+  await page.waitForSelector('#pipe-cancel', {state: 'hidden'})
+  assert.match(await page.textContent('#pipe-status'), /取消/)
+  assert.equal(await page.isDisabled('#home-open'), false)
+})
+
+/** 拒绝替换文件必须保留输入，不向原生层发送发布请求。 */
+test('pipeline preserves an unpublished change on dialog cancellation', async function preserve(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.fill('#pipe-text', '未发布')
+  await page.selectOption('#pipe-file', '7')
+  await page.click('#decision button[value=cancel]')
+  await page.waitForFunction(() => document.querySelector('#pipe-file').value === '8')
+  assert.equal(await page.inputValue('#pipe-text'), '未发布')
+  assert.equal(await page.evaluate(() => window.change), undefined)
+})
+
+/** 准备提示不会发送，已完成的模型文本只能进入草稿，不能直接发布。 */
+test('agent proposal stays unpublished until a user decision', async function proposal(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#editor"]')
+  await page.fill('#srs', '输出参数')
+  await page.click('#srs-compose')
+  await page.waitForSelector('#agent')
+  assert.match(await page.inputValue('#agent-input'), /输出参数/)
+  assert.equal(await page.evaluate(() => window.stream), undefined)
+  await page.click('#agent-send')
+  await page.evaluate(() => window.codexDone({status: 'Completed', version: '0.180.0'}))
+  await page.waitForSelector('#agent-output[data-completed=true]')
+  await page.click('a[href="#editor"]')
+  await page.click('#srs-insert')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.querySelector('#srs').value.includes('回复'))
+  assert.equal(await page.evaluate(() => window.edit), null)
+  assert.match(await page.textContent('#editor-status'), /尚未保存/)
 })

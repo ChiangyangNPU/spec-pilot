@@ -109,7 +109,12 @@ pub(crate) struct Guidance {
 }
 
 /// 执行一次只读检查，不解释用户项目的脚本。
-fn check(root: &Path, node: Node, blocked: bool) -> (ResultKind, String) {
+fn check(
+    root: &Path,
+    node: Node,
+    blocked: bool,
+    flow: Option<&specpilot_core::flow::Flow>,
+) -> (ResultKind, String) {
     match node {
         Node::Inventory => match inspect(root) {
             Ok(r) => (
@@ -124,12 +129,16 @@ fn check(root: &Path, node: Node, blocked: bool) -> (ResultKind, String) {
         },
         Node::Contracts => {
             let docs = specpilot_workspace::documents(root);
-            // 历史 Markdown 没有宿主签发的审批或执行记录，只能用于定位结构问题。
-            let report = docs.evaluate(&specpilot_workspace::Evidence {
-                blocked,
-                ..Default::default()
-            });
-            if docs != specpilot_workspace::documents(root) {
+            // 只有运行服务留存且仍匹配的证据才可用于预检。仅有 Markdown 时仍然阻塞。
+            let source = specpilot_workspace::artifact(root, 8).unwrap_or_default();
+            let mut facts = flow
+                .map(|f| specpilot_storage::approval::verified(f, &docs, &source))
+                .unwrap_or_default();
+            facts.blocked = blocked;
+            let report = docs.evaluate(&facts);
+            if docs != specpilot_workspace::documents(root)
+                || source != specpilot_workspace::artifact(root, 8).unwrap_or_default()
+            {
                 return (
                     ResultKind::Failed,
                     "文档在检查期间发生变化，请重新核对。".into(),
@@ -198,7 +207,8 @@ pub(crate) async fn project_runs(
                     .active_repairs()
                     .map_err(|_| "修复记录无法验证。")?
                     .is_empty();
-                let (result, detail) = check(root, a.node, blocked);
+                let flow = store.head().map_err(|_| "无法核对研发运行。")?.1;
+                let (result, detail) = check(root, a.node, blocked, flow.as_ref());
                 store
                     .finish(key, result, &detail)
                     .map_err(|_| "检查结果未保存，请重新打开记录。")?;
@@ -212,7 +222,7 @@ pub(crate) async fn project_runs(
     .map_err(|_| "项目检查已中断。".to_string())?
 }
 
-/// 对已选择目录执行短事务，持有代次锁，避免切换后仍向原目录提交。
+/// 在后台对已选择目录执行一次项目操作，持有代次锁，避免切换后仍向原目录提交。
 ///
 /// # Errors
 /// 选择已撤销、目录被替换、存储忙或后台线程退出时拒绝。
@@ -313,6 +323,20 @@ pub(crate) async fn checkpoint(
         store
             .checkpoint(root, vote)
             .map_err(|_| "检查点已变化、意见无效或门禁未通过，请刷新核对。".into())
+    })
+    .await
+}
+
+/// 查看项目历史验收时的固定原文，不读取当前工作树代替副本。
+///
+/// # Errors
+/// 事件不存在或签收摘要不匹配时拒绝显示。
+#[tauri::command]
+pub(crate) async fn delivery(app: AppHandle, selection: u32, event: i64) -> Result<String, String> {
+    with_project(app, selection, move |_, store| {
+        store
+            .delivery(event)
+            .map_err(|_| "交付副本缺失或摘要不符。".into())
     })
     .await
 }

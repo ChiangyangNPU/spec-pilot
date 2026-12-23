@@ -2,6 +2,24 @@
  * 设置窗口控制器。表单只更新偏好模型，原生外观、持久化与策略预览各自处理异步结果。
  * 文件读写和阶段判定分别留给偏好模块与 Rust 内核。
  */
+/**
+ * 使用同一文档内的模态框，兼容未提供浏览器 confirm 的 WebView。
+ * @param {string} message 仅用文本显示本次决定及影响。
+ * @returns {Promise<boolean>} 仅主动按确认时返回真，Esc 和重入一律取消。
+ */
+async function confirmAction(message) {
+  const dialog = document.querySelector('#decision')
+  if (dialog.open) return false
+  document.querySelector('#decision-text').textContent = message
+  dialog.returnValue = ''
+  /** 在对话框关闭后读取明确的按钮值。 */
+  function wait(resolve) {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), {once: true})
+  }
+  dialog.showModal()
+  return new Promise(wait)
+}
+
 const {state, defaults, save, invoke} = preferences
 const form = document.querySelector('form')
 const notice = document.querySelector('#notice')

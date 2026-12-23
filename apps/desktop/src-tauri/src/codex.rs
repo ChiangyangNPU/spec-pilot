@@ -52,7 +52,7 @@ pub(crate) async fn agent_turn(
     prompt: String,
     on_started: Channel<u32>,
     on_text: Channel<String>,
-) -> Result<String, String> {
+) -> Result<CodexReport, String> {
     use tauri::Manager;
     if prompt.trim().is_empty() || prompt.len() > 8192 || prompt.contains('\0') {
         return Err("请输入 1 至 8192 字节的任务。".into());
@@ -76,15 +76,19 @@ pub(crate) async fn agent_turn(
         return Err("已放弃发送。".into());
     }
     crate::project::with_project(app, selection, move |_, store| {
-        store.operation(ticket, "Codex", move |_| {
+        let mut report = None;
+        store.operation(ticket, "Codex", |_| {
             on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
             let result = cli
                 .stream(u64::from(run.id) + 1, prompt, &run.cancelled, |text| {
                     on_text.send(text.to_owned()).is_ok()
                 })
                 .map_err(String::from)?;
-            Ok(format!("Codex {} · {:?}", result.version, result.status))
-        })
+            let summary = format!("Codex {} · {:?}", result.version, result.status);
+            report = Some(result);
+            Ok(summary)
+        })?;
+        report.ok_or("缺少终态。".into())
     })
     .await
 }

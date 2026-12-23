@@ -250,3 +250,23 @@ impl Documents {
         report
     }
 }
+
+/// 复用契约表格解析，避免执行器错误读取围栏中的示例。
+impl Documents {
+    /// 返回需要人工核对的编码任务集合。验证任务由后续节点承担。
+    pub fn coding_tasks(&self) -> BTreeSet<String> {
+        rows(&self.0[3])
+            .iter()
+            .filter(|r| rules::task_id(r.get(0)) && !r.get(1).starts_with("验证"))
+            .map(|r| r.get(0).to_owned())
+            .collect()
+    }
+    /// 提取正式用例的七个单元格，结构和引用仍须经过 G3。
+    pub fn plan_rows(&self) -> Vec<Vec<String>> {
+        rows(&self.0[4])
+            .into_iter()
+            .filter(|r| r.get(0).starts_with("TC-"))
+            .map(|r| r.cells)
+            .collect()
+    }
+}

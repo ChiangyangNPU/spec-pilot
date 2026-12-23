@@ -56,3 +56,15 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #review-issues { white-space: pre-wrap; color: var(--remove); }
 #review-note { min-height: 76px; }
 #agent-output { min-height: 140px; max-height: 40vh; overflow: auto; }
+#home li[aria-current] { color: var(--accent); font-weight: 700; }
+#home li[aria-current] b { background: var(--accent); color: var(--bg); }
+#flow-events pre { max-height: 48vh; overflow: auto; }
+#pipe-file { max-width: 100%; }
+#pipe-title + p, #pipe-repair, #pipe-tasks { margin: 12px 0; }
+#pipe-log { max-height: 330px; overflow: auto; }
+#pipe-note { min-height: 72px; }
+#pipe-cause { background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 7px; border-radius: 8px; }
+#pipe-cancel { margin-top: 16px; }
+.intro { padding-left: 20px; line-height: 1.9; }
+.intro li { margin-bottom: 10px; }
+.intro li::marker { color: var(--accent); font-weight: 700; }

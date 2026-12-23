@@ -19,6 +19,7 @@
   <script src="editor.js" defer></script>
   <script src="approval.js" defer></script>
   <script src="agent.js" defer></script>
+  <script src="pipeline.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -34,6 +35,7 @@
       <a href="#editor"><svg viewBox="0 0 24 24"><path d="M4 19v-4L17 2l5 5L9 20H4z M14 5l5 5 M13 21h8"/></svg>需求编辑</a>
       <a href="#review"><svg viewBox="0 0 24 24"><path d="M8 4h-4v17h16V4h-4 M8 2h8v5H8z M8 14l3 3 5-6"/></svg>阶段审批</a>
       <a href="#agent"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4"/></svg>Agent 输出</a>
+      <a href="#pipeline"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3z M14 13h7v6h-7z M10 8h7v5 M6 11v5h8"/></svg>研发流水线</a>
       <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
@@ -68,6 +70,15 @@
       <p id="home-status" role="status"></p>
       <ol class="route" aria-label="研发阶段"><li><b>01</b>需求</li><li><b>02</b>设计</li><li><b>03</b>编码</li><li><b>04</b>测试</li></ol>
       <div class="columns">
+        <div id="home-welcome" class="panel">
+          <h2>首次运行</h2>
+          <ol class="intro">
+            <li>打开项目，在运行中心创建研发运行。</li>
+            <li>发布需求，核对设计和用例后冻结版本。</li>
+            <li>运行单文件 Rust CLI 模板，查看真实测试结果并验收。</li>
+          </ol>
+          <p>已有其他类型的项目也可以预检和编辑需求。</p>
+        </div>
         <div id="home-summary" class="panel" hidden>
           <div class="tools"><h2>阶段文档</h2><span id="home-total" class="badge"></span></div>
           <p id="home-action"></p>
@@ -76,7 +87,7 @@
           <button type="button" class="jump" data-page="project">查看项目预检 →</button>
         </div>
         <div>
-          <div class="panel"><h2>研发运行</h2><p id="home-flow"></p><button type="button" class="jump" data-page="center">进入运行中心 →</button></div>
+          <div id="home-current" class="panel" hidden><h2>研发运行</h2><p id="home-flow"></p><button type="button" class="jump" data-page="center">进入运行中心 →</button></div>
           <div class="panel"><h2>开发环境</h2><p>检查 Git、构建工具和 Agent CLI 的可用性。</p><button type="button" class="jump" data-page="environment">检查环境 →</button></div>
           <div class="panel"><h2>运行策略</h2><p>选择阶段间的推进方式。需求确认与最终验收始终由你决定。</p><button type="button" class="jump" data-page="strategy">设置默认策略 →</button></div>
         </div>
@@ -92,7 +103,7 @@
           <button type="button" id="refresh-flow">刷新</button>
         </div>
         <p id="center-status" role="status"></p>
-        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p><button type="button" class="jump" data-page="editor">编辑需求 →</button> <button type="button" class="jump" data-page="review">查看审批 →</button> <button type="button" class="jump" data-page="agent">Agent 输出 →</button>
+        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p><button type="button" class="jump" data-page="editor">编辑需求 →</button> <button type="button" class="jump" data-page="review">查看审批 →</button> <button type="button" class="jump" data-page="agent">Agent 输出 →</button> <button type="button" class="jump" data-page="pipeline">研发流水线 →</button>
           <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
         </div>
         <div class="panel"><h2>运行时间线</h2>
@@ -108,6 +119,8 @@
         <div class="tools">
           <button type="button" id="publish-srs" class="primary">发布需求</button>
           <button type="button" id="save-draft">保存本机草稿</button>
+          <button type="button" id="srs-compose">准备 Agent 任务</button>
+          <button type="button" id="srs-insert">载入回复</button>
           <button type="button" id="read-srs">重新读取</button>
           <select id="revisions" aria-label="查看需求版本"></select>
         </div>
@@ -121,7 +134,7 @@
       </div>
     </section>
     <section id="review" class="workspace" hidden>
-      <div class="tools"><button type="button" id="review-refresh">重新核对</button><button type="button" class="jump" data-page="center">运行中心 →</button></div>
+      <div class="tools"><button type="button" id="review-refresh">重新核对</button><button type="button" class="jump" data-page="pipeline">研发流水线 →</button><button type="button" class="jump" data-page="center">运行中心 →</button></div>
       <p id="review-status" role="status">请先打开项目并创建运行。</p>
       <div id="review-body" hidden>
         <div class="panel"><h2 id="review-title"></h2><p id="review-version"></p>
@@ -151,6 +164,41 @@
         <pre id="agent-output" tabindex="0" role="log" aria-label="Agent 输出"></pre>
         <p>回复仅保留在本窗口。切换运行或项目时清除。</p>
       </div>
+    </section>
+    <section id="pipeline" class="workspace" hidden>
+      <div class="tools">
+        <button type="button" id="pipe-refresh">刷新材料</button>
+        <button type="button" class="jump" data-page="center">运行中心 →</button>
+        <button type="button" class="jump" data-page="editor">需求编辑 →</button>
+        <button type="button" class="jump" data-page="review">阶段审批 →</button>
+      </div>
+      <p id="pipe-status" role="status">打开项目并创建运行后，可使用单文件 Rust CLI 模板。</p>
+      <div id="pipe-body" hidden>
+        <div class="panel">
+          <h2 id="pipe-title"></h2><p id="pipe-next"></p>
+          <p id="pipe-repair"></p>
+          <div class="tools"><select id="pipe-file" aria-label="阶段文件"></select>
+            <button type="button" id="pipe-publish">发布文件</button>
+            <button type="button" id="pipe-compose">准备 Agent 任务</button>
+            <button type="button" id="pipe-insert">载入回复</button>
+          </div>
+          <p id="pipe-help"></p>
+          <textarea id="pipe-text" aria-label="阶段文件内容" rows="10" spellcheck="false"></textarea>
+        </div>
+        <div id="pipe-checks" class="panel" hidden>
+          <h2>本机执行 · Rust 2021</h2>
+          <p>仅支持标准库单文件程序。请审阅源码、任务、工时与非功能要求。执行具备当前用户权限，只运行可信代码。</p>
+          <div id="pipe-tasks" class="tools"></div>
+          <input id="pipe-cause" type="text" maxlength="120" placeholder="修复根因编号" aria-label="修复根因编号" hidden>
+          <textarea id="pipe-note" rows="2" maxlength="500" placeholder="填写技术审阅意见，暂停时填写新的修复指引" aria-label="技术审阅意见"></textarea>
+          <div class="tools">
+            <button type="button" id="pipe-start" class="primary">授权执行</button>
+            <button type="button" id="pipe-guide" hidden>提交新指引</button>
+          </div>
+        </div>
+      </div>
+      <button type="button" id="pipe-cancel" hidden>取消执行</button>
+      <pre id="pipe-log" role="log" aria-label="真实命令输出" hidden></pre>
     </section>
     <form>
       <section id="appearance" hidden>
@@ -309,6 +357,10 @@
       </div>
     </section>
   </main>
+  <dialog id="decision" aria-labelledby="decision-title">
+    <h2 id="decision-title">确认操作</h2><p id="decision-text"></p>
+    <form method="dialog"><button value="cancel" autofocus>取消</button><button class="primary" value="accept">确认</button></form>
+  </dialog>
   <dialog id="update-confirm" aria-labelledby="confirm-heading">
     <h2 id="confirm-heading">确认安装更新</h2>
     <p id="confirm-message"></p>

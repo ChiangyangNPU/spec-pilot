@@ -18,6 +18,7 @@ function initializeAgent(bridge, refresh) {
   function lock(busy) {
     for (const button of document.querySelectorAll('#choose-project,#home-open,#clear-project')) button.disabled = busy
     document.querySelector('#center-panel').inert = busy
+    document.querySelector('#pipeline').inert = busy
     prompt.disabled = busy
     send.disabled = busy || current?.flow?.status !== 'Active'
     stop.hidden = true
@@ -50,11 +51,16 @@ function initializeAgent(bridge, refresh) {
       if (follow) output.scrollTop = output.scrollHeight
     }
     lock(true)
+    output.dataset.completed = 'false'
     output.replaceChildren()
     status.textContent = '请在系统窗口核对发送内容。'
     try {
       const result = await bridge('agent_turn', {selection: current.selection, ticket, prompt: prompt.value, onStarted, onText})
-      if (active === request) status.textContent = result
+      if (active === request) {
+        output.dataset.completed = String(result.status === 'Completed')
+        const label = {Completed: '任务完成', Cancelled: '已取消', Failed: '任务失败', Denied: '请求被拒绝'}
+        status.textContent = (label[result.status] || '会话未完成') + ' · ' + result.status
+      }
     } catch (error) {
       if (active === request) status.textContent = typeof error === 'string' ? error : '任务中断，请检查运行时间线。'
     } finally {
@@ -96,4 +102,35 @@ function initializeAgent(bridge, refresh) {
     send.disabled = !!active || flow?.status !== 'Active'
     title.textContent = flow?.status === 'Active' ? '当前运行 #' + flow.run : '请在运行中心创建或恢复运行。'
   }
+}
+
+/**
+ * 准备一份可在发送前编辑的任务。未激活运行或拒绝覆盖时不修改原输入。
+ * @param {string} prompt 希望用户核对的文本。
+ * @param {HTMLElement} status 来源页面的反馈区域。
+ */
+async function prepareAgent(prompt, status) {
+  const input = document.querySelector('#agent-input')
+  if (document.querySelector('#agent-send').disabled || document.querySelector('#agent').inert) {
+    status.textContent = '请先在运行中心创建或恢复运行，等待已有任务结束。'
+    return
+  }
+  if (input.value && !(await confirmAction('替换 Agent 页已有的任务输入？'))) return
+  input.value = prompt
+  location.hash = 'agent'
+}
+
+/**
+ * 取得本次运行的已完成文本。调用方只允许将返回值填入未发布编辑区。
+ * @param {HTMLElement} status 来源页面的反馈区域。
+ * @returns {Promise<string|null>} 确认采用时返回原始回复。
+ */
+async function agentCandidate(status) {
+  const output = document.querySelector('#agent-output')
+  if (!output.textContent || output.dataset.completed !== 'true') {
+    status.textContent = '请先完成一个 Agent 文本任务。'
+    return null
+  }
+  const value = output.textContent
+  return await confirmAction('载入同一运行最近的完整回复作为候选？请核对目标文件和正文后另行发布。') ? value : null
 }

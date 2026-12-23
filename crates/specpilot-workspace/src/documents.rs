@@ -1,4 +1,4 @@
-//! 只读契约材料。只按编译时白名单读取，拒绝链接、特殊文件和过大输入。
+//! 读写白名单内的契约材料。只按编译时白名单读取，拒绝链接、特殊文件和过大输入。
 use crate::{entry, Entry};
 use specpilot_contracts::{Documents, FILES};
 use std::{
@@ -75,13 +75,26 @@ fn read(root: &Path, name: &str) -> io::Result<String> {
 /// # Errors
 /// 非本地普通目录、链接、不可读和异常文件拒绝作为编辑基线。
 pub fn requirement(root: &Path) -> io::Result<String> {
+    artifact(root, 1)
+}
+
+/// 只按白名单编号解析文件。8 表示模板唯一源码，其他编号对应文档契约。
+///
+/// # Errors
+/// 未知编号、危险入口或不完整文件一律拒绝。
+pub fn artifact(root: &Path, index: usize) -> io::Result<String> {
+    let name = artifact_name(index)?;
     if !root.is_absolute() || entry(root) != Entry::Directory {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    match entry(&root.join("docs")) {
+    match entry(
+        root.join(name)
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?,
+    ) {
         Entry::Absent => Ok(String::new()),
-        Entry::Directory if entry(&root.join(FILES[1])) == Entry::Absent => Ok(String::new()),
-        Entry::Directory => read(root, FILES[1]),
+        Entry::Directory if entry(&root.join(name)) == Entry::Absent => Ok(String::new()),
+        Entry::Directory => read(root, name),
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
 }
@@ -91,18 +104,42 @@ pub fn requirement(root: &Path) -> io::Result<String> {
 /// # Errors
 /// 目录异常、原文变化、输入过大、同步和原子替换失败均返回错误。
 pub fn publish_requirement(root: &Path, previous: &str, body: &str) -> io::Result<()> {
+    publish(root, 1, previous, body)
+}
+
+/// 编译时固定的文件映射，不解析前端路径。
+///
+/// # Errors
+/// 不在模板内的编号没有可写目标。
+fn artifact_name(index: usize) -> io::Result<&'static str> {
+    if index == 8 {
+        return Ok("src/main.rs");
+    }
+    FILES
+        .get(index)
+        .copied()
+        .ok_or(io::ErrorKind::InvalidInput.into())
+}
+
+/// 将指定编号的文本发布到受控的项目入口，用户意图在上层按阶段检查。
+///
+/// # Errors
+/// 原文变化、权限、目录或原子替换失败均拒绝。
+pub fn publish(root: &Path, index: usize, previous: &str, body: &str) -> io::Result<()> {
+    let name = artifact_name(index)?;
     use std::io::Write;
-    if body.trim().is_empty() || body.len() as u64 > LIMIT || requirement(root)? != previous {
+    if body.trim().is_empty() || body.len() as u64 > LIMIT || artifact(root, index)? != previous {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let dir = root.join("docs");
-    if entry(&dir) == Entry::Absent {
-        fs::create_dir(&dir)?
+    let path = root.join(name);
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if entry(dir) == Entry::Absent {
+        fs::create_dir(dir)?
     }
-    if entry(&dir) != Entry::Directory {
+    if entry(dir) != Entry::Directory {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let path = root.join(FILES[1]);
+
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(body.as_bytes())?;
     if !previous.is_empty() {
@@ -113,7 +150,7 @@ pub fn publish_requirement(root: &Path, previous: &str, body: &str) -> io::Resul
         file.as_file().set_permissions(permissions)?;
     }
     file.as_file().sync_all()?;
-    if requirement(root)? != previous {
+    if artifact(root, index)? != previous {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     if previous.is_empty() {

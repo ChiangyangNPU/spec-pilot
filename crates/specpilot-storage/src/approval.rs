@@ -1,11 +1,12 @@
 //! 按阶段绑定输入。审批命令与读取使用相同核对逻辑，前端不能提交通过结果。
+use crate::pipeline::candidate;
 use crate::{manuscript::digest, project::ProjectStore, StoreError};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     flow::{Flow, Life},
     stage_exit, Decision, Stage,
 };
-use specpilot_workspace::{documents, Documents, Evidence, FILES};
+use specpilot_workspace::{artifact, documents, CaseResult, Documents, Evidence, FILES};
 use std::path::Path;
 
 /// 人工意图，不能指定操作者、出口或通过的规则。
@@ -46,7 +47,7 @@ pub struct Checkpoint {
 /// 固定按文件位置编码，避免简单拼接使两个输入集合混淆。
 pub(crate) fn freeze(docs: &Documents) -> String {
     let mut defined = Documents::default();
-    defined.0[1..=4].clone_from_slice(&docs.0[1..=4]);
+    defined.0[..=4].clone_from_slice(&docs.0[..=4]);
     defined.revision()
 }
 
@@ -66,15 +67,47 @@ pub(crate) fn evidence(flow: &Flow, docs: &Documents) -> Evidence {
     e
 }
 
+/// 读取与当前正式文档和实际源码匹配的运行证据，供预检与审批共用。
+pub fn verified(flow: &Flow, docs: &Documents, source: &str) -> Evidence {
+    let mut e = evidence(flow, docs);
+    let input = candidate(docs, source);
+    // 只接纳本次运行已签发且仍与源码和文档逐字一致的证明。
+    if let Some(proof) = flow.proof.as_ref().filter(|p| {
+        p.revision == input
+            && !source.is_empty()
+            && !p.review.trim().is_empty()
+            && !e.frozen.is_empty()
+    }) {
+        e.code = proof.revision.clone();
+        e.completed = proof.tasks.clone();
+        e.required = ["build", "compile-tests", "unit"].map(String::from).into();
+        e.commands = proof.commands.clone();
+        for (name, passed) in &proof.results {
+            e.results.insert(
+                name.clone(),
+                CaseResult {
+                    passed: *passed,
+                    execution: proof.execution.clone(),
+                },
+            );
+        }
+        if !proof.results.is_empty() {
+            e.reconciliation = proof.execution.clone();
+        }
+    }
+    e
+}
+
 /// 只排除本次即将由人工产生的证据。缺少上游或真实执行记录始终阻止审批。
-fn inspect(flow: &Flow, version: i64, docs: &Documents) -> Checkpoint {
-    let e = evidence(flow, docs);
+fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &str) -> Checkpoint {
+    let input = candidate(docs, source);
+    let e = verified(flow, docs, source);
     let report = docs.evaluate(&e);
     let (gate, revision, files) = match flow.stage {
         Stage::Requirements => (1, digest(&docs.0[1]), 1..=1),
-        Stage::Design => (3, freeze(docs), 1..=4),
-        Stage::Implementation => (4, docs.revision(), 0..=7),
-        Stage::Test => (6, docs.revision(), 0..=7),
+        Stage::Design => (3, freeze(docs), 0..=4),
+        Stage::Implementation => (4, input, 0..=7),
+        Stage::Test => (6, input, 0..=7),
     };
     let mut issues = Vec::new();
     for i in &report.issues {
@@ -89,6 +122,14 @@ fn inspect(flow: &Flow, version: i64, docs: &Documents) -> Checkpoint {
             ));
         }
     }
+    if flow.stage == Stage::Design {
+        if docs.0[0].trim().is_empty() {
+            issues.push("请先发布 docs/00-constitution.md 项目约束。".into())
+        }
+        if let Err(message) = crate::pipeline::cases(docs) {
+            issues.push(message)
+        }
+    }
     let action = match stage_exit(flow.stage, flow.strategy, issues.is_empty()) {
         Decision::AwaitRequirementsConfirmation => "确认需求、待办与环境",
         Decision::AwaitAcceptance => "验收候选版本",
@@ -100,6 +141,10 @@ fn inspect(flow: &Flow, version: i64, docs: &Documents) -> Checkpoint {
     let mut material = String::new();
     for index in files {
         material.push_str(&format!("{}\n{}\n\n", FILES[index], docs.0[index]));
+    }
+    if matches!(flow.stage, Stage::Implementation | Stage::Test) {
+        material.push_str("src/main.rs\n");
+        material.push_str(source);
     }
     Checkpoint {
         run: flow.run,
@@ -113,6 +158,28 @@ fn inspect(flow: &Flow, version: i64, docs: &Documents) -> Checkpoint {
 }
 
 impl ProjectStore {
+    /// 点读一个验收事件，验证终态和签收摘要。不会查询工作树或返回其他项目内容。
+    ///
+    /// # Errors
+    /// 事件缺失、类型错误或历史副本变化时拒绝。
+    pub fn delivery(&self, event: i64) -> Result<String, StoreError> {
+        let (json, state): (String, String) = self.db.query_row(
+            "SELECT files,state FROM deliveries JOIN workflow ON seq=event WHERE event=?",
+            [event],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let (texts, source): ([String; 8], String) =
+            serde_json::from_str(&json).map_err(|_| StoreError::Unsupported)?;
+        let flow: Flow = serde_json::from_str(&state).map_err(|_| StoreError::Unsupported)?;
+        let docs = Documents(texts);
+        if flow.status != Life::Delivered
+            || !docs.evaluate(&verified(&flow, &docs, &source)).passed(6)
+        {
+            return Err(StoreError::Unsupported);
+        }
+        Ok(inspect(&flow, event, &docs, &source).material)
+    }
+
     /// 查看或提交检查点。提交后返回最新检查点，终态和非活动运行返回空。
     ///
     /// # Errors
@@ -128,7 +195,8 @@ impl ProjectStore {
             if let Some(key) = self.pending(&v.command, v.expected, &("vote", &v))? {
                 let flow = active.ok_or(StoreError::Busy)?;
                 let docs = documents(root);
-                let point = inspect(&flow, version, &docs);
+                let source = artifact(root, 8).unwrap_or_default();
+                let point = inspect(&flow, version, &docs, &source);
                 let note = v.note.trim();
                 if note.is_empty()
                     || note.len() > 2048
@@ -142,24 +210,40 @@ impl ProjectStore {
                 } else {
                     (flow.revise(), "退回需求")
                 };
-                if docs != documents(root) {
+                if docs != documents(root) || source != artifact(root, 8).unwrap_or_default() {
                     return Err(StoreError::Busy);
                 }
                 let detail = format!(
                     "本机用户 · {:?} · {label} · {}\n{note}",
                     flow.stage, v.revision
                 );
-                self.record(
+                let archive = if v.accept && flow.stage == Stage::Test {
+                    Some(
+                        serde_json::to_string(&(docs.0, source))
+                            .map_err(|_| StoreError::Unsupported)?,
+                    )
+                } else {
+                    None
+                };
+                self.record_with_archive(
                     &v.command,
                     version,
                     &key,
                     &next.ok_or(StoreError::Unsupported)?,
                     &detail,
+                    archive,
                 )?;
             }
             return self.checkpoint(root, None);
         }
-        Ok(active.map(|flow| inspect(&flow, version, &documents(root))))
+        Ok(active.map(|flow| {
+            inspect(
+                &flow,
+                version,
+                &documents(root),
+                &artifact(root, 8).unwrap_or_default(),
+            )
+        }))
     }
 }
 

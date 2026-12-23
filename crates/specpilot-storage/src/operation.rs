@@ -44,10 +44,14 @@ impl ProjectStore {
             &format!("{label} · 开始"),
         )
         .map_err(|_| "任务未能登记。")?;
-        let result = execute(&mut flow);
+        let mut candidate = flow.clone();
+        let result = execute(&mut candidate);
+        if result.is_ok() {
+            flow = candidate;
+        }
         let summary = match &result {
             Ok(msg) => msg.as_str(),
-            Err(_) => "未完成，未签发通过结果",
+            Err(message) => message.as_str(),
         };
         self.settle(expected + 1, flow, summary)
             .map_err(|_| "任务结算失败，请核对实际状态。")?;

@@ -1,0 +1,254 @@
+//! 仅执行已授权、人工审阅的单文件 Rust CLI。禁止从用例指定程序、Shell、环境或目录。
+//! 工作副本与进程回收不提供系统级隔离。受信程序仍能访问当前用户的系统资源。
+use crate::{
+    tree::Tree,
+    workspace::{Permission, Plan, Workspace},
+};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::Read,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// 精确的外部行为判据。未声明的字段视为不支持，避免悄悄丢失断言。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expectation {
+    /// UTF-8 标准输出，包含预期换行。
+    pub stdout: String,
+    /// 可为非零的预期进程退出码。
+    pub exit: i32,
+    /// 包括启动开销在内的上限，单位毫秒。
+    pub ms: u64,
+}
+
+/// 核对过的单个冻结用例。
+pub struct Case {
+    /// 用例编号。
+    pub id: String,
+    /// 直接送给程序的独立参数。
+    pub args: Vec<String>,
+    /// 不由被测程序计算的判据。
+    pub expected: Expectation,
+}
+
+/// 真实程序的可复核观察值。
+pub struct Reading {
+    /// 由操作系统返回，异常终止不能伪造退出码。
+    pub code: i32,
+    /// 从启动到退出被观测的毫秒数。
+    pub ms: u64,
+    /// 标准输出完整字节。
+    pub output: Vec<u8>,
+}
+/// 编译和逐条用例结果。无通过标志，由上层结合冻结范围判断。
+#[derive(Default)]
+pub struct Verification {
+    /// 构建、编译单测、运行单测的真实退出码。
+    pub commands: BTreeMap<String, i32>,
+    /// 各用例的观测与精确比较结果。
+    pub results: BTreeMap<String, (Reading, bool)>,
+}
+
+/// 仅从本机绝对工具目录查找 rustc，保留 rustup 代理的入口名称。
+///
+/// # Errors
+/// 找不到可用编译器时阻塞。
+pub fn compiler() -> Result<PathBuf, String> {
+    let name = format!("rustc{}", env::consts::EXE_SUFFIX);
+    let home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|h| h.join(".cargo")));
+    env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .chain(home.map(|h| h.join("bin")))
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(&name))
+        .find(|p| p.is_file())
+        .ok_or_else(|| "未找到 rustc，请先安装 Rust 工具链。".into())
+}
+
+/// 持续读取最多 64 KiB 输出，防止管道反压。溢出必须拒绝比较截断结果。
+fn capture(stream: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stream.take(65537).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+/// 轮询真实退出状态，每次调用只拥有本次进程树。诊断不写入项目记录。
+///
+/// # Errors
+/// 取消、超时、管道超限、信号退出和回收失败都不会形成通过证据。
+fn observe(
+    cmd: &mut Command,
+    cancel: &AtomicBool,
+    seconds: u64,
+    log: &mut impl FnMut(&str),
+) -> Result<Reading, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("已取消。".into());
+    }
+    let start = Instant::now();
+    let mut tree = Tree::spawn(
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|_| "无法启动编译器或被测程序。")?;
+    let out = capture(tree.child.stdout.take().ok_or("没有输出通道。")?);
+    let err = capture(tree.child.stderr.take().ok_or("没有诊断通道。")?);
+    let code = loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("已取消。".into());
+        }
+        if start.elapsed() > Duration::from_secs(seconds) {
+            return Err("命令超时，执行未完成。".into());
+        }
+        if let Some(status) = tree.child.try_wait().map_err(|_| "无法读取进程状态。")? {
+            break status.code().ok_or("程序异常终止。")?;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    let ms = start.elapsed().as_millis() as u64;
+    tree.stop().map_err(|_| "无法确认进程树退出。")?;
+    let mut streams = Vec::new();
+    for handle in [err, out] {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !handle.is_finished() {
+            if Instant::now() > deadline {
+                return Err("输出通道未关闭。".into());
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let data = handle
+            .join()
+            .ok()
+            .and_then(Result::ok)
+            .filter(|v| v.len() <= 65536)
+            .ok_or("输出超限或读取失败。")?;
+        if !data.is_empty() {
+            log(&String::from_utf8_lossy(&data))
+        }
+        streams.push(data)
+    }
+    log(&format!("退出 {code} · {ms} ms"));
+    Ok(Reading {
+        code,
+        ms,
+        output: streams.pop().ok_or("缺少标准输出。")?,
+    })
+}
+
+/// 固定编译选项，保留编译器代理及链接工具所需路径。被测程序不会继承这些变量。
+fn build(work: &Workspace, compiler: &std::path::Path, test: bool) -> Command {
+    let mut cmd = Command::new(compiler);
+    work.configure(&mut cmd);
+    for key in [
+        "PATH",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+        "SDKROOT",
+        "LIB",
+        "INCLUDE",
+        "SystemRoot",
+    ] {
+        if let Some(value) = env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    if env::var_os("RUSTUP_HOME").is_none() {
+        if let Some(home) = env::home_dir() {
+            cmd.env("RUSTUP_HOME", home.join(".rustup"));
+        }
+    }
+    cmd.args(["--edition=2021", "-Dwarnings", "main.rs", "-o"]);
+    cmd.arg(format!(
+        "{}{}",
+        if test { "unit" } else { "program" },
+        env::consts::EXE_SUFFIX
+    ));
+    if test {
+        cmd.arg("--test");
+    }
+    cmd
+}
+
+/// 单文件 Rust 运行器只在临时副本构建。
+pub struct RustRunner;
+impl RustRunner {
+    /// 编译、执行单元测试并按需逐例比较。空计划只用于阶段间的构建检查。
+    ///
+    /// # Errors
+    /// 构建失败、零单测、忽略测试、取消或环境异常阻塞。行为不符保留为真实失败项。
+    pub fn verify(
+        source: &str,
+        cases: &[Case],
+        cancel: &AtomicBool,
+        mut log: impl FnMut(&str),
+    ) -> Result<Verification, String> {
+        let compiler = compiler()?;
+        let work = Plan {
+            id: 1,
+            required: Permission::Local,
+            isolated: false,
+            inputs: vec![],
+        }
+        .authorize(Permission::Local)
+        .and_then(|g| g.prepare())
+        .map_err(|_| "无法准备编译目录。")?;
+        let root = work.root.path();
+        fs::write(root.join("main.rs"), source).map_err(|_| "无法准备代码副本。")?;
+        let mut result = Verification::default();
+        for (name, test) in [("build", false), ("compile-tests", true)] {
+            log(name);
+            let reading = observe(&mut build(&work, &compiler, test), cancel, 45, &mut log)?;
+            if reading.code != 0 {
+                return Err(format!("{name} 失败，退出码 {}", reading.code));
+            }
+            result.commands.insert(name.into(), reading.code);
+        }
+        let program = |name: &str| {
+            let mut cmd = Command::new(root.join(format!("{name}{}", env::consts::EXE_SUFFIX)));
+            work.configure(&mut cmd);
+            cmd
+        };
+        log("单元测试");
+        let tests = observe(&mut program("unit"), cancel, 20, &mut log)?;
+        let output = String::from_utf8_lossy(&tests.output);
+        let summary = output
+            .lines()
+            .rev()
+            .find(|s| s.starts_with("test result:"))
+            .unwrap_or("");
+        if tests.code != 0
+            || !summary.starts_with("test result: ok. ")
+            || summary.starts_with("test result: ok. 0 passed")
+            || !summary.contains("; 0 ignored;")
+        {
+            return Err(format!("单测没有全部执行通过，退出码 {}。", tests.code));
+        }
+        result.commands.insert("unit".into(), tests.code);
+        for case in cases {
+            log(&case.id);
+            let r = observe(program("program").args(&case.args), cancel, 10, &mut log)?;
+            let expected = &case.expected;
+            let passed = r.code == expected.exit
+                && r.output == expected.stdout.as_bytes()
+                && r.ms <= expected.ms;
+            log(if passed {
+                "断言通过"
+            } else {
+                "断言失败"
+            });
+            result.results.insert(case.id.clone(), (r, passed));
+        }
+        Ok(result)
+    }
+}

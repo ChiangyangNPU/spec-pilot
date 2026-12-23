@@ -15,14 +15,16 @@ function initializeProject(invoke) {
   const hint = document.querySelector('#home-status')
   open.addEventListener('click', choose)
   let selected
-  /** 发布成功后只更新已知的需求条目，其他清单保持上次预检结果。 */
-  function published() {
-    const name = '01-srs.md'
+  /** 发布成功后只更新已知的阶段文件条目，其他清单保持上次预检结果。 */
+  function published(file = 'docs/01-srs.md') {
+    if (!/^docs\/0[1-6]-/.test(file)) return
+    const name = file.slice(5)
     if (!selected) return
     if (!selected.documents.includes(name)) selected.documents.push(name)
     selected.missing = selected.missing.filter(file => file !== name)
     render(selected)
   }
+  const pipeline = initializePipeline(invoke, published)
   const editor = initializeEditor(invoke, published)
   const selectApproval = initializeApproval(invoke)
   const selectCenter = initializeCenter(invoke)
@@ -41,6 +43,7 @@ function initializeProject(invoke) {
   /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
   function clear() {
     selected = null
+    pipeline.select(null)
     editor.select(null)
     display(null)
     hint.textContent = ''
@@ -63,6 +66,7 @@ function initializeProject(invoke) {
     display(snapshot)
     if (selected !== snapshot) {
       selected = snapshot
+      pipeline.select(snapshot.selection)
       editor.select(snapshot.selection)
       selectApproval(snapshot.selection)
       selectCenter(snapshot.selection)
@@ -97,7 +101,7 @@ function initializeProject(invoke) {
    * @returns {Promise<void>} 对话框和本次预检均已结束。
    */
   async function choose() {
-    if (button.disabled || !editor.discard()) return
+    if (button.disabled || !(await editor.discard()) || !(await pipeline.discard())) return
     open.disabled = button.disabled = remove.disabled = true
     hint.textContent = '正在等待选择…'
     const previous = status.textContent
@@ -118,8 +122,8 @@ function initializeProject(invoke) {
   clear()
   button.addEventListener('click', choose)
   /** 清除预检也会撤销编辑授权。 */
-  function forget() {
-    if (editor.discard()) clear()
+  async function forget() {
+    if (await editor.discard() && await pipeline.discard()) clear()
   }
   remove.addEventListener('click', forget)
   button.hidden = false

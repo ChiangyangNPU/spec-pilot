@@ -30,6 +30,7 @@ function initializeApproval(bridge) {
     issues.textContent = point.issues.slice(0, 40).join('\n')
     status.textContent = point.issues.length ? '有 ' + point.issues.length + ' 项待处理，最多显示前 40 项。' : '请逐项核对正式版与环境。审批意见将保存在本机。'
     accept.textContent = point.action
+    if (point.stage === 'Test' && !point.issues.length) status.textContent = '确认后将把八份文档和源码原文保存在本机项目库，请核对验收范围。'
     reject.disabled = false
     accept.disabled = point.issues.length > 0
   }
@@ -45,7 +46,7 @@ function initializeApproval(bridge) {
       note.focus()
       return
     }
-    if (voting && !window.confirm('确认执行「' + target.textContent + '」并记入当前运行？')) return
+    if (voting && !await confirmAction('确认执行「' + target.textContent + '」并记入当前运行？')) return
     const vote = voting ? {command: crypto.randomUUID(), expected: current.point.version, revision: current.point.revision, accept: target === accept, note: note.value.trim()} : null
     current.busy = refresh.disabled = panel.inert = true
     status.textContent = '核对输入版本中…'

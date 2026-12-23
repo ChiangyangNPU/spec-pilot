@@ -150,7 +150,7 @@ impl ProjectStore {
                 tx.pragma_update(None, "application_id", APP)?;
                 tx.pragma_update(None, "user_version", 1)?;
             }
-            (APP, 1..=3) => {
+            (APP, 1..=4) => {
                 // 独占锁仍在，读事务已固定旧版视图。备份失败时不开始结构变更。
                 let backup = tempfile::Builder::new()
                     .prefix(&format!("before-v{}-", version + 1))
@@ -163,7 +163,7 @@ impl ProjectStore {
                 )?;
                 let _ = backup.keep();
             }
-            (APP, 4) => {}
+            (APP, 5) => {}
             _ => return Err(StoreError::Unsupported),
         }
         // v1 只有节点历史。修复表和版本必须同时写入或同时回滚。
@@ -178,6 +178,10 @@ impl ProjectStore {
         if version < 4 {
             tx.execute_batch(include_str!("manuscript.sql"))?;
             tx.pragma_update(None, "user_version", 4)?;
+        }
+        if version < 5 {
+            tx.execute_batch("CREATE TABLE deliveries(event INTEGER PRIMARY KEY REFERENCES workflow(seq),files TEXT NOT NULL) STRICT;")?;
+            tx.pragma_update(None, "user_version", 5)?;
         }
         let pending: Option<i64> = tx
             .query_row("SELECT id FROM attempts WHERE state='running'", [], |r| {

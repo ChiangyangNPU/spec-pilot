@@ -5,6 +5,7 @@
 pub mod approval;
 pub mod manuscript;
 pub mod operation;
+pub mod pipeline;
 pub mod project;
 pub mod repairs;
 pub mod workflow;

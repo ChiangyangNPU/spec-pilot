@@ -2,9 +2,9 @@
 
 [中文](README.md) | **English**
 
-[Desktop settings preview](apps/desktop/README.md) · [Product design](specpilot-tauri-product-design.md) · [Engineering docs](docs/README.md) · [Packaging guide](docs/打包发布.md) · [Desktop CI](.github/workflows/desktop.yml)
+[Desktop workbench](apps/desktop/README.md) · [Product design](specpilot-tauri-product-design.md) · [Engineering docs](docs/README.md) · [Packaging guide](docs/打包发布.md) · [Desktop CI](.github/workflows/desktop.yml)
 
-The Tauri desktop preview uses a standalone Rust core. Run `cargo run --locked -p specpilot-desktop` from the repository root to try the settings window. The terminal Skill documented below works independently of the desktop app.
+The Tauri desktop preview uses a standalone Rust core. Run `cargo run --locked -p specpilot-desktop` from the repository root to open the workbench. Use a copy of the [single-file Rust sample](examples/rust-echo/README.md) to try the review, execution, regression and delivery workflow. Codex text requests require separate approval. The terminal Skill documented below works independently of the desktop app.
 
 > A spec-driven, four-phase AI development pipeline: **AI runs the entire Requirements → Design → Coding → Testing flow, and humans step in at only two checkpoints — confirming requirements and final acceptance.**
 
@@ -29,7 +29,7 @@ flowchart LR
 | Path | Content |
 |------|---------|
 | [docs/](docs/README.md) | Desktop architecture, Mermaid diagrams, engineering conventions, and packaging steps for macOS and Windows (Chinese) |
-| [apps/desktop/](apps/desktop/README.md) | **Desktop settings preview** with a Tauri window, themes, preferences, [app updates](docs/应用更新详细设计.md) and browser tests |
+| [apps/desktop/](apps/desktop/README.md) | **Desktop workbench** with a Tauri window, themes, preferences, [app updates](docs/应用更新详细设计.md) and browser tests |
 | [crates/specpilot-core/](crates/specpilot-core/src/lib.rs) | **Rust core** with phase transition policies, human checkpoints and repair limits |
 | [.agents/skills/spec-pilot/](.agents/skills/spec-pilot/) | **The SpecPilot skill** — an executable pipeline for ZCode: `SKILL.md` main workflow + 6 numbered artifact templates (including the pre-coding frozen test-case template) + a coding checklist + a lightweight-change template |
 | [orchestrator/](orchestrator/README.md) | **Thin orchestrator** — the mechanical layer: stage gates, circuit-breaker counting, and exit-code collection enforced by script (`gate`/`test`/`reset`), turning "real runs, max 5 rounds" from prompt promises into physical constraints; includes a self-verifying GitHub Actions workflow with a project CI template, and a container sandbox runner (no network, read-only root, project-dir-only mount) |

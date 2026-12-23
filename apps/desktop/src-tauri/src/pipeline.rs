@@ -1,0 +1,100 @@
+//! 单文件 Rust CLI 模板的桌面边界。工作区写入和本机执行分开授权。
+use crate::{probe::ProbeState, project::with_project};
+use specpilot_storage::{
+    operation::Ticket,
+    pipeline::{execute, Pipeline, Publication, Review},
+};
+use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+/// 流水线专用取消命名空间，与自检和 Agent 独立。
+#[derive(Default)]
+pub(crate) struct PipelineState(ProbeState);
+
+/// 在相同锁内读取、发布单份产物或提交人工新指引。
+///
+/// # Errors
+/// 多项操作、无效编号、旧版本、不可写目标或无效指引均拒绝。
+#[tauri::command]
+pub(crate) async fn pipeline(
+    app: AppHandle,
+    selection: u32,
+    ticket: Option<Ticket>,
+    change: Option<Publication>,
+    guidance: Option<String>,
+) -> Result<Pipeline, String> {
+    with_project(app, selection, move |root, store| {
+        match (ticket, change, guidance) {
+            (None, None, None) => {}
+            (Some(key), Some(file), None) => store.publish_artifact(root, key, file)?,
+            (Some(key), None, Some(note)) => store.guide_pipeline(key, note)?,
+            _ => return Err("请单独提交一项有效操作。".into()),
+        }
+        store.pipeline(root)
+    })
+    .await
+}
+
+/// 用户确认实际编译入口、读写范围与系统权限后，在后台重新核验并运行。
+///
+/// # Errors
+/// 拒绝、目录切换、输入漂移、工具失败或取消时不签发通过结论。
+#[tauri::command]
+pub(crate) async fn run_pipeline(
+    window: WebviewWindow,
+    state: State<'_, PipelineState>,
+    selection: u32,
+    ticket: Ticket,
+    review: Review,
+    on_started: Channel<u32>,
+    on_text: Channel<String>,
+) -> Result<String, String> {
+    let run = state.0.begin()?;
+    let app = window.app_handle().clone();
+    let expected = ticket.expected;
+    let revision = review.revision.clone();
+    let notice=with_project(app.clone(),selection,move|root,store|{
+        let p=store.pipeline(root)?;
+        if p.version!=expected||p.revision!=revision{return Err("输入已变化，请刷新。".into())}
+        let compiler=specpilot_executor::rust_runner::compiler()?;
+        let scope=if p.behavior{"执行冻结用例并创建或替换 docs/06-test-report.md。"}else{"本次只编译和运行单元测试。"};
+        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n在临时目录编译 src/main.rs、执行单元测试。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。本次不会调用模型。",root.display(),p.run,p.revision,compiler.display()))
+    }).await?;
+    let allowed = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .message(notice)
+            .parent(&window)
+            .title("授权本次本机执行？")
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+    })
+    .await
+    .map_err(|_| "未取得授权。")?;
+    if !allowed {
+        return Err("未授权执行。".into());
+    }
+    with_project(app, selection, move |root, store| {
+        store.operation(ticket, "Rust CLI", move |flow| {
+            on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
+            // 通道断开后不能再向失去监督的任务派发新命令。
+            let emit = |line: &str| {
+                if on_text.send(line.to_owned()).is_err() {
+                    run.cancelled
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+            };
+            execute(root, flow, expected + 1, review, &run.cancelled, emit)
+        })
+    })
+    .await
+}
+
+/// 只允许撤销当前流水线尝试，用户点击后等待执行器确认终态。
+///
+/// # Errors
+/// 当前进程锁异常时无法确认撤销。
+#[tauri::command]
+pub(crate) fn cancel_pipeline(state: State<'_, PipelineState>, id: u32) -> Result<bool, String> {
+    state.0.cancel(id)
+}

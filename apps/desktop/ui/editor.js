@@ -15,6 +15,8 @@ function initializeEditor(bridge, published) {
   const save = document.querySelector('#save-draft')
   const publish = document.querySelector('#publish-srs')
   const template = document.querySelector('#srs-template')
+  const compose = document.querySelector('#srs-compose')
+  const proposal = document.querySelector('#srs-insert')
   let view
 
   /** 大文档只预览开头，保留编辑区完整内容，避免构造过量节点。 */
@@ -48,8 +50,8 @@ function initializeEditor(bridge, published) {
   }
 
   /** 重新读取和切换目录前，确保用户知道将丢弃的内容。 */
-  function discard() {
-    return !view || (!view.busy && (!view.dirty || window.confirm('尚有未保存的需求内容，确认丢弃？')))
+  async function discard() {
+    return !view || (!view.busy && (!view.dirty || await confirmAction('尚有未保存的需求内容，确认丢弃？')))
   }
 
   /** 一次只允许一项读取或保存。失败保留编辑内容，迟到结果不得进入新项目。 */
@@ -57,12 +59,12 @@ function initializeEditor(bridge, published) {
     const current = view
     const target = event?.currentTarget
     if (!current || current.busy) return
-    if ((target === read || target === history) && !discard()) {
+    if ((target === read || target === history) && !(await discard())) {
       history.value = ''
       return
     }
     const write = target === publish || target === save
-    if (target === publish && !window.confirm('将写入 docs/01-srs.md 并保存修订。已有审批需按新版本重新核对，确认发布？')) return
+    if (target === publish && !await confirmAction('将写入 docs/01-srs.md 并保存修订。已有审批需按新版本重新核对，确认发布？')) return
     panel.inert = current.busy = true
     status.textContent = '正在核对需求…'
     try {
@@ -95,7 +97,7 @@ function initializeEditor(bridge, published) {
     } finally {
       if (view === current) {
         panel.inert = current.busy = false
-        for (const field of [save, publish, text, history, template]) field.disabled = !current.data
+        for (const field of [save, publish, text, history, template, compose, proposal]) field.disabled = !current.data
       }
     }
   }
@@ -125,6 +127,19 @@ function initializeEditor(bridge, published) {
     history.replaceChildren()
     enter()
   }
+  /** 准备需求任务，模型发送与项目发布分开确认。 */
+  function prepare() {
+    prepareAgent('按目标整理 Markdown 需求，只返回正文。包含功能需求、非功能需求、待确认问题三个二级标题。用四列表格列出 FR-1 或 NFR-1、名称、行为、唯一 AC 编号和可测标准。未决问题用数字编号四列表格列出。不要假设问题已经确认。目标如下\n' + text.value, status)
+  }
+  /** 载入只改变当前输入，用户可继续编辑和预览。 */
+  async function insertReply() {
+    const reply = await agentCandidate(status)
+    if (!reply) return
+    text.value = reply
+    changed()
+  }
+  compose.addEventListener('click', prepare)
+  proposal.addEventListener('click', insertReply)
   text.addEventListener('input', changed)
   template.addEventListener('click', insert)
   for (const button of [read, save, publish]) button.addEventListener('click', request)

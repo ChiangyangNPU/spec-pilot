@@ -36,8 +36,17 @@ function initializeCenter(bridge) {
       toggle.textContent = flow?.status === 'Paused' ? '恢复' : '暂停'
       start.hidden = active
       home.textContent = document.querySelector('#flow-title').textContent = describe(flow)
+      for (const [i, node] of document.querySelectorAll('#home .route li').entries()) {
+        if (active && Object.keys(stages)[i] === flow.stage) node.setAttribute('aria-current', 'step')
+        else node.removeAttribute('aria-current')
+      }
       document.querySelector('#flow-next').textContent = !active ? '新建时使用设置中的默认策略。' :
-        flow.status === 'Paused' ? '恢复后可继续处理。' : '请准备本阶段产物并核对门禁。'
+        flow.status === 'Paused' ? '恢复后可继续处理。' : {
+          Requirements: '编辑并发布需求，在阶段审批确认正式版本。',
+          Design: '在研发流水线准备约束、设计、任务和用例，再到阶段审批冻结。',
+          Implementation: '在研发流水线核对代码与任务，执行编译和测试。',
+          Test: '核对执行范围和报告，完成测试后进入阶段审批验收。'
+        }[flow.stage]
       for (const node of document.querySelectorAll('#stage-line li')) {
         if (active && node.textContent === stages[flow.stage]) node.setAttribute('aria-current', 'step')
         else node.removeAttribute('aria-current')
@@ -50,6 +59,30 @@ function initializeCenter(bridge) {
       title.textContent = '#' + entry.seq + ' · 运行 ' + entry.flow.run + ' · ' + entry.detail
       body.textContent = describe(entry.flow) + ' · ' + new Date(entry.at).toLocaleString('zh-CN')
       detail.append(title, body)
+      if (entry.flow.status === 'Delivered') {
+        const read = document.createElement('button')
+        const archive = document.createElement('pre')
+        read.type = 'button'
+        read.textContent = '查看验收副本'
+        archive.hidden = true
+        const selected = session
+        /** 只加载用户选择的历史交付，不把当前工作树作为历史后备。 */
+        async function loadDelivery() {
+          read.disabled = true
+          try {
+            const text = await bridge('delivery', {selection: selected.selection, event: entry.seq})
+            if (selected !== session) return
+            archive.hidden = false
+            archive.textContent = text
+            read.hidden = true
+          } catch {
+            read.disabled = false
+            read.textContent = '无法核对交付副本，重试'
+          }
+        }
+        read.addEventListener('click', loadDelivery)
+        detail.append(read, archive)
+      }
       events.append(detail)
     }
     session.before = snapshot.events.at(-1)?.seq
@@ -65,7 +98,7 @@ function initializeCenter(bridge) {
     const view = session
     if (!view || view.busy) return
     const target = event?.currentTarget
-    if (target === stop && !window.confirm('停止后不能恢复本次运行。保留事件历史并停止？')) return
+    if (target === stop && !await confirmAction('停止后不能恢复本次运行。保留事件历史并停止？')) return
     const control = target === start ? {create: strategies[state.strategy]} : target === toggle ?
       (view.snapshot.current.status === 'Paused' ? 'resume' : 'pause') : target === stop ? 'stop' : null
     const request = control ? {expected: view.snapshot.version, command: crypto.randomUUID(), control} : null
@@ -93,6 +126,7 @@ function initializeCenter(bridge) {
     session = selection == null ? null : {selection}
     panel.hidden = !session
     document.querySelector('#center-empty').hidden = !!session
+    for (const node of document.querySelectorAll('#home [aria-current]')) node.removeAttribute('aria-current')
     home.textContent = session ? '正在读取运行…' : ''
     document.querySelector('#flow-title').textContent = document.querySelector('#flow-next').textContent = ''
     events.replaceChildren()

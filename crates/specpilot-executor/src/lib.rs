@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 
 pub mod codex;
+pub mod rust_runner;
 mod tree;
 pub mod workspace;
 use serde::{Deserialize, Serialize};

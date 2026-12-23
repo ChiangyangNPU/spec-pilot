@@ -1,0 +1,481 @@
+//! 个人工作台的单文件 Rust CLI 模板。所有阶段材料来自固定入口，真实执行证据不能从 IPC 导入。
+use crate::{approval::evidence, manuscript::digest, operation::Ticket, project::ProjectStore};
+use serde::{Deserialize, Serialize};
+use specpilot_core::{
+    flow::{Flow, Life, Proof},
+    repair::*,
+    Stage, Strategy,
+};
+use specpilot_executor::rust_runner::{Case, Expectation, RustRunner, Verification};
+use specpilot_workspace::{artifact, publish, Documents, FILES};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// 项目中的单文件 Rust 模板。报告只由宿主生成。
+#[derive(Serialize)]
+pub struct Pipeline {
+    /// 当前研发版本。
+    pub version: i64,
+    /// 活动运行号。
+    pub run: i64,
+    /// 当前待处理阶段。
+    pub stage: Stage,
+    /// 预期执行或审批的工作区摘要。
+    pub revision: String,
+    /// 文件名列表，最后一项为唯一源码入口。
+    pub names: Vec<&'static str>,
+    /// 按固定编号排列的原文。
+    pub files: Vec<String>,
+    /// 当前允许显式发布的编号。
+    pub editable: Vec<usize>,
+    /// 需要逐项确认的编码任务。
+    pub tasks: BTreeSet<String>,
+    /// 重放修复记录后的状态。
+    pub repair: State,
+    /// 本次是否执行行为测试。
+    pub behavior: bool,
+    /// 完整行为计划已通过，避免误重放候选。
+    pub ready: bool,
+}
+
+/// 用户只提交写入或执行所需的业务意图，具体程序和路径由模板固定。
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publication {
+    /// 工作区版本。
+    pub revision: String,
+    /// 固定文件编号。
+    pub index: usize,
+    /// 经过人工核对的正文。
+    pub body: String,
+}
+
+/// 执行前人工核对内容，不能填写测试结果。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Review {
+    /// 与授权窗口匹配的摘要。
+    pub revision: String,
+    /// 人工核实的编码任务，必须与冻结清单完全一致。
+    pub tasks: BTreeSet<String>,
+    /// 代码、工时与非功能需求审阅意见。
+    pub note: String,
+    /// 修复时必须提交的根因编号。
+    pub cause: String,
+}
+
+/// 计算严格输入摘要，任务状态、行尾、报告及源码任一变化都需要重新验证。
+pub(crate) fn candidate(docs: &Documents, source: &str) -> String {
+    let parts = docs
+        .0
+        .iter()
+        .map(String::as_str)
+        .chain([source])
+        .map(digest)
+        .collect::<String>();
+    digest(&parts)
+}
+
+/// 只重放由宿主追加的记录。
+///
+/// # Errors
+/// 记录损坏时禁止重置剩余轮次。
+fn replay(flow: &Flow) -> Result<Repair, String> {
+    let mut repair = Repair::default();
+    for change in &flow.repairs {
+        repair.apply(repair.state().version, change)?;
+    }
+    Ok(repair)
+}
+
+/// 固定读取八份文档与唯一源码。危险目录和链接不能当成未创建。
+///
+/// # Errors
+/// 文件不安全、超出预算或正在被替换时拒绝执行。
+fn load(root: &Path) -> Result<(Documents, String), String> {
+    let mut docs = Documents::default();
+    for (index, body) in docs.0.iter_mut().enumerate() {
+        *body = artifact(root, index).map_err(|_| format!("无法安全读取 {}。", FILES[index]))?;
+    }
+    Ok((
+        docs,
+        artifact(root, 8).map_err(|_| "无法安全读取 src/main.rs。")?,
+    ))
+}
+
+/// 仅接受七列冻结用例。参数直接传给已编译程序，无命令行拆词。
+///
+/// # Errors
+/// 数量、字段、JSON 格式、超时或参数预算不符合模板时阻塞执行。
+pub(crate) fn cases(docs: &Documents) -> Result<Vec<Case>, String> {
+    let rows = docs.plan_rows();
+    if !(1..=32).contains(&rows.len()) {
+        return Err("需要 1 至 32 条冻结用例。".into());
+    }
+    let mut plan = Vec::new();
+    for row in rows {
+        if row.len() != 7 {
+            return Err("用例必须为七列。".into());
+        }
+        let args: Vec<String> = serde_json::from_str(&row[4])
+            .map_err(|_| format!("{} 第五列应为 JSON 字符串数组。", row[0]))?;
+        let expected: Expectation = serde_json::from_str(&row[5])
+            .map_err(|_| format!("{} 第六列须提供 stdout、exit 和 ms。", row[0]))?;
+        if args.len() > 32
+            || row[4].len() > 4096
+            || args.iter().any(|s| s.contains('\0'))
+            || !(1..=10000).contains(&expected.ms)
+            || expected.stdout.len() > 65536
+        {
+            return Err("用例参数或断言超出模板范围。".into());
+        }
+        plan.push(Case {
+            id: row[0].clone(),
+            args,
+            expected,
+        });
+    }
+    Ok(plan)
+}
+
+/// 真实回归结果只能进入当前冻结的缺陷组。重复根因和熔断均沿用领域状态机。
+///
+/// # Errors
+/// 无新变更、缺少根因、重复结算和不完整复现均拒绝。
+fn settle_repair(
+    flow: &mut Flow,
+    result: &Verification,
+    id: &str,
+    patch: &str,
+    review: &Review,
+    docs: &Documents,
+) -> Result<State, String> {
+    let mut repair = replay(flow)?;
+    let state = repair.state();
+    let failed: BTreeSet<_> = result
+        .results
+        .iter()
+        .filter(|(_, (_, ok))| !*ok)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let cases = result.results.keys().cloned().collect::<BTreeSet<_>>();
+    let change = if state.phase == Phase::Empty {
+        if failed.is_empty() {
+            return Ok(state.clone());
+        }
+        let mut defects = BTreeMap::new();
+        for row in docs.plan_rows() {
+            if failed.contains(&row[0]) {
+                defects.insert(
+                    row[0].clone(),
+                    Defect {
+                        requirement: row[1].clone(),
+                        expected: digest(&row[5]),
+                        actual: format!("{id}/{}", row[0]),
+                        execution: id.into(),
+                    },
+                );
+            }
+        }
+        flow.failed_source = patch.into();
+        Change::Discover(Discovery { cases, defects })
+    } else {
+        let mut origins = BTreeSet::new();
+        for event in &flow.repairs {
+            match event {
+                Change::Discover(d) => origins.extend(d.defects.keys().cloned()),
+                Change::Retest(r) => origins.extend(
+                    r.results
+                        .iter()
+                        .filter(|(_, v)| matches!(v, Observation::Fail(_)))
+                        .map(|(k, _)| k.clone()),
+                ),
+                Change::Guide(_) => {}
+            }
+        }
+        let round = repair.next_round().ok_or("修复已暂停，请核对新指引。")?;
+        let mut results = BTreeMap::new();
+        for name in &cases {
+            let reference = format!("{id}/{name}");
+            results.insert(
+                name.clone(),
+                if failed.contains(name) {
+                    Observation::Fail(reference)
+                } else {
+                    Observation::Pass(reference)
+                },
+            );
+        }
+        Change::Retest(Regression {
+            id: id.into(),
+            checks: Some(format!("{id}/review")),
+            results,
+            oscillation: None,
+            fix: Fix {
+                cycle: state.cycle,
+                round,
+                cause: review.cause.trim().into(),
+                strategy: digest(&review.note),
+                patch: patch.into(),
+                plan: flow.frozen.clone(),
+                cases,
+                reproductions: origins.into_iter().map(|k| (k.clone(), k)).collect(),
+            },
+        })
+    };
+    repair.apply(repair.state().version, &change)?;
+    flow.repairs.push(change);
+    Ok(repair.state().clone())
+}
+
+/// 生成契约要求的实际范围和断言报告。失败时禁止出现可交付结论。
+fn report(docs: &Documents, result: &Verification, id: &str) -> String {
+    let mut body = format!("# SpecPilot · {id}\n\n");
+    for row in docs.plan_rows() {
+        if let Some((reading, ok)) = result.results.get(&row[0]) {
+            let verdict = if *ok { "PASS" } else { "FAIL" };
+            body.push_str(&format!(
+                "| {} | {} | {verdict} | 退出 {} · {} ms · stdout 摘要 {} |\n",
+                row[0],
+                row[1],
+                reading.code,
+                reading.ms,
+                digest(&String::from_utf8_lossy(&reading.output))
+            ));
+        }
+    }
+    let verdict = if result.results.values().all(|(_, ok)| *ok) {
+        "全部通过，可交付"
+    } else {
+        "存在失败"
+    };
+    body.push_str(&format!("\n- **结论**：{verdict}\n"));
+    body
+}
+
+impl ProjectStore {
+    /// 读取活动运行的当前模板。目录和运行校验都在项目独占锁内。
+    ///
+    /// # Errors
+    /// 无活动运行、修复记录损坏或输入文件异常时阻塞。
+    pub fn pipeline(&self, root: &Path) -> Result<Pipeline, String> {
+        let (version, current) = self.head().map_err(|_| "运行库不可用。")?;
+        let flow = current
+            .filter(|f| f.status == Life::Active)
+            .ok_or("请创建或恢复研发运行。")?;
+        let (docs, source) = load(root)?;
+        let editable = match flow.stage {
+            Stage::Design => vec![0, 2, 3, 4],
+            Stage::Implementation => vec![5, 7, 8],
+            _ => vec![],
+        };
+        let tasks = docs.coding_tasks();
+        let revision = candidate(&docs, &source);
+        let mut files = Vec::from(docs.0);
+        files.push(source);
+        let mut names = Vec::from(FILES);
+        names.push("src/main.rs");
+        Ok(Pipeline {
+            version,
+            run: flow.run,
+            stage: flow.stage,
+            revision,
+            names,
+            files,
+            editable,
+            tasks,
+            repair: replay(&flow)?.state().clone(),
+            ready: flow.proof.as_ref().is_some_and(|p| !p.results.is_empty()),
+            behavior: flow.stage == Stage::Test || flow.strategy == Strategy::Automatic,
+        })
+    }
+
+    /// 只写当前阶段白名单中的一个文件，工作区版本漂移时拒绝。记录版本摘要。
+    ///
+    /// # Errors
+    /// 非法入口、文件变化或落盘失败必须重新读取。
+    pub fn publish_artifact(
+        &mut self,
+        root: &Path,
+        ticket: Ticket,
+        change: Publication,
+    ) -> Result<(), String> {
+        let key = self
+            .pending(&ticket.command, ticket.expected, &("publish", &change))
+            .map_err(|_| "版本已变化。")?;
+        let Some(key) = key else { return Ok(()) };
+        let p = self.pipeline(root)?;
+        if p.revision != change.revision || !p.editable.contains(&change.index) {
+            return Err("文件已变化或不属于当前阶段。".into());
+        }
+        let mut flow = self
+            .head()
+            .map_err(|_| "无法核对运行。")?
+            .1
+            .ok_or("运行不存在。")?;
+        flow.proof = None;
+        publish(root, change.index, &p.files[change.index], &change.body)
+            .map_err(|_| "未能发布，请检查文件和权限。")?;
+        self.record(
+            &ticket.command,
+            ticket.expected,
+            &key,
+            &flow,
+            &format!("发布 {} · {}", p.names[change.index], digest(&change.body)),
+        )
+        .map_err(|_| "文件已写出，记录失败，请重新核对。".into())
+    }
+
+    /// 仅在熔断或提前暂停后记录新的非空人工指引。不得移除既有失败集合。
+    ///
+    /// # Errors
+    /// 版本过期、指引重复或当前没有暂停时拒绝。
+    pub fn guide_pipeline(&mut self, ticket: Ticket, text: String) -> Result<(), String> {
+        let Some(key) = self
+            .pending(&ticket.command, ticket.expected, &("guide", &text))
+            .map_err(|_| "运行已变化。")?
+        else {
+            return Ok(());
+        };
+        let mut flow = self
+            .head()
+            .map_err(|_| "运行库不可用。")?
+            .1
+            .filter(|f| f.status == Life::Active)
+            .ok_or("需要活动运行。")?;
+        let mut repair = replay(&flow)?;
+        let change = Change::Guide(text);
+        repair.apply(repair.state().version, &change)?;
+        flow.repairs.push(change);
+        self.record(
+            &ticket.command,
+            ticket.expected,
+            &key,
+            &flow,
+            "已记录人工新指引",
+        )
+        .map_err(|_| "新指引保存失败。".into())
+    }
+}
+
+/// 取得授权后执行当前节点。只有通过范围复核的观测能成为审批证据。
+///
+/// # Errors
+/// 上游漂移、缺少人工复核、取消、编译或环境错误时不签发证明。
+pub fn execute(
+    root: &Path,
+    flow: &mut Flow,
+    attempt: i64,
+    review: Review,
+    cancel: &AtomicBool,
+    log: impl FnMut(&str),
+) -> Result<String, String> {
+    let (mut docs, source) = load(root)?;
+    let e = evidence(flow, &docs);
+    let gate = docs.evaluate(&e);
+    if !matches!(flow.stage, Stage::Implementation | Stage::Test)
+        || !gate.passed(3)
+        || candidate(&docs, &source) != review.revision
+    {
+        return Err("阶段或冻结版本已变化，请重新核对需求和设计。".into());
+    }
+    if flow.proof.as_ref().is_some_and(|p| !p.results.is_empty()) {
+        return Err("已有候选，请验收或退回。".into());
+    }
+    if flow.stage == Stage::Test
+        && flow
+            .proof
+            .as_ref()
+            .is_none_or(|p| p.revision != review.revision)
+    {
+        return Err("编码审阅后文件已变化，请退回重新核对。".into());
+    }
+    if review.note.trim().is_empty()
+        || review.note.len() > 2048
+        || review.tasks != docs.coding_tasks()
+        || review.tasks.is_empty()
+        || [0, 5, 7].iter().any(|i| docs.0[*i].trim().is_empty())
+        || source.trim().is_empty()
+    {
+        return Err("需要完整代码、约束、说明、README、编码任务确认与人工审阅意见。".into());
+    }
+    let patch = digest(&source);
+    let repair = replay(flow)?;
+    if !matches!(repair.state().phase, Phase::Ready | Phase::Empty) {
+        return Err("当前修复已关闭或暂停，请检查阶段与指引。".into());
+    }
+    if repair.state().phase == Phase::Ready
+        && (review.cause.trim().is_empty()
+            || patch == flow.failed_source
+            || flow
+                .repairs
+                .iter()
+                .any(|c| matches!(c,Change::Retest(r) if r.fix.patch==patch)))
+    {
+        return Err("请先修改源码并填写本轮修复根因。".into());
+    }
+    let behavior = flow.stage == Stage::Test || flow.strategy == Strategy::Automatic;
+    let plan = cases(&docs)?;
+    let result = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log)?;
+    if cancel.load(Ordering::Acquire) || load(root)? != (docs.clone(), source.clone()) {
+        return Err("执行已取消或材料发生变化，结果未采用。".into());
+    }
+    let id = format!("run-{}-attempt-{attempt}", flow.run);
+    let mut summary = format!(
+        "{id} · 编译和单测退出码 {:?}\n审阅意见 · {}",
+        result.commands,
+        review.note.trim()
+    );
+    if behavior {
+        let state = settle_repair(flow, &result, &id, &patch, &review, &docs)?;
+        let body = report(&docs, &result, &id);
+        publish(root, 6, &docs.0[6], &body).map_err(|_| "报告写入失败，请重新核对。")?;
+        docs.0[6] = body;
+        let phase = match state.phase {
+            Phase::Empty => "未发现缺陷",
+            Phase::Ready => "等待修复",
+            Phase::Pending => "等待补跑",
+            Phase::Paused => "修复已暂停",
+            Phase::Tripped => "修复已熔断",
+            Phase::Closed => "回归已通过",
+        };
+        summary.push_str(&format!(
+            "\n{} 项行为断言 · {phase} · 本周期失败 {} 轮",
+            result.results.len(),
+            state.failures
+        ));
+        if !state.failed.is_empty() {
+            flow.proof = None;
+            flow.stage = Stage::Implementation;
+            return Ok(format!("{summary}\n待修复 {:?}", state.failed));
+        }
+        flow.stage = Stage::Test;
+    }
+    let revision = candidate(&docs, &source);
+    if load(root)? != (docs.clone(), source) {
+        return Err("候选版本发生变化，请重新核对。".into());
+    }
+    flow.proof = Some(Proof {
+        revision,
+        execution: id,
+        commands: result.commands,
+        tasks: review.tasks,
+        results: result
+            .results
+            .into_iter()
+            .map(|(k, (_, v))| (k, v))
+            .collect(),
+        review: review.note,
+    });
+    Ok(format!(
+        "{summary}\n请到阶段审批核对{}。",
+        if behavior {
+            "交付候选"
+        } else {
+            "编码结果"
+        }
+    ))
+}

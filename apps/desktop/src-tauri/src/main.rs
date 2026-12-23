@@ -6,6 +6,7 @@
 mod codex;
 mod commands;
 mod environment;
+mod pipeline;
 mod probe;
 mod project;
 mod repair;
@@ -28,6 +29,7 @@ fn main() {
         .manage(codex::CodexState::default())
         .manage(project::ProjectState::default())
         .manage(probe::ProbeState::default())
+        .manage(pipeline::PipelineState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             commands::load_settings,
@@ -46,6 +48,10 @@ fn main() {
             project::project_runs,
             project::workflow,
             project::checkpoint,
+            project::delivery,
+            pipeline::pipeline,
+            pipeline::run_pipeline,
+            pipeline::cancel_pipeline,
             project::requirement,
             project::requirement_revision,
             project::forget_project,
