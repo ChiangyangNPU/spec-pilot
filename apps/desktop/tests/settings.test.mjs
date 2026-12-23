@@ -41,7 +41,7 @@ async function open(t, setup, options) {
   t.after(cleanup)
   page.setDefaultTimeout(5000)
   if (setup) await page.addInitScript(setup, options)
-  await page.goto(url)
+  await page.goto(url + (options?.home ? '' : '#appearance'))
   await page.waitForSelector('body:not([inert])')
   return page
 }
@@ -666,4 +666,25 @@ test('repair rehearsal is isolated from real guidance', async function repairGui
   assert.equal(call.action, undefined)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
   assert.deepEqual(await page.evaluate(() => window.writes), [])
+})
+
+/** 默认首页共用目录、主题和预检状态，目录切换取消后不丢失上下文。 */
+test('workbench is the default and shares project and appearance', async function workbench(t) {
+  const project = {selection: 0, root: '/工作/<b>工程', git: 'absent', buildFiles: [], guidance: [], documents: ['01-srs.md'], missing: ['02-design.md'], skipped: []}
+  const page = await open(t, installDesktop, {home: true, project})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.click('#home-open')
+  assert.equal(await page.textContent('#home-name'), '<b>工程')
+  assert.equal(await page.textContent('#home-total'), '1 / 2')
+  await page.selectOption('#quick-mode', 'dark')
+  await page.waitForSelector('html[data-mode=dark]')
+  await page.click('#home-open')
+  assert.equal(await page.textContent('#context'), '<b>工程')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  await page.click('[data-page=project]')
+  await page.click('#clear-project')
+  await page.click('a[href="#home"]')
+  assert.equal(await page.isVisible('#home-summary'), false)
+  assert.equal(await page.textContent('#home-path').then(text => text.includes('工程')), false)
+  assert.equal(await page.isChecked('[name=mode][value=dark]'), true)
 })

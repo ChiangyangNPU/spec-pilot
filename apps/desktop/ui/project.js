@@ -8,7 +8,12 @@
  * @param {Function|undefined} invoke 桌面命令桥，调用时不传入文件系统参数。
  */
 function initializeProject(invoke) {
+  const display = initializeHome(invoke)
+  display(null)
   if (!invoke) return
+  const open = document.querySelector('#home-open')
+  const hint = document.querySelector('#home-status')
+  open.addEventListener('click', choose)
   const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
   const remove = document.querySelector('#clear-project')
@@ -23,6 +28,8 @@ function initializeProject(invoke) {
 
   /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
   function clear() {
+    display(null)
+    hint.textContent = ''
     selectRuns(null)
     report.hidden = true
     path.textContent = count.textContent = skipped.textContent = ''
@@ -37,6 +44,7 @@ function initializeProject(invoke) {
    * @param {object} snapshot Rust 返回的本次工作区清单。
    */
   function render(snapshot) {
+    display(snapshot)
     selectRuns(snapshot.selection)
     const {root, git, buildFiles, guidance, changes, documents, missing, skipped: warnings} = snapshot
     const names = [...documents, ...missing].sort()
@@ -68,18 +76,20 @@ function initializeProject(invoke) {
    */
   async function choose() {
     if (button.disabled) return
-    button.disabled = remove.disabled = true
+    open.disabled = button.disabled = remove.disabled = true
+    hint.textContent = '正在等待选择…'
     const previous = status.textContent
     status.textContent = '正在等待目录选择或读取项目清单…'
     try {
       const snapshot = await invoke('choose_project')
+      hint.textContent = ''
       if (snapshot) render(snapshot)
       else status.textContent = previous
     } catch (error) {
       clear()
-      status.textContent = typeof error === 'string' ? error : '无法完成预检，请重新选择目录。'
+      hint.textContent = status.textContent = typeof error === 'string' ? error : '无法完成预检，请重新选择目录。'
     } finally {
-      button.disabled = remove.disabled = false
+      open.disabled = button.disabled = remove.disabled = false
     }
   }
 

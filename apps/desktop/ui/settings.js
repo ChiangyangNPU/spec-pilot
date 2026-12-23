@@ -8,6 +8,7 @@ const notice = document.querySelector('#notice')
 const saving = document.querySelector('#saving')
 const reset = document.querySelector('#reset')
 const policy = document.querySelector('#policy')
+const quickMode = document.querySelector('#quick-mode')
 const navigation = document.querySelector('nav')
 const links = [...navigation.querySelectorAll('a')]
 const updateDialog = document.querySelector('#update-confirm')
@@ -93,7 +94,7 @@ function navigationLocked() {
   return updateDialog.open || navigation.inert
 }
 
-/** 根据地址片段切换分类。未知片段回到外观，离开策略页时使未完成的预览失效。 */
+/** 根据地址片段切换分类。未知片段回到项目首页，离开策略页时使未完成的预览失效。 */
 function showSection() {
   // WebView 的历史前进和后退不经过导航链接。安装期间仍应保留进度和错误提示。
   if (navigationLocked()) {
@@ -109,6 +110,7 @@ function showSection() {
   current = document.querySelector(active.hash)
   document.querySelector('#heading').textContent = active.textContent
   document.querySelector('.preview').hidden = !['appearance', 'reading'].includes(current.id)
+  quickMode.hidden = !current.classList.contains('workspace')
   reset.hidden = !['appearance', 'reading', 'strategy'].includes(current.id)
   if (current.id === 'strategy') preview()
   else {
@@ -120,6 +122,7 @@ function showSection() {
 
 /** 从偏好状态回填开关和单选组。直接设置属性以避免触发表单 change 事件和重复保存。 */
 function reflect() {
+  quickMode.value = state.mode
   for (const [name, value] of Object.entries(state)) {
     const input = form.elements.namedItem(name)
     if (typeof value === 'boolean') input.checked = value
@@ -159,7 +162,10 @@ function changePreference({target}) {
   if (!Object.hasOwn(defaults, target.name)) return
   state[target.name] = target.type === 'checkbox' ? target.checked : target.value
   saveChanges()
-  if (target.name === 'mode') syncWindow()
+  if (target.name === 'mode') {
+    quickMode.value = state.mode
+    syncWindow()
+  }
   if (target.name === 'strategy') preview()
 }
 
@@ -182,7 +188,7 @@ function handleShortcut(event) {
     event.preventDefault()
     if (navigationLocked()) return
     location.hash = 'appearance'
-    links[0].focus()
+    navigation.querySelector('[href="#appearance"]').focus()
   }
 }
 
@@ -195,6 +201,17 @@ async function initialize() {
   document.querySelector('#host').textContent = invoke ? '桌面模式 · Tauri 与 Rust' : '浏览器预览 · 未连接 Rust 内核'
   reflect()
   showSection()
+  /** 使用同一组外观输入和保存队列，避免同时写入两份偏好。 */
+  function switchMode() {
+    form.elements.mode.value = quickMode.value
+    changePreference({target: form.querySelector('[name=mode]:checked')})
+  }
+  /** 业务页快捷入口共用地址导航和安装锁。 */
+  function jump(event) {
+    if (!navigationLocked()) location.hash = event.currentTarget.dataset.page
+  }
+  for (const button of document.querySelectorAll('[data-page]')) button.addEventListener('click', jump)
+  quickMode.addEventListener('change', switchMode)
   form.addEventListener('change', changePreference)
   reset.addEventListener('click', resetSection)
   window.addEventListener('hashchange', showSection)
