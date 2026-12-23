@@ -75,7 +75,7 @@
           <ol class="intro">
             <li>打开项目，在运行中心创建研发运行。</li>
             <li>发布需求，核对设计和用例后冻结版本。</li>
-            <li>运行单文件 Rust CLI 模板，查看真实测试结果并验收。</li>
+            <li>运行Rust CLI 模板，查看真实测试结果并验收。</li>
           </ol>
           <p>已有其他类型的项目也可以预检和编辑需求。</p>
         </div>
@@ -172,7 +172,7 @@
         <button type="button" class="jump" data-page="editor">需求编辑 →</button>
         <button type="button" class="jump" data-page="review">阶段审批 →</button>
       </div>
-      <p id="pipe-status" role="status">打开项目并创建运行后，可使用单文件 Rust CLI 模板。</p>
+      <p id="pipe-status" role="status">打开项目并创建运行后，可使用Rust CLI 模板。</p>
       <div id="pipe-body" hidden>
         <div class="panel">
           <h2 id="pipe-title"></h2><p id="pipe-next"></p>
@@ -186,8 +186,8 @@
           <textarea id="pipe-text" aria-label="阶段文件内容" rows="10" spellcheck="false"></textarea>
         </div>
         <div id="pipe-checks" class="panel" hidden>
-          <h2>本机执行 · Rust 2021</h2>
-          <p>仅支持标准库单文件程序。请审阅源码、任务、工时与非功能要求。执行具备当前用户权限，只运行可信代码。</p>
+          <h2>本机执行 · Rust CLI</h2>
+          <p>支持标准库单文件或无依赖 Cargo 单包。请审阅源码、任务、工时与非功能要求。执行具备当前用户权限，只运行可信代码。</p>
           <div id="pipe-tasks" class="tools"></div>
           <input id="pipe-cause" type="text" maxlength="120" placeholder="修复根因编号" aria-label="修复根因编号" hidden>
           <textarea id="pipe-note" rows="2" maxlength="500" placeholder="填写技术审阅意见，暂停时填写新的修复指引" aria-label="技术审阅意见"></textarea>

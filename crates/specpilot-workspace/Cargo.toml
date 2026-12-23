@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+toml = "1"
 specpilot-contracts = { path = "../specpilot-contracts" }
 serde = { version = "1", features = ["derive"] }
 

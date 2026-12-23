@@ -6,7 +6,7 @@ use specpilot_core::{
     flow::{Flow, Life},
     stage_exit, Decision, Stage,
 };
-use specpilot_workspace::{artifact, documents, CaseResult, Documents, Evidence, FILES};
+use specpilot_workspace::{documents, CaseResult, Documents, Evidence, Source, FILES};
 use std::path::Path;
 
 /// 人工意图，不能指定操作者、出口或通过的规则。
@@ -68,13 +68,16 @@ pub(crate) fn evidence(flow: &Flow, docs: &Documents) -> Evidence {
 }
 
 /// 读取与当前正式文档和实际源码匹配的运行证据，供预检与审批共用。
-pub fn verified(flow: &Flow, docs: &Documents, source: &str) -> Evidence {
+pub fn verified(flow: &Flow, docs: &Documents, source: &Source) -> Evidence {
     let mut e = evidence(flow, docs);
     let input = candidate(docs, source);
     // 只接纳本次运行已签发且仍与源码和文档逐字一致的证明。
     if let Some(proof) = flow.proof.as_ref().filter(|p| {
         p.revision == input
-            && !source.is_empty()
+            && source
+                .entries()
+                .first()
+                .is_some_and(|(_, body)| !body.is_empty())
             && !p.review.trim().is_empty()
             && !e.frozen.is_empty()
     }) {
@@ -99,7 +102,7 @@ pub fn verified(flow: &Flow, docs: &Documents, source: &str) -> Evidence {
 }
 
 /// 只排除本次即将由人工产生的证据。缺少上游或真实执行记录始终阻止审批。
-fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &str) -> Checkpoint {
+fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &Source) -> Checkpoint {
     let input = candidate(docs, source);
     let e = verified(flow, docs, source);
     let report = docs.evaluate(&e);
@@ -143,8 +146,9 @@ fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &str) -> Checkpo
         material.push_str(&format!("{}\n{}\n\n", FILES[index], docs.0[index]));
     }
     if matches!(flow.stage, Stage::Implementation | Stage::Test) {
-        material.push_str("src/main.rs\n");
-        material.push_str(source);
+        for (name, body) in source.entries() {
+            material.push_str(&format!("{name}\n{body}\n\n"));
+        }
     }
     Checkpoint {
         run: flow.run,
@@ -154,6 +158,18 @@ fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &str) -> Checkpo
         material,
         issues,
         action,
+    }
+}
+
+/// 需求和设计审批不依赖源码，后两阶段必须能完整读取所见工程。
+///
+/// # Errors
+/// 需要源码时，不支持的清单或路径异常不能视为空文件。
+fn stage_source(root: &Path, flow: &Flow) -> Result<Source, StoreError> {
+    if matches!(flow.stage, Stage::Implementation | Stage::Test) {
+        Source::load(root).map_err(|_| StoreError::Unsupported)
+    } else {
+        Ok(Source::Single(String::new()))
     }
 }
 
@@ -168,7 +184,7 @@ impl ProjectStore {
             [event],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let (texts, source): ([String; 8], String) =
+        let (texts, source): ([String; 8], Source) =
             serde_json::from_str(&json).map_err(|_| StoreError::Unsupported)?;
         let flow: Flow = serde_json::from_str(&state).map_err(|_| StoreError::Unsupported)?;
         let docs = Documents(texts);
@@ -195,7 +211,7 @@ impl ProjectStore {
             if let Some(key) = self.pending(&v.command, v.expected, &("vote", &v))? {
                 let flow = active.ok_or(StoreError::Busy)?;
                 let docs = documents(root);
-                let source = artifact(root, 8).unwrap_or_default();
+                let source = stage_source(root, &flow)?;
                 let point = inspect(&flow, version, &docs, &source);
                 let note = v.note.trim();
                 if note.is_empty()
@@ -210,7 +226,7 @@ impl ProjectStore {
                 } else {
                     (flow.revise(), "退回需求")
                 };
-                if docs != documents(root) || source != artifact(root, 8).unwrap_or_default() {
+                if docs != documents(root) || source != stage_source(root, &flow)? {
                     return Err(StoreError::Busy);
                 }
                 let detail = format!(
@@ -236,14 +252,16 @@ impl ProjectStore {
             }
             return self.checkpoint(root, None);
         }
-        Ok(active.map(|flow| {
-            inspect(
-                &flow,
-                version,
-                &documents(root),
-                &artifact(root, 8).unwrap_or_default(),
-            )
-        }))
+        active
+            .map(|flow| {
+                Ok(inspect(
+                    &flow,
+                    version,
+                    &documents(root),
+                    &stage_source(root, &flow)?,
+                ))
+            })
+            .transpose()
     }
 }
 

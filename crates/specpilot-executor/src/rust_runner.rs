@@ -1,10 +1,11 @@
-//! 仅执行已授权、人工审阅的单文件 Rust CLI。禁止从用例指定程序、Shell、环境或目录。
+//! 仅执行已授权、人工审阅的 Rust CLI。禁止从用例指定程序、Shell、环境或目录。
 //! 工作副本与进程回收不提供系统级隔离。受信程序仍能访问当前用户的系统资源。
 use crate::{
     tree::Tree,
     workspace::{Permission, Plan, Workspace},
 };
 use serde::Deserialize;
+use specpilot_workspace::Source;
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -147,7 +148,7 @@ fn observe(
 }
 
 /// 固定编译选项，保留编译器代理及链接工具所需路径。被测程序不会继承这些变量。
-fn build(work: &Workspace, compiler: &std::path::Path, test: bool) -> Command {
+fn build(work: &Workspace, compiler: &std::path::Path) -> Command {
     let mut cmd = Command::new(compiler);
     work.configure(&mut cmd);
     for key in [
@@ -194,6 +195,12 @@ fn build(work: &Workspace, compiler: &std::path::Path, test: bool) -> Command {
             cmd.env("RUSTUP_HOME", home.join(".rustup"));
         }
     }
+    cmd
+}
+
+/// 固定主入口与单测编译参数，避免用户提供编译选项。
+fn single_build(work: &Workspace, compiler: &std::path::Path, test: bool) -> Command {
+    let mut cmd = build(work, compiler);
     cmd.args(["--edition=2021", "-Dwarnings", "main.rs", "-o"]);
     cmd.arg(format!(
         "{}{}",
@@ -206,7 +213,97 @@ fn build(work: &Workspace, compiler: &std::path::Path, test: bool) -> Command {
     cmd
 }
 
-/// 单文件 Rust 运行器只在临时副本构建。
+/// 将受限工程拷贝到新目录。只使用 Cargo 报告的当前目标程序，不从用户输入解析可执行路径。
+///
+/// # Errors
+/// 缺少工具、写入失败、命令失败、输出异常或路径越界均阻止后续执行。
+fn cargo_targets(
+    source: &Source,
+    work: &Workspace,
+    compiler: &std::path::Path,
+    cancel: &AtomicBool,
+    log: &mut impl FnMut(&str),
+    result: &mut Verification,
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let package = source.package()?.ok_or("缺少 Cargo 清单。")?;
+    let cargo = compiler.with_file_name(format!("cargo{}", env::consts::EXE_SUFFIX));
+    if !cargo.is_file() {
+        return Err("请将 cargo 与 rustc 安装到同一工具目录。".into());
+    }
+    let root = work.root.path();
+    for (name, body) in source.entries() {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().ok_or("缺少目录。")?)
+            .and_then(|_| fs::write(file, body))
+            .map_err(|_| "无法准备工程副本。")?;
+    }
+    let mut program = None;
+    let mut units = Vec::new();
+    for (step, action) in [("build", "build"), ("compile-tests", "test")] {
+        let mut cmd = build(work, &cargo);
+        cmd.env("CARGO_HOME", root.join("cargo-home"))
+            .env("RUSTC", compiler)
+            .env("RUSTFLAGS", "-Dwarnings")
+            .args([
+                action,
+                "--offline",
+                "--message-format=json-render-diagnostics",
+                "--target-dir",
+                "target",
+            ]);
+        if action == "build" {
+            cmd.args(["--bin", &package]);
+        } else {
+            cmd.args(["--locked", "--no-run"]);
+        }
+        log(&format!("cargo {action} · 离线"));
+        // Cargo 元数据只用于定位产物，向用户展示 stderr 诊断与命令状态。
+        let reading = observe(&mut cmd, cancel, 60, &mut |line| {
+            if !line.starts_with("{\"reason\":") {
+                log(line)
+            }
+        })?;
+        if reading.code != 0 {
+            return Err(format!("cargo {action} 失败，退出码 {}", reading.code));
+        }
+        result.commands.insert(step.into(), reading.code);
+        let target = root
+            .join("target")
+            .canonicalize()
+            .map_err(|_| "构建目录不可用。")?;
+        for line in reading
+            .output
+            .split(|c| *c == b'\n')
+            .filter(|b| !b.is_empty())
+        {
+            let message: serde_json::Value =
+                serde_json::from_slice(line).map_err(|_| "Cargo 产物清单无效。")?;
+            if message["reason"] != "compiler-artifact" {
+                continue;
+            }
+            let Some(path) = message["executable"].as_str() else {
+                continue;
+            };
+            let path = PathBuf::from(path)
+                .canonicalize()
+                .map_err(|_| "找不到 Cargo 产物。")?;
+            if !path.starts_with(&target) || !path.is_file() {
+                return Err("Cargo 产物超出范围。".into());
+            }
+            if action == "build"
+                && message["target"]["name"] == package
+                && message["target"]["kind"][0] == "bin"
+            {
+                program = Some(path);
+            } else if action == "test" && message["profile"]["test"] == true {
+                units.push(path);
+            }
+        }
+    }
+    Ok((program.ok_or("未构建 CLI 入口。")?, units))
+}
+
+/// 两种 Rust 运行器只在临时副本构建。
 pub struct RustRunner;
 impl RustRunner {
     /// 编译、执行单元测试并按需逐例比较。空计划只用于阶段间的构建检查。
@@ -214,7 +311,7 @@ impl RustRunner {
     /// # Errors
     /// 构建失败、零单测、忽略测试、取消或环境异常阻塞。行为不符保留为真实失败项。
     pub fn verify(
-        source: &str,
+        source: &Source,
         cases: &[Case],
         cancel: &AtomicBool,
         mut log: impl FnMut(&str),
@@ -230,40 +327,62 @@ impl RustRunner {
         .and_then(|g| g.prepare())
         .map_err(|_| "无法准备编译目录。")?;
         let root = work.root.path();
-        fs::write(root.join("main.rs"), source).map_err(|_| "无法准备代码副本。")?;
         let mut result = Verification::default();
-        for (name, test) in [("build", false), ("compile-tests", true)] {
-            log(name);
-            let reading = observe(&mut build(&work, &compiler, test), cancel, 45, &mut log)?;
-            if reading.code != 0 {
-                return Err(format!("{name} 失败，退出码 {}", reading.code));
+        let (program, units) = match source {
+            Source::Single(body) => {
+                fs::write(root.join("main.rs"), body).map_err(|_| "无法准备代码副本。")?;
+                for (name, test) in [("build", false), ("compile-tests", true)] {
+                    log(name);
+                    let reading = observe(
+                        &mut single_build(&work, &compiler, test),
+                        cancel,
+                        45,
+                        &mut log,
+                    )?;
+                    if reading.code != 0 {
+                        return Err(format!("{name} 失败，退出码 {}", reading.code));
+                    }
+                    result.commands.insert(name.into(), reading.code);
+                }
+                (
+                    root.join(format!("program{}", env::consts::EXE_SUFFIX)),
+                    vec![root.join(format!("unit{}", env::consts::EXE_SUFFIX))],
+                )
             }
-            result.commands.insert(name.into(), reading.code);
-        }
-        let program = |name: &str| {
-            let mut cmd = Command::new(root.join(format!("{name}{}", env::consts::EXE_SUFFIX)));
-            work.configure(&mut cmd);
-            cmd
+            Source::Cargo { .. } => {
+                cargo_targets(source, &work, &compiler, cancel, &mut log, &mut result)?
+            }
         };
-        log("单元测试");
-        let tests = observe(&mut program("unit"), cancel, 20, &mut log)?;
-        let output = String::from_utf8_lossy(&tests.output);
-        let summary = output
-            .lines()
-            .rev()
-            .find(|s| s.starts_with("test result:"))
-            .unwrap_or("");
-        if tests.code != 0
-            || !summary.starts_with("test result: ok. ")
-            || summary.starts_with("test result: ok. 0 passed")
-            || !summary.contains("; 0 ignored;")
-        {
-            return Err(format!("单测没有全部执行通过，退出码 {}。", tests.code));
+        let mut tested = false;
+        for (index, path) in units.iter().enumerate() {
+            log(&format!("测试程序 #{}", index + 1));
+            let mut cmd = Command::new(path);
+            work.configure(&mut cmd);
+            let tests = observe(&mut cmd, cancel, 20, &mut log)?;
+            let output = String::from_utf8_lossy(&tests.output);
+            let summary = output
+                .lines()
+                .rev()
+                .find(|s| s.starts_with("test result:"))
+                .unwrap_or("");
+            if tests.code != 0
+                || !summary.starts_with("test result: ok. ")
+                || !summary.contains("; 0 ignored;")
+            {
+                return Err(format!("单测没有全部执行通过，退出码 {}。", tests.code));
+            }
+            result.commands.insert("unit".into(), tests.code);
+            tested |= !summary.starts_with("test result: ok. 0 passed");
         }
-        result.commands.insert("unit".into(), tests.code);
+        if !tested {
+            return Err("至少需要一条已通过的测试。".into());
+        }
+
         for case in cases {
             log(&case.id);
-            let r = observe(program("program").args(&case.args), cancel, 10, &mut log)?;
+            let mut cmd = Command::new(&program);
+            work.configure(&mut cmd);
+            let r = observe(cmd.args(&case.args), cancel, 10, &mut log)?;
             let expected = &case.expected;
             let passed = r.code == expected.exit
                 && r.output == expected.stdout.as_bytes()

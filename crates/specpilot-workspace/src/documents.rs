@@ -22,7 +22,7 @@ pub fn documents(root: &Path) -> Documents {
 ///
 /// # Errors
 /// 非普通路径、重解析点、大小超限、文件变化和非法 UTF-8 均拒绝。
-fn read(root: &Path, name: &str) -> io::Result<String> {
+pub(super) fn read(root: &Path, name: &str) -> io::Result<String> {
     let path = root.join(name);
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if entry(dir) != Entry::Directory
@@ -78,7 +78,7 @@ pub fn requirement(root: &Path) -> io::Result<String> {
     artifact(root, 1)
 }
 
-/// 只按白名单编号解析文件。8 表示模板唯一源码，其他编号对应文档契约。
+/// 只按白名单编号解析文件。8 表示主源码，其他编号对应文档契约。
 ///
 /// # Errors
 /// 未知编号、危险入口或不完整文件一律拒绝。
@@ -127,8 +127,35 @@ fn artifact_name(index: usize) -> io::Result<&'static str> {
 /// 原文变化、权限、目录或原子替换失败均拒绝。
 pub fn publish(root: &Path, index: usize, previous: &str, body: &str) -> io::Result<()> {
     let name = artifact_name(index)?;
+    replace(root, name, previous, body)
+}
+
+/// 只对宿主已核准的路径写入，逐层检查父目录，复核完整基线。
+///
+/// # Errors
+/// 链接、目录失效、内容变化或写盘失败均退出。
+pub(super) fn replace(root: &Path, name: &str, previous: &str, body: &str) -> io::Result<()> {
     use std::io::Write;
-    if body.trim().is_empty() || body.len() as u64 > LIMIT || artifact(root, index)? != previous {
+    // 已有模块从快照取名，不允许重建丢失的父目录。
+    let baseline = || -> io::Result<String> {
+        let path = root.join(name);
+        if !root.is_absolute() || entry(root) != Entry::Directory {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        for parent in path.ancestors().skip(1).take_while(|p| *p != root) {
+            if entry(parent) != Entry::Directory
+                && !(previous.is_empty() && entry(parent) == Entry::Absent)
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        if entry(&path) == Entry::Absent {
+            Ok(String::new())
+        } else {
+            read(root, name)
+        }
+    };
+    if body.trim().is_empty() || body.len() as u64 > LIMIT || baseline()? != previous {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let path = root.join(name);
@@ -150,7 +177,7 @@ pub fn publish(root: &Path, index: usize, previous: &str, body: &str) -> io::Res
         file.as_file().set_permissions(permissions)?;
     }
     file.as_file().sync_all()?;
-    if artifact(root, index)? != previous {
+    if baseline()? != previous {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     if previous.is_empty() {

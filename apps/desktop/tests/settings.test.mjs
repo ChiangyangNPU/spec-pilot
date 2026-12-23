@@ -83,6 +83,7 @@ function installDesktop(config = {}) {
         return new Promise(resolve => { window.codexDone = resolve })
       case 'pipeline':
         if (args.change) window.change = args.change
+        if (config.cargo) return config.cargo
         return {version: 4, run: 1, stage: 'Implementation', revision: window.change ? 'second' : 'first',
           names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs'],
           files: ['', '', '', '', '', '', '', '', window.change?.body ?? ''], editable: [5, 7, 8],
@@ -875,4 +876,21 @@ test('agent proposal stays unpublished until a user decision', async function pr
   await page.waitForFunction(() => document.querySelector('#srs').value.includes('回复'))
   assert.equal(await page.evaluate(() => window.edit), null)
   assert.match(await page.textContent('#editor-status'), /尚未保存/)
+})
+
+/** 清单只读，主入口以外的模块使用宿主快照生成的编号。 */
+test('cargo template exposes reviewed modules and protects manifest', async function cargoView(t) {
+  const cargo = {version: 1, run: 1, stage: 'Implementation', revision: 'cargo1', package: 'demo',
+    names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs', 'Cargo.toml', 'src/lib.rs'],
+    files: ['', '', '', '', '', '', '', '', 'fn main() {}', '[package]', 'pub fn run() {}'],
+    editable: [5, 7, 8, 10], tasks: ['T1'], repair: {phase: 'Empty'}, behavior: true}
+  const page = await open(t, installDesktop, {home: true, project: sampleProject(), cargo})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.selectOption('#pipe-file', '9')
+  assert.equal(await page.isVisible('#pipe-publish'), false)
+  assert.match(await page.textContent('#pipe-title'), /Cargo · demo/)
+  await page.selectOption('#pipe-file', '10')
+  assert.equal(await page.inputValue('#pipe-text'), 'pub fn run() {}')
+  assert.equal(await page.isVisible('#pipe-publish'), true)
 })

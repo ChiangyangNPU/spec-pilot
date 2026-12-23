@@ -3278,6 +3278,7 @@ dependencies = [
  "serde",
  "serde_json",
  "specpilot-agent",
+ "specpilot-workspace",
  "tempfile",
  "windows-sys 0.61.2",
 ]
@@ -3304,6 +3305,7 @@ dependencies = [
  "serde",
  "specpilot-contracts",
  "tempfile",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]

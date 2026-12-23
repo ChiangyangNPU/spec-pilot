@@ -1,4 +1,4 @@
-//! 单文件 Rust CLI 模板的桌面边界。工作区写入和本机执行分开授权。
+//! Rust CLI 模板的桌面边界。工作区写入和本机执行分开授权。
 use crate::{probe::ProbeState, project::with_project};
 use specpilot_storage::{
     operation::Ticket,
@@ -57,8 +57,9 @@ pub(crate) async fn run_pipeline(
         let p=store.pipeline(root)?;
         if p.version!=expected||p.revision!=revision{return Err("输入已变化，请刷新。".into())}
         let compiler=specpilot_executor::rust_runner::compiler()?;
+        let mode=if let Some(name)=p.package{format!("Cargo 包 {name} · 清单及 {} 份源码 · 离线构建和测试",p.names.len()-9)}else{"单文件 src/main.rs · 编译和单测".into()};
         let scope=if p.behavior{"执行冻结用例并创建或替换 docs/06-test-report.md。"}else{"本次只编译和运行单元测试。"};
-        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n在临时目录编译 src/main.rs、执行单元测试。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。本次不会调用模型。",root.display(),p.run,p.revision,compiler.display()))
+        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。本次不会调用模型。",root.display(),p.run,p.revision,compiler.display()))
     }).await?;
     let allowed = tauri::async_runtime::spawn_blocking(move || {
         window

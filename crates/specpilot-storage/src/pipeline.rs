@@ -1,4 +1,4 @@
-//! 个人工作台的单文件 Rust CLI 模板。所有阶段材料来自固定入口，真实执行证据不能从 IPC 导入。
+//! 个人工作台的Rust CLI 模板。所有阶段材料来自固定入口，真实执行证据不能从 IPC 导入。
 use crate::{approval::evidence, manuscript::digest, operation::Ticket, project::ProjectStore};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
@@ -7,14 +7,14 @@ use specpilot_core::{
     Stage, Strategy,
 };
 use specpilot_executor::rust_runner::{Case, Expectation, RustRunner, Verification};
-use specpilot_workspace::{artifact, publish, Documents, FILES};
+use specpilot_workspace::{artifact, publish, Documents, Source, FILES};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// 项目中的单文件 Rust 模板。报告只由宿主生成。
+/// 项目中的Rust 模板。报告只由宿主生成。
 #[derive(Serialize)]
 pub struct Pipeline {
     /// 当前研发版本。
@@ -25,8 +25,10 @@ pub struct Pipeline {
     pub stage: Stage,
     /// 预期执行或审批的工作区摘要。
     pub revision: String,
-    /// 文件名列表，最后一项为唯一源码入口。
-    pub names: Vec<&'static str>,
+    /// 文件名列表，8 为主入口，其后是只读清单及其他模块。
+    pub names: Vec<String>,
+    /// 为空时使用单文件模式，否则显示已解析的 Cargo 包名。
+    pub package: Option<String>,
     /// 按固定编号排列的原文。
     pub files: Vec<String>,
     /// 当前允许显式发布的编号。
@@ -67,14 +69,29 @@ pub struct Review {
     pub cause: String,
 }
 
-/// 计算严格输入摘要，任务状态、行尾、报告及源码任一变化都需要重新验证。
-pub(crate) fn candidate(docs: &Documents, source: &str) -> String {
+/// 散列主入口或整个 Cargo 工程，修复记录只保存定长标识与版本前缀。
+fn source_digest(source: &Source) -> String {
+    match source {
+        Source::Single(body) => digest(body),
+        Source::Cargo { .. } => {
+            let mut key = String::from("cargo-v1:");
+            for (name, body) in source.entries() {
+                key.push_str(&digest(name));
+                key.push_str(&digest(body));
+            }
+            format!("cargo-v1:{}", digest(&key))
+        }
+    }
+}
+
+/// 单文件继续使用旧摘要，多文件增加独立标识与定长的名称和内容摘要。
+pub(crate) fn candidate(docs: &Documents, source: &Source) -> String {
     let parts = docs
         .0
         .iter()
         .map(String::as_str)
-        .chain([source])
         .map(digest)
+        .chain([source_digest(source)])
         .collect::<String>();
     digest(&parts)
 }
@@ -91,19 +108,16 @@ fn replay(flow: &Flow) -> Result<Repair, String> {
     Ok(repair)
 }
 
-/// 固定读取八份文档与唯一源码。危险目录和链接不能当成未创建。
+/// 固定读取八份文档与完整模板源码。危险目录和链接不能当成未创建。
 ///
 /// # Errors
 /// 文件不安全、超出预算或正在被替换时拒绝执行。
-fn load(root: &Path) -> Result<(Documents, String), String> {
+fn load(root: &Path) -> Result<(Documents, Source), String> {
     let mut docs = Documents::default();
     for (index, body) in docs.0.iter_mut().enumerate() {
         *body = artifact(root, index).map_err(|_| format!("无法安全读取 {}。", FILES[index]))?;
     }
-    Ok((
-        docs,
-        artifact(root, 8).map_err(|_| "无法安全读取 src/main.rs。")?,
-    ))
+    Ok((docs, Source::load(root)?))
 }
 
 /// 仅接受七列冻结用例。参数直接传给已编译程序，无命令行拆词。
@@ -267,7 +281,7 @@ impl ProjectStore {
             .filter(|f| f.status == Life::Active)
             .ok_or("请创建或恢复研发运行。")?;
         let (docs, source) = load(root)?;
-        let editable = match flow.stage {
+        let mut editable = match flow.stage {
             Stage::Design => vec![0, 2, 3, 4],
             Stage::Implementation => vec![5, 7, 8],
             _ => vec![],
@@ -275,15 +289,22 @@ impl ProjectStore {
         let tasks = docs.coding_tasks();
         let revision = candidate(&docs, &source);
         let mut files = Vec::from(docs.0);
-        files.push(source);
-        let mut names = Vec::from(FILES);
-        names.push("src/main.rs");
+        let mut names = Vec::from(FILES.map(str::to_owned));
+        let package = source.package()?;
+        for (name, body) in source.entries() {
+            if flow.stage == Stage::Implementation && names.len() > 8 && name.ends_with(".rs") {
+                editable.push(names.len());
+            }
+            names.push(name.to_owned());
+            files.push(body.to_owned());
+        }
         Ok(Pipeline {
             version,
             run: flow.run,
             stage: flow.stage,
             revision,
             names,
+            package,
             files,
             editable,
             tasks,
@@ -317,8 +338,16 @@ impl ProjectStore {
             .1
             .ok_or("运行不存在。")?;
         flow.proof = None;
-        publish(root, change.index, &p.files[change.index], &change.body)
-            .map_err(|_| "未能发布，请检查文件和权限。")?;
+        if change.index >= 8 {
+            let (docs, source) = load(root)?;
+            if candidate(&docs, &source) != change.revision {
+                return Err("源码已变化，请重新核对。".into());
+            }
+            source.publish(root, change.index - 8, &change.body)?;
+        } else {
+            publish(root, change.index, &p.files[change.index], &change.body)
+                .map_err(|_| "未能发布，请检查文件和权限。")?;
+        }
         self.record(
             &ticket.command,
             ticket.expected,
@@ -398,11 +427,11 @@ pub fn execute(
         || review.tasks != docs.coding_tasks()
         || review.tasks.is_empty()
         || [0, 5, 7].iter().any(|i| docs.0[*i].trim().is_empty())
-        || source.trim().is_empty()
+        || source.entries()[0].1.trim().is_empty()
     {
         return Err("需要完整代码、约束、说明、README、编码任务确认与人工审阅意见。".into());
     }
-    let patch = digest(&source);
+    let patch = source_digest(&source);
     let repair = replay(flow)?;
     if !matches!(repair.state().phase, Phase::Ready | Phase::Empty) {
         return Err("当前修复已关闭或暂停，请检查阶段与指引。".into());

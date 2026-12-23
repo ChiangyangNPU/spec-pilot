@@ -180,3 +180,76 @@ fn manual_boundaries() {
         assert_eq!(store.head().unwrap().1.unwrap().status, Life::Delivered);
     }
 }
+
+/// 拆分真实模块和集成测试。失败或忽略测试阻断签发，验收覆盖全部路径和内容。
+#[test]
+fn cargo_module_delivery() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let manifest = "[package]\nname='echo-tool'\nedition='2021'\nversion='0.1.0'\n[dependencies]\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let original = artifact(root, 8).unwrap();
+    let (helper, main) = original.split_once("/// 回显参数").unwrap();
+    let helper = helper.split_once("/// 提取").unwrap().1;
+    let module = format!("/// 提取{}", helper.replace("fn first", "pub fn first"));
+    fs::create_dir(root.join("src/parser")).unwrap();
+    fs::write(root.join("src/parser/mod.rs"), &module).unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        format!("mod parser;\nuse parser::first;\nuse std::process::ExitCode;\n/// 回显参数{main}"),
+    )
+    .unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    let integration = root.join("tests/smoke.rs");
+    fs::write(
+        &integration,
+        "/// 禁止忽略测试。\n#[test] #[ignore] fn smoke() {}",
+    )
+    .unwrap();
+    assert!(verify(root, &mut store, false)
+        .unwrap_err()
+        .contains("单测"));
+    fs::write(
+        &integration,
+        "/// 核对测试入口。\n#[test] fn smoke() { assert_eq!(2+2,4); }",
+    )
+    .unwrap();
+    let p = store.pipeline(root).unwrap();
+    assert_eq!(p.package.as_deref(), Some("echo-tool"));
+    assert_eq!(p.names[9], "Cargo.toml");
+    assert!(!p.editable.contains(&9));
+    assert_eq!(p.names[10], "src/parser/mod.rs");
+    store
+        .publish_artifact(
+            root,
+            Ticket {
+                command: "module".into(),
+                expected: p.version,
+            },
+            Publication {
+                index: 10,
+                body: format!("{module}\n"),
+                revision: p.revision,
+            },
+        )
+        .unwrap();
+    verify(root, &mut store, false).unwrap();
+    assert!(!root.join("target").exists());
+    assert!(!root.join("Cargo.lock").exists());
+    fs::write(root.join("src/parser/mod.rs"), &module).unwrap();
+    assert!(!store
+        .checkpoint(root, None)
+        .unwrap()
+        .unwrap()
+        .issues
+        .is_empty());
+    fs::write(root.join("src/parser/mod.rs"), format!("{module}\n")).unwrap();
+    approve(root, &mut store);
+    fs::remove_dir_all(root.join("src")).unwrap();
+    let delivered = store.delivery(store.head().unwrap().0).unwrap();
+    assert!(delivered.contains("src/parser/mod.rs"));
+    assert!(delivered.contains("tests/smoke.rs"));
+    assert!(delivered.contains(manifest));
+}

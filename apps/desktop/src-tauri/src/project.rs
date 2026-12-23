@@ -130,14 +130,15 @@ fn check(
         Node::Contracts => {
             let docs = specpilot_workspace::documents(root);
             // 只有运行服务留存且仍匹配的证据才可用于预检。仅有 Markdown 时仍然阻塞。
-            let source = specpilot_workspace::artifact(root, 8).unwrap_or_default();
+            let source = specpilot_workspace::Source::load(root).ok();
             let mut facts = flow
-                .map(|f| specpilot_storage::approval::verified(f, &docs, &source))
+                .zip(source.as_ref())
+                .map(|(f, s)| specpilot_storage::approval::verified(f, &docs, s))
                 .unwrap_or_default();
             facts.blocked = blocked;
             let report = docs.evaluate(&facts);
             if docs != specpilot_workspace::documents(root)
-                || source != specpilot_workspace::artifact(root, 8).unwrap_or_default()
+                || source != specpilot_workspace::Source::load(root).ok()
             {
                 return (
                     ResultKind::Failed,
