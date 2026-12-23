@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(missing_docs)]
 
+mod codex;
 mod commands;
 mod environment;
 mod probe;
@@ -23,6 +24,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(codex::CodexState::default())
         .manage(probe::ProbeState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
@@ -31,6 +33,8 @@ fn main() {
             commands::set_appearance,
             commands::preview_strategy,
             environment::inspect_environment,
+            codex::check_codex,
+            codex::cancel_codex,
             probe::run_probe,
             probe::cancel_probe,
             probe::probe_history,

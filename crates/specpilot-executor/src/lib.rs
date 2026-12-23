@@ -3,6 +3,7 @@
 
 #![deny(missing_docs)]
 
+pub mod codex;
 mod tree;
 pub mod workspace;
 use serde::{Deserialize, Serialize};

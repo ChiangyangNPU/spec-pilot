@@ -164,3 +164,4 @@ dialog p { margin-top: 12px; }
 #probe-records li + li { border-top: 1px solid var(--line); }
 #probe-records time { color: var(--muted); }
 #probe-warning { color: var(--remove); }
+#codex-check { margin-top: 24px; } #codex-check .row { justify-content: flex-start; flex-wrap: wrap; margin: 12px 0; }

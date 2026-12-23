@@ -204,6 +204,7 @@ async function initialize() {
   syncWindow(true)
   initializeEnvironment(invoke)
   initializeProbe(invoke)
+  initializeCodex(invoke)
   initializeProject(invoke)
   initializeUpdates(preferences)
 }

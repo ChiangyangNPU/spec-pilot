@@ -1,5 +1,6 @@
 //! 无 I/O 的单次会话协议。调用方负责行长、进程超时和退出状态，适配器只解释帧。
 #![deny(missing_docs)]
+pub mod codex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

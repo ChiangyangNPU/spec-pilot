@@ -67,11 +67,11 @@ pub(crate) struct ProbeState {
 }
 
 /// 仅表示当前进程中的一次自检，不授予其他程序执行权限。
-struct Run {
+pub(crate) struct Run {
     /// 取消命令必须匹配当前运行的编号。
-    id: u32,
+    pub(crate) id: u32,
     /// 仅执行库可以据此停止子进程，用户点击不等于停止完成。
-    cancelled: AtomicBool,
+    pub(crate) cancelled: AtomicBool,
 }
 
 impl ProbeState {
@@ -80,7 +80,7 @@ impl ProbeState {
     /// # Errors
     ///
     /// 已有任务或并发状态损坏时拒绝新请求。
-    fn begin(&self) -> Result<Arc<Run>, String> {
+    pub(crate) fn begin(&self) -> Result<Arc<Run>, String> {
         let mut active = self.active.lock().map_err(|_| "请重启应用后重试。")?;
         if active.upgrade().is_some() {
             return Err("已有自检正在运行，请稍后重试。".into());
@@ -98,7 +98,7 @@ impl ProbeState {
     /// # Errors
     ///
     /// 锁损坏时无法可靠取消，不向界面承诺已终止。
-    fn cancel(&self, id: u32) -> Result<bool, String> {
+    pub(crate) fn cancel(&self, id: u32) -> Result<bool, String> {
         let active = self.active.lock().map_err(|_| "无法确认自检状态。")?;
         let Some(run) = active.upgrade().filter(|run| run.id == id) else {
             return Ok(false);

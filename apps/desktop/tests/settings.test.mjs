@@ -61,6 +61,7 @@ function installDesktop(config = {}) {
   window.inspections = 0
   window.projects = []
   window.historyQueries = 0
+  window.codex = []
   window.probes = []
   window.cancelled = []
 
@@ -72,6 +73,15 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'check_codex':
+        window.codex.push(args.model)
+        args.onStarted.onmessage(0)
+        if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
+        return new Promise(resolve => { window.codexDone = resolve })
+      case 'cancel_codex':
+        window.codex.push(args.id)
+        window.codexDone({status: 'Cancelled'})
+        return true
       case 'probe_history':
         if (++window.historyQueries === 2) throw '其他窗口正在使用自检记录。'
         return config.history ?? []
@@ -581,4 +591,17 @@ test('probe history preserves unknown outcomes and clears stale records', async 
   await page.locator('#probe-history').click()
   await rows.first().waitFor()
   assert.equal(await rows.count(), 2)
+})
+/** 两个动作分开触发，只传权限意图与通道。连接成功不能显示模型验证成功。 */
+test('Codex connection and paid probe require separate actions', async function checkCodex(t) {
+  const page = await open(t, installDesktop)
+  await page.click('a[href="#environment"]')
+  assert.deepEqual(await page.evaluate(() => window.codex), [])
+  await page.click('[data-model=no]')
+  await page.waitForSelector('#stop-codex:not([hidden])')
+  await page.click('#stop-codex')
+  await page.waitForFunction(() => document.querySelector('#codex-state').textContent === '已取消')
+  await page.click('[data-model=yes]')
+  await page.waitForFunction(() => document.querySelector('#codex-state').textContent.includes('固定回复已核对'))
+  assert.deepEqual(await page.evaluate(() => window.codex), [false, 0, true])
 })

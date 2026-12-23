@@ -10,6 +10,7 @@
   <script src="updates.js" defer></script>
   <script src="environment.js" defer></script>
   <script src="probe.js" defer></script>
+  <script src="codex.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -87,6 +88,14 @@
         <p id="environment-status" role="status">请在桌面应用中检查本机环境。</p>
         <ul id="environment-list" class="checks" hidden></ul>
         <p class="about-foot">结果仅在当前窗口显示。工具的登录状态和沙箱隔离能力需另行验证。</p>
+        <div id="codex-check" hidden>
+          <h2>Codex CLI</h2>
+          <p>检查连接仅创建临时只读会话。模型验证会向 OpenAI 发送固定测试消息，可能产生费用。</p>
+          <div class="row"><button data-model="no" type="button">检查连接</button>
+            <button data-model="yes" type="button">验证模型回复</button>
+            <button id="stop-codex" type="button" hidden>取消</button></div>
+          <p id="codex-state" role="status">不会传入项目文件。每次运行前需确认权限。</p>
+        </div>
         <div id="probe" hidden>
           <div class="row">
             <div><h2>执行器自检</h2><p>运行内置的多行待办样例，预计约 2 秒后返回退出码 2。</p></div>
