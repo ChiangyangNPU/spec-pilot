@@ -35,14 +35,23 @@ function createPreferences() {
   let queue = Promise.resolve('')
 
   /**
-   * 从当前用户选择计算实际的明暗与样式类。只更新 DOM，保留表单焦点和选项。
-   * 系统事件也可调用本函数，手动模式下实际明暗不受系统变化影响。
+   * 已选模式与实际颜色分开保存。桌面解除强制主题后优先使用原生返回值，
+   * 避免媒体查询尚未更新时把上一模式当成系统主题。相同颜色不重写属性。
+   * @param {'light'|'dark'} [effective] 本次原生同步后的实际明暗。
    */
+  function applyMode(effective) {
+    const root = document.documentElement
+    const system = effective ?? (dark.matches ? 'dark' : 'light')
+    const mode = state.mode === 'system' ? system : state.mode
+    if (root.dataset.mode !== mode) root.dataset.mode = mode
+  }
+
+  /** 初始化时直接应用明暗。后续桌面切换由控制器等待原生结果，再更新页面。 */
   function apply() {
     const root = document.documentElement
-    root.dataset.mode = state.mode === 'system' ? (dark.matches ? 'dark' : 'light') : state.mode
-    root.dataset.palette = state.palette
-    root.dataset.size = state.size
+    if (!invoke || !root.dataset.mode) applyMode()
+    if (root.dataset.palette !== state.palette) root.dataset.palette = state.palette
+    if (root.dataset.size !== state.size) root.dataset.size = state.size
     root.classList.toggle('contrast', state.contrast)
     root.classList.toggle('compact', state.compact)
   }
@@ -152,9 +161,8 @@ function createPreferences() {
     return queue
   }
 
-  dark.addEventListener('change', apply)
   // 浏览器的 restore 在首次异步等待前已完成外观应用。桌面控制器等待同一个任务。
-  return {state, defaults, save, ready: restore(), invoke, whenSaved}
+  return {state, defaults, save, ready: restore(), invoke, whenSaved, applyMode, dark}
 }
 
 const preferences = createPreferences()

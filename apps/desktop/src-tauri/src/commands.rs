@@ -47,21 +47,32 @@ pub(crate) async fn save_settings(
         .map_err(|_| "保存设置的后台任务未完成。")?
 }
 
-/// 将用户选择的 `mode` 应用到调用命令的原生窗口，跟随系统时清除强制主题。
+/// 将 `mode` 应用到当前窗口。跟随系统时先清除覆盖，再读取有效明暗。
+/// `initial` 只在首帧恢复时为真，后续切换不会重复显示窗口或抢回焦点。
 ///
 /// # Errors
 ///
-/// 即便平台拒绝更新标题栏，也要先尝试显示原本隐藏的窗口，再报告主题错误。
+/// 同步、读取主题或首次显示失败时返回提示。主题失败也要让首次启动的窗口可见。
 #[tauri::command]
-pub(crate) fn set_appearance(window: WebviewWindow, mode: Mode) -> Result<(), String> {
+pub(crate) fn set_appearance(
+    window: WebviewWindow,
+    mode: Mode,
+    initial: bool,
+) -> Result<Mode, String> {
     let theme = match mode {
         Mode::Light => Some(Theme::Light),
         Mode::Dark => Some(Theme::Dark),
         Mode::System => None,
     };
-    let applied = window.set_theme(theme);
-    window.show().map_err(|_| "无法显示设置窗口。")?;
-    applied.map_err(|_| "原生窗口外观未能同步。".into())
+    let applied = window.set_theme(theme).and_then(|()| window.theme());
+    if initial {
+        window.show().map_err(|_| "无法显示设置窗口。")?;
+    }
+    match applied {
+        Ok(Theme::Dark) => Ok(Mode::Dark),
+        Ok(Theme::Light) => Ok(Mode::Light),
+        _ => Err("原生窗口外观未能同步。".into()),
+    }
 }
 
 /// 把内核判定转为设置页文字，确保新增领域分支时编译器要求补全展示映射。

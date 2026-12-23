@@ -5,6 +5,7 @@
 const {state, defaults, save, invoke} = preferences
 const form = document.querySelector('form')
 const notice = document.querySelector('#notice')
+const saving = document.querySelector('#saving')
 const reset = document.querySelector('#reset')
 const policy = document.querySelector('#policy')
 const navigation = document.querySelector('nav')
@@ -13,8 +14,11 @@ const updateDialog = document.querySelector('#update-confirm')
 const messages = {storage: '', appearance: '', preview: ''}
 let current
 let appearanceQueue = Promise.resolve()
+let appearanceId = 0
+let appearancePending = false
 let previewId = 0
 let saveId = 0
+let savingTimer
 
 /**
  * 只更新指定来源的反馈，避免标题栏或预览错误掩盖写盘失败。
@@ -27,22 +31,40 @@ function report(source, message) {
 }
 
 /**
- * 同步一次标题栏主题。即使调用失败，队列也要能继续处理下一次选择。
+ * 仅执行最新的排队请求。首次请求负责显示窗口，不能跳过。
  * @param {Preferences['mode']} mode 入队时用户选定的模式。
+ * @param {number} request 请求序号，过期时不触碰页面背景与提示。
+ * @param {boolean} initial 是否需要在原生外观恢复后显示初始窗口。
  * @returns {Promise<void>} 本次同步和对应提示均已完成。
  */
-async function updateWindow(mode) {
+async function updateWindow(mode, request, initial) {
+  if (!initial && request !== appearanceId) return
+  let effective
+  let error = ''
   try {
-    await invoke('set_appearance', {mode})
-    report('appearance', '')
+    effective = await invoke('set_appearance', {mode, initial})
   } catch {
-    report('appearance', '原生窗口外观未能同步。')
+    error = '原生窗口外观未能同步。'
   }
+  if (request !== appearanceId) return
+  appearancePending = false
+  preferences.applyMode(effective)
+  report('appearance', error)
 }
 
-/** 串行发送原生主题命令，避免慢请求晚于新选择生效。浏览器只更新 CSS。 */
-function syncWindow() {
-  if (invoke) appearanceQueue = appearanceQueue.then(updateWindow.bind(null, state.mode))
+/**
+ * 串行发送原生主题命令。同步期间忽略由上一模式触发的媒体事件。
+ * @param {boolean} [initial] 首次恢复使用 true，普通切换不重新显示窗口。
+ */
+function syncWindow(initial = false) {
+  if (!invoke) return
+  appearancePending = true
+  appearanceQueue = appearanceQueue.then(updateWindow.bind(null, state.mode, ++appearanceId, initial))
+}
+
+/** 系统切换只更新实际颜色，不产生新的偏好快照或对原生层的回写。 */
+function systemAppearanceChanged() {
+  if (state.mode === 'system' && !appearancePending) preferences.applyMode()
 }
 
 /**
@@ -105,6 +127,11 @@ function reflect() {
   }
 }
 
+/** 慢写入在标题行反馈，短写入只标注忙碌状态，避免一帧提示挤动整个表单。 */
+function showSaving() {
+  saving.textContent = '正在保存…'
+}
+
 /**
  * 保存当前状态，只有最新一次操作能更新提示，避免前一次成功掩盖待写或失败状态。
  * @param {string} success 成功后显示的提示，普通编辑结束时清空反馈。
@@ -112,9 +139,16 @@ function reflect() {
  */
 async function saveChanges(success = '') {
   const request = ++saveId
-  if (invoke) report('storage', '正在保存设置…')
+  if (invoke && !form.hasAttribute('aria-busy')) {
+    form.setAttribute('aria-busy', 'true')
+    savingTimer = setTimeout(showSaving, 300)
+  }
   const warning = await save()
-  if (request === saveId) report('storage', warning || success)
+  if (request !== saveId) return
+  clearTimeout(savingTimer)
+  saving.textContent = ''
+  form.removeAttribute('aria-busy')
+  report('storage', warning || success)
 }
 
 /**
@@ -131,10 +165,11 @@ function changePreference({target}) {
 
 /** 只恢复当前分类，并刷新对应预览。其他页面的个性化选项保持原值。 */
 function resetSection() {
+  const previousMode = state.mode
   for (const input of current.querySelectorAll('input')) state[input.name] = defaults[input.name]
   saveChanges('已恢复本页默认设置。')
   reflect()
-  if (current.id === 'appearance') syncWindow()
+  if (state.mode !== previousMode) syncWindow()
   if (current.id === 'strategy') preview()
 }
 
@@ -165,7 +200,8 @@ async function initialize() {
   window.addEventListener('hashchange', showSection)
   window.addEventListener('keydown', handleShortcut)
   document.body.inert = false
-  syncWindow()
+  preferences.dark.addEventListener('change', systemAppearanceChanged)
+  syncWindow(true)
   initializeUpdates(preferences)
 }
 

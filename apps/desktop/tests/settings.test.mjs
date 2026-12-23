@@ -53,6 +53,7 @@ async function open(t, setup, options) {
 function installDesktop(config = {}) {
   if (config.legacy) localStorage.setItem('specpilot.settings.v1', JSON.stringify(config.legacy))
   window.calls = []
+  window.initials = []
   window.writes = []
   window.disk = config.disk ?? null
   window.checks = 0
@@ -91,11 +92,13 @@ function installDesktop(config = {}) {
         window.disk = structuredClone(args.settings)
         return
       case 'set_appearance':
+        window.initials.push(args.initial)
         if (config.pauseDark && args.mode === 'dark') {
           await new Promise(resolve => { window.finishDark = resolve })
         }
         window.calls.push(args.mode)
-        return
+        if (config.themeError && !args.initial) throw '未能同步原生主题。'
+        return args.mode === 'system' ? config.systemMode : args.mode
       case 'preview_strategy':
         if (config.pauseAuto && args.strategy === 'auto') {
           await new Promise(resolve => { window.finishOld = resolve })
@@ -121,6 +124,61 @@ test('system changes are live while manual mode and palette survive reload', asy
   assert.equal(await page.locator('html[data-mode=light][data-palette=indigo].contrast').count(), 1)
   await page.locator('[name=mode][value=system]').check()
   assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark')
+})
+
+/** 同色互切与慢写入不得重写页面颜色、移动内容或再次请求显示原生窗口。 */
+test('system and matching manual mode preserve the page during slow writes', async t => {
+  for (const mode of ['light', 'dark']) {
+    const page = await open(t, installDesktop, {pauseWrite: true, systemMode: mode})
+    await page.emulateMedia({colorScheme: mode})
+    await page.waitForSelector('html[data-mode=' + mode + ']')
+    await page.setViewportSize({width: 640, height: 540})
+    const section = page.locator('#appearance')
+    const before = await section.boundingBox()
+    await page.evaluate(() => {
+      window.modeWrites = 0
+      /** 捕获相同值的冗余赋值，单纯检查最终颜色会遗漏这些写入。 */
+      function countWrites(records) { window.modeWrites += records.length }
+      new MutationObserver(countWrites).observe(document.documentElement, {attributeFilter: ['data-mode']})
+    })
+    await page.locator('[name=mode][value=' + mode + ']').check()
+    await page.waitForSelector('#saving:not(:empty)')
+    assert.deepEqual(await section.boundingBox(), before)
+    assert.equal(await page.locator('main form').getAttribute('aria-busy'), 'true')
+    await page.locator('[name=mode][value=system]').check()
+    await page.waitForFunction(() => window.calls.length === 3)
+    assert.deepEqual(await section.boundingBox(), before)
+    await page.evaluate(() => window.finishWrite())
+    await page.waitForFunction(() => window.disk?.mode === 'system')
+    assert.equal(await page.locator('#saving').textContent(), '')
+    assert.deepEqual(await section.boundingBox(), before)
+    assert.equal(await page.evaluate(() => window.modeWrites), 0)
+    assert.deepEqual(await page.evaluate(() => window.initials), [true, false, false])
+  }
+})
+
+/** 原生返回优先于滞后的 WebView 媒体值。同步失败仍显示用户选择并允许再切换。 */
+test('switching back to system resolves the native mode before media catches up', async t => {
+  const page = await open(t, installDesktop, {systemMode: 'dark'})
+  await page.waitForSelector('html[data-mode=dark]')
+  await page.locator('[name=mode][value=light]').check()
+  await page.waitForSelector('html[data-mode=light]')
+  await page.locator('[name=mode][value=system]').check()
+  await page.waitForSelector('html[data-mode=dark]')
+  // 等到浏览器真正派发深色事件再切回浅色，避免两次模拟操作在同一帧被合并。
+  await page.evaluate(() => {
+    window.mediaReady = new Promise(resolve => {
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => resolve(true), {once: true})
+    })
+  })
+  await page.emulateMedia({colorScheme: 'dark'})
+  await page.waitForFunction(() => window.mediaReady)
+  await page.emulateMedia({colorScheme: 'light'})
+  await page.waitForSelector('html[data-mode=light]')
+  const error = await open(t, installDesktop, {themeError: true})
+  await error.locator('[name=mode][value=dark]').check()
+  await error.waitForSelector('html[data-mode=dark]')
+  assert.match(await error.locator('#notice').textContent(), /原生窗口/)
 })
 
 /** 最小窗口宽度下不应横向溢出，阅读页重置不得覆盖外观与策略。 */
@@ -153,6 +211,7 @@ test('rapid changes leave the last selection in the native bridge', async t => {
   const page = await open(t, installDesktop, {pauseDark: true})
   await page.locator('[name=mode][value=dark]').check()
   await page.waitForFunction(() => typeof window.finishDark === 'function')
+  assert.equal(await page.locator('html').getAttribute('data-mode'), 'light')
   await page.locator('[name=mode][value=light]').check()
   await page.evaluate(() => window.finishDark())
   await page.waitForFunction(() => window.calls.length === 3)

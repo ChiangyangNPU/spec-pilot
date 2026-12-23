@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   settings:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: apps/desktop
@@ -30,7 +30,14 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - run: npx playwright install --with-deps chromium
+      - name: Select a browser for Playwright
+        run: |
+          if command -v google-chrome >/dev/null; then
+            google-chrome --version
+            echo "BROWSER_CHANNEL=chrome" >> "$GITHUB_ENV"
+          else
+            npx playwright install --with-deps chromium
+          fi
       - run: npm test
 
   rust:
