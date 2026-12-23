@@ -286,3 +286,21 @@ pub(crate) async fn requirement_revision(
     })
     .await
 }
+
+/// 获取或提交活动运行的检查点，复核阶段产物。投票不能启动外部程序。
+///
+/// # Errors
+/// 意见无效、审批材料过时或缺少证据时拒绝。
+#[tauri::command]
+pub(crate) async fn checkpoint(
+    app: AppHandle,
+    selection: u32,
+    vote: Option<specpilot_storage::approval::Vote>,
+) -> Result<Option<specpilot_storage::approval::Checkpoint>, String> {
+    with_project(app, selection, move |root, store| {
+        store
+            .checkpoint(root, vote)
+            .map_err(|_| "检查点已变化、意见无效或门禁未通过，请刷新核对。".into())
+    })
+    .await
+}

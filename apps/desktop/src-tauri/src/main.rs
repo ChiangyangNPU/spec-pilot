@@ -44,6 +44,7 @@ fn main() {
             project::choose_project,
             project::project_runs,
             project::workflow,
+            project::checkpoint,
             project::requirement,
             project::requirement_revision,
             project::forget_project,

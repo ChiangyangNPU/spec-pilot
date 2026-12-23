@@ -24,6 +24,7 @@ function initializeProject(invoke) {
     render(selected)
   }
   const editor = initializeEditor(invoke, published)
+  const selectApproval = initializeApproval(invoke)
   const selectCenter = initializeCenter(invoke)
   const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
@@ -43,6 +44,7 @@ function initializeProject(invoke) {
     editor.select(null)
     display(null)
     hint.textContent = ''
+    selectApproval(null)
     selectCenter(null)
     selectRuns(null)
     report.hidden = true
@@ -62,6 +64,7 @@ function initializeProject(invoke) {
     if (selected !== snapshot) {
       selected = snapshot
       editor.select(snapshot.selection)
+      selectApproval(snapshot.selection)
       selectCenter(snapshot.selection)
       selectRuns(snapshot.selection)
     }

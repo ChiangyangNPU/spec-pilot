@@ -1,0 +1,87 @@
+/**
+ * 每次进入重新读取检查点。审批只发送意见和版本，禁止用隐藏状态代签。
+ * @param {Function} bridge 原生调用。
+ * @returns {Function} 项目切换时清除全部材料。
+ */
+function initializeApproval(bridge) {
+  const panel = document.querySelector('#review-body')
+  const status = document.querySelector('#review-status')
+  const title = document.querySelector('#review-title')
+  const revision = document.querySelector('#review-version')
+  const material = document.querySelector('#review-material')
+  const issues = document.querySelector('#review-issues')
+  const note = document.querySelector('#review-note')
+  const accept = document.querySelector('#approve-stage')
+  const reject = document.querySelector('#reject-stage')
+  const refresh = document.querySelector('#review-refresh')
+  const names = {Requirements: '需求确认', Design: '设计、任务与用例冻结', Implementation: '编码审查', Test: '交付验收'}
+  let view
+
+  /** 显示宿主核对结论。退回允许在缺少文件时提出。 */
+  function show(point) {
+    panel.hidden = !point
+    if (!point) {
+      status.textContent = '没有可处理的检查点，请在运行中心创建或恢复运行。'
+      return
+    }
+    title.textContent = '运行 #' + point.run + ' · ' + names[point.stage]
+    revision.textContent = '输入修订 · ' + point.revision
+    material.textContent = point.material
+    issues.textContent = point.issues.slice(0, 40).join('\n')
+    status.textContent = point.issues.length ? '有 ' + point.issues.length + ' 项待处理，最多显示前 40 项。' : '请逐项核对正式版与环境。审批意见将保存在本机。'
+    accept.textContent = point.action
+    reject.disabled = false
+    accept.disabled = point.issues.length > 0
+  }
+
+  /** 用当前所见版本提交一次，刷新失败不允许点击旧批准，但保留意见。 */
+  async function review(event) {
+    const current = view
+    if (!current || current.busy) return
+    const target = event?.currentTarget
+    const voting = target === accept || target === reject
+    if (voting && !note.value.trim()) {
+      status.textContent = '请先填写审阅意见。'
+      note.focus()
+      return
+    }
+    if (voting && !window.confirm('确认执行「' + target.textContent + '」并记入当前运行？')) return
+    const vote = voting ? {command: crypto.randomUUID(), expected: current.point.version, revision: current.point.revision, accept: target === accept, note: note.value.trim()} : null
+    current.busy = refresh.disabled = panel.inert = true
+    status.textContent = '核对输入版本中…'
+    try {
+      const point = await bridge('checkpoint', {selection: current.selection, vote})
+      if (view !== current) return
+      if (vote || point?.version !== current.point?.version || point?.revision !== current.point?.revision) note.value = ''
+      current.point = point
+      show(point)
+      if (vote) {
+        document.querySelector('#refresh-flow').click()
+        status.textContent = '已记录决定。' + (point ? status.textContent : '请在运行中心查看历史。')
+      }
+    } catch (error) {
+      if (view !== current) return
+      accept.disabled = reject.disabled = true
+      status.textContent = typeof error === 'string' ? error : '审批不可用，请刷新。'
+    } finally {
+      current.busy = false
+      if (view === current) refresh.disabled = panel.inert = false
+    }
+  }
+
+  /** 主动访问审批时读取正式文件。 */
+  function enter() {
+    if (location.hash === '#review') review()
+  }
+  for (const button of [accept, reject, refresh]) button.addEventListener('click', review)
+  window.addEventListener('hashchange', enter)
+  /** 更换项目清除已读正文和未提交的意见。 */
+  return function select(selection) {
+    view = selection == null ? null : {selection}
+    title.textContent = note.value = revision.textContent = material.textContent = issues.textContent = ''
+    panel.hidden = true
+    refresh.disabled = !view
+    status.textContent = '请先打开项目并创建运行。'
+    enter()
+  }
+}

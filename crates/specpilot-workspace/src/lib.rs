@@ -6,7 +6,7 @@
 #![deny(missing_docs)]
 mod documents;
 pub use documents::{documents, publish_requirement, requirement};
-pub use specpilot_contracts::Evidence;
+pub use specpilot_contracts::{Documents, Evidence, FILES};
 
 use serde::Serialize;
 use std::{fs, io, path::Path};

@@ -105,6 +105,9 @@ function installDesktop(config = {}) {
       case 'requirement':
         window.edit = args.edit
         return {base: 'old', generation: args.edit ? 1 : 0, text: args.edit?.publish ? args.edit.text : '', draft: args.edit?.publish ? null : args.edit?.text, versions: [1]}
+      case 'checkpoint':
+        window.vote = args.vote
+        return {version: 1, run: 1, stage: args.vote ? 'Design' : 'Requirements', revision: 'abc', material: '<b>内容</b>', action: '确认', issues: args.vote ? ['缺少设计'] : []}
       case 'workflow': {
         const timeline = window.timeline
         if (args.request) {
@@ -748,4 +751,24 @@ test('editor separates draft, history and explicit publish', async function edit
   await page.selectOption('#revisions', '1')
   await page.waitForFunction(() => document.querySelector('#srs').value === '旧版')
   assert.match(await page.textContent('#srs-original'), /需求/)
+})
+
+/** 审批提交时绑定当前原文，不接受空意见，缺少下游材料时只能退回。 */
+test('approval sends only an explicit decision on a visible revision', async function approval(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#review"]')
+  await page.click('#approve-stage')
+  assert.match(await page.textContent('#review-status'), /填写/)
+  await page.fill('#review-note', '核对环境')
+  page.once('dialog', dialog => dialog.accept())
+  await page.click('#approve-stage')
+  await page.waitForSelector('#approve-stage:disabled')
+  const vote = await page.evaluate(() => window.vote)
+  assert.equal(vote.revision, 'abc')
+  assert.equal(vote.note, '核对环境')
+  assert.equal(vote.accept, true)
+  assert.equal(vote.expected, 1)
+  assert.match(await page.textContent('#review-issues'), /缺少/)
+  assert.equal(await page.locator('#review-material b').count(), 0)
 })

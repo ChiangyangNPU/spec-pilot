@@ -40,6 +40,12 @@ pub struct Flow {
     pub stage: Stage,
     /// 暂停和结束状态。
     pub status: Life,
+    /// 已经明确确认的需求摘要，旧运行默认没有资格。
+    #[serde(default)]
+    pub confirmed: String,
+    /// 设计、任务和用例的冻结摘要。
+    #[serde(default)]
+    pub frozen: String,
 }
 impl Flow {
     /// 按上一状态和下一个事件序号判定转换。非法动作返回空，不更改原状态。
@@ -53,6 +59,8 @@ impl Flow {
                 strategy,
                 stage: Stage::Requirements,
                 status: Life::Active,
+                confirmed: String::new(),
+                frozen: String::new(),
             });
         }
         let mut next = previous?.clone();
@@ -63,5 +71,38 @@ impl Flow {
             _ => return None,
         };
         Some(next)
+    }
+}
+
+/// 每次审批只放行一个阶段。缺少前置确认或运行不活跃时不产生新状态。
+impl Flow {
+    /// 由宿主在复核门禁和当前修订后调用。人工决定与策略出口使用相同的检查点。
+    pub fn approve(&self, revision: &str) -> Option<Self> {
+        if self.status != Life::Active || revision.is_empty() {
+            return None;
+        }
+        let mut next = self.clone();
+        match self.stage {
+            Stage::Requirements => {
+                next.confirmed = revision.into();
+                next.stage = Stage::Design;
+            }
+            Stage::Design if !self.confirmed.is_empty() => {
+                next.frozen = revision.into();
+                next.stage = Stage::Implementation;
+            }
+            Stage::Implementation if !self.frozen.is_empty() => next.stage = Stage::Test,
+            Stage::Test if !self.frozen.is_empty() => next.status = Life::Delivered,
+            _ => return None,
+        }
+        Some(next)
+    }
+
+    /// 人工退回保留运行号、策略和此前的事件，废止下游所有审批。
+    pub fn revise(&self) -> Option<Self> {
+        if self.status != Life::Active {
+            return None;
+        }
+        Self::transition(None, self.run, Control::Create(self.strategy))
     }
 }

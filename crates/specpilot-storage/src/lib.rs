@@ -2,6 +2,7 @@
 //! 不保存项目目录、诊断正文或个人偏好。外部 Agent 运行需要单独的恢复与授权协议。
 
 #![deny(missing_docs)]
+pub mod approval;
 pub mod manuscript;
 pub mod project;
 pub mod repairs;
