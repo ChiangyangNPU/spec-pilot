@@ -9,6 +9,7 @@
   <link rel="icon" href="mark.svg">
   <script src="updates.js" defer></script>
   <script src="environment.js" defer></script>
+  <script src="probe.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -86,6 +87,15 @@
         <p id="environment-status" role="status">请在桌面应用中检查本机环境。</p>
         <ul id="environment-list" class="checks" hidden></ul>
         <p class="about-foot">结果仅在当前窗口显示。工具的登录状态和沙箱隔离能力需另行验证。</p>
+        <div id="probe" hidden>
+          <div class="row">
+            <div><h2>执行器自检</h2><p>运行内置的多行待办样例，预计约 2 秒后返回退出码 2。</p></div>
+            <button id="run-probe" type="button">运行样例</button>
+            <button id="cancel-probe" type="button" hidden>取消运行</button>
+          </div>
+          <p id="probe-status" role="status">仅启动 SpecPilot 自身的子进程，不运行项目脚本。</p>
+          <pre id="probe-output" aria-label="标准错误" hidden></pre>
+        </div>
       </section>
       <section id="project" hidden>
         <div class="row">

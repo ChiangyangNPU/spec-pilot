@@ -153,3 +153,8 @@ dialog p { margin-top: 12px; }
 #project-documents span { color: var(--muted); }
 #project-documents .present { color: var(--accent); }
 #project .about-foot { margin-top: 24px; }
+
+/* 自检结果保持原始换行，宽字符和长行不能把运行按钮挤出窗口。 */
+#probe { margin-top: 26px; }
+#probe .row { margin-bottom: 10px; }
+#probe-output { font: 13px/1.6 ui-monospace, monospace; background: var(--nav); padding: 12px 14px; border-radius: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }

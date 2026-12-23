@@ -203,6 +203,7 @@ async function initialize() {
   preferences.dark.addEventListener('change', systemAppearanceChanged)
   syncWindow(true)
   initializeEnvironment(invoke)
+  initializeProbe(invoke)
   initializeProject(invoke)
   initializeUpdates(preferences)
 }

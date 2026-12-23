@@ -5,6 +5,7 @@
 
 mod commands;
 mod environment;
+mod probe;
 mod project;
 mod settings;
 mod updater;
@@ -15,9 +16,14 @@ mod updater;
 ///
 /// Tauri 运行时无法启动时终止进程。用户配置的读写错误由命令返回给界面处理。
 fn main() {
+    // 样例进程必须在创建窗口和插件前退出，避免递归启动桌面应用。
+    if let Some(code) = specpilot_executor::probe_entry() {
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(probe::ProbeState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             commands::load_settings,
@@ -25,6 +31,8 @@ fn main() {
             commands::set_appearance,
             commands::preview_strategy,
             environment::inspect_environment,
+            probe::run_probe,
+            probe::cancel_probe,
             project::choose_project,
             updater::update_info,
             updater::check_update,

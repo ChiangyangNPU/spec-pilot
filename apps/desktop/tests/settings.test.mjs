@@ -60,6 +60,8 @@ function installDesktop(config = {}) {
   window.installs = []
   window.inspections = 0
   window.projects = []
+  window.probes = []
+  window.cancelled = []
 
   /**
    * 按命令模拟异步响应。首个请求可由测试主动释放，避免依赖机器执行速度。
@@ -69,6 +71,16 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'run_probe':
+        window.probes.push(Object.keys(args))
+        if (config.probeError) throw '已有自检正在运行，请稍后重试。'
+        args.onStarted.onmessage(window.probes.length - 1)
+        return new Promise(resolve => { window.finishProbe = resolve })
+      case 'cancel_probe':
+        window.cancelled.push(args.id)
+        if (config.cancelError && window.cancelled.length === 1) throw '发送失败'
+        if (config.pauseCancel) return new Promise(resolve => { window.finishCancel = resolve })
+        return true
       case 'choose_project':
         window.projects.push(args)
         if (window.projects.length === 2) return null
@@ -480,4 +492,59 @@ test('project preflight preserves cancellation and clears stale results', async 
   assert.equal(await page.locator('#project-report').isVisible(), false)
   assert.deepEqual(await page.evaluate(() => window.projects), [{}, {}, {}, {}])
   assert.deepEqual(await page.evaluate(() => window.writes), [])
+})
+
+/** 运行只能由桌面用户触发，错误输出按文本展示，重试期间不残留上轮结果。 */
+test('probe collects observed status and keeps the command outside the page', async t => {
+  const preview = await open(t)
+  await preview.locator('a[href="#environment"]').click()
+  assert.equal(await preview.locator('#probe').isVisible(), false)
+  const page = await open(t, installDesktop)
+  await page.locator('a[href="#environment"]').click()
+  assert.deepEqual(await page.evaluate(() => window.probes), [])
+  await page.locator('#run-probe').click()
+  await page.waitForSelector('#cancel-probe:enabled')
+  assert.deepEqual(await page.evaluate(() => window.probes), [['onStarted']])
+  await page.evaluate(() => window.finishProbe({outcome: {kind: 'exited', code: 2}, elapsedMs: 2013, stderr: '<b>换行</b>'}))
+  await page.waitForSelector('#probe-output')
+  assert.equal(await page.locator('#probe-status').textContent(), '退出码 2 · 耗时 2013 毫秒')
+  assert.equal(await page.locator('#probe-output').textContent(), '<b>换行</b>')
+  assert.equal(await page.locator('#probe-output b').count(), 0)
+  await page.locator('#run-probe').click()
+  assert.equal(await page.locator('#probe-output').textContent(), '')
+  await page.evaluate(() => window.finishProbe({outcome: {kind: 'timedOut'}, elapsedMs: 8001}))
+  await page.waitForSelector('#run-probe')
+  assert.match(await page.locator('#probe-status').textContent(), /超时/)
+})
+
+/** 首次取消失败仍可重试。迟到的取消回执不能覆盖新请求，编号零也可以取消。 */
+test('probe cancels the matching run and ignores a late acknowledgement', async t => {
+  const page = await open(t, installDesktop, {pauseCancel: true, cancelError: true})
+  await page.locator('a[href="#environment"]').click()
+  await page.locator('#run-probe').click()
+  await page.locator('#cancel-probe').click()
+  await page.waitForSelector('#cancel-probe:enabled')
+  assert.match(await page.locator('#probe-status').textContent(), /未送达/)
+  await page.locator('#cancel-probe').click()
+  assert.deepEqual(await page.evaluate(() => window.cancelled), [0, 0])
+  await page.evaluate(() => window.finishProbe({outcome: {kind: 'cancelled'}, elapsedMs: 120}))
+  await page.waitForSelector('#run-probe')
+  assert.match(await page.locator('#probe-status').textContent(), /已取消/)
+  await page.locator('#run-probe').click()
+  await page.evaluate(() => window.finishCancel(true))
+  assert.match(await page.locator('#probe-status').textContent(), /正在运行/)
+  await page.evaluate(() => window.finishProbe({outcome: {kind: 'exited', code: 0}, elapsedMs: 100}))
+  await page.waitForSelector('#run-probe')
+  assert.match(await page.locator('#probe-status').textContent(), /^退出码 0 ·/)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
+})
+
+/** 运行准入失败时给出提示并恢复启动按钮。 */
+test('probe rejects concurrent launches visibly', async t => {
+  const page = await open(t, installDesktop, {probeError: true})
+  await page.locator('a[href="#environment"]').click()
+  await page.locator('#run-probe').click()
+  await page.waitForSelector('#run-probe')
+  assert.match(await page.locator('#probe-status').textContent(), /已有自检/)
+  assert.equal(await page.locator('#cancel-probe').isVisible(), false)
 })

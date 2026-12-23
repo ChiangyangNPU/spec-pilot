@@ -3181,6 +3181,7 @@ dependencies = [
  "serde",
  "serde_json",
  "specpilot-core",
+ "specpilot-executor",
  "specpilot-workspace",
  "tauri",
  "tauri-build",
