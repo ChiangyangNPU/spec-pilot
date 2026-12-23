@@ -16,6 +16,7 @@ function initializeCenter(bridge) {
   const policies = {Automatic: '自动流', StageReview: '逐阶段审批', SingleStep: '手动单步'}
   const stages = {Requirements: '需求', Design: '设计', Implementation: '编码', Test: '测试'}
   const labels = {Active: '待处理', Paused: '已暂停', Stopped: '已停止', Delivered: '已验收'}
+  const selectAgent = initializeAgent(bridge, update)
   let session
 
   /** 按服务端状态生成可复用的运行摘要，缺失时引导首次创建。 */
@@ -28,6 +29,7 @@ function initializeCenter(bridge) {
     const flow = snapshot.current
     if (!append) {
       session.snapshot = snapshot
+      selectAgent(session.selection, snapshot)
       events.replaceChildren()
       const active = ['Active', 'Paused'].includes(flow?.status)
       toggle.hidden = stop.hidden = !active
@@ -87,6 +89,7 @@ function initializeCenter(bridge) {
 
   /** 重置页面与分页游标。选择号 0 也合法，不能用真假值判断。 */
   return function select(selection) {
+    selectAgent(selection, null)
     session = selection == null ? null : {selection}
     panel.hidden = !session
     document.querySelector('#center-empty').hidden = !!session

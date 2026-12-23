@@ -18,6 +18,7 @@
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="approval.js" defer></script>
+  <script src="agent.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -32,6 +33,7 @@
       <a href="#center"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z M10 8l6 4-6 4z"/></svg>运行中心</a>
       <a href="#editor"><svg viewBox="0 0 24 24"><path d="M4 19v-4L17 2l5 5L9 20H4z M14 5l5 5 M13 21h8"/></svg>需求编辑</a>
       <a href="#review"><svg viewBox="0 0 24 24"><path d="M8 4h-4v17h16V4h-4 M8 2h8v5H8z M8 14l3 3 5-6"/></svg>阶段审批</a>
+      <a href="#agent"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4"/></svg>Agent 输出</a>
       <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
@@ -90,7 +92,7 @@
           <button type="button" id="refresh-flow">刷新</button>
         </div>
         <p id="center-status" role="status"></p>
-        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p><button type="button" class="jump" data-page="editor">编辑需求 →</button> <button type="button" class="jump" data-page="review">查看审批 →</button>
+        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p><button type="button" class="jump" data-page="editor">编辑需求 →</button> <button type="button" class="jump" data-page="review">查看审批 →</button> <button type="button" class="jump" data-page="agent">Agent 输出 →</button>
           <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
         </div>
         <div class="panel"><h2>运行时间线</h2>
@@ -131,6 +133,23 @@
           <textarea rows="3" id="review-note" maxlength="500" placeholder="记录核对内容、环境限制或退回理由。请勿输入凭据。"></textarea>
           <div class="tools"><button type="button" class="primary" id="approve-stage"></button><button type="button" id="reject-stage">退回需求</button></div>
         </div>
+      </div>
+    </section>
+    <section id="agent" class="workspace" hidden>
+      <p id="agent-run">请在运行中心创建或恢复运行。</p>
+      <div class="panel">
+        <h2>Codex · 独立文本任务</h2>
+        <p>每次开启新会话，仅发送下方文本。不会自动附加项目文件。需要 OPENAI_API_KEY，调用可能产生费用。</p>
+        <textarea rows="5" aria-label="Agent 任务" id="agent-input" placeholder="输入问题或粘贴已核对的材料，请勿包含凭据…"></textarea>
+        <div class="tools">
+          <button type="button" class="primary" disabled id="agent-send">核对并发送</button>
+          <button type="button" hidden id="agent-cancel">取消任务</button>
+          <button type="button" class="jump" data-page="center">运行中心 →</button>
+        </div>
+      </div>
+      <div class="panel"><h2>实时输出</h2><p id="agent-status" role="status">等待提交任务</p>
+        <pre id="agent-output" tabindex="0" role="log" aria-label="Agent 输出"></pre>
+        <p>回复仅保留在本窗口。切换运行或项目时清除。</p>
       </div>
     </section>
     <form>

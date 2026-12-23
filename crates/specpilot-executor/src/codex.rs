@@ -1,4 +1,4 @@
-//! 固定的 Codex 连接和模型验证。没有任意命令入口，标准错误与宿主私有配置均不转发。
+//! Codex 连接、固定验证及用户单轮文本任务。没有任意命令入口，标准错误与宿主私有配置均不转发。
 use crate::{
     tree::Tree,
     workspace::{Permission, Plan, Workspace},
@@ -106,6 +106,38 @@ impl Installation {
         model: bool,
         cancel: &AtomicBool,
     ) -> Result<CodexReport, &'static str> {
+        self.execute(id, model.then(|| PROMPT.to_string()), cancel, |_| true)
+    }
+
+    /// 发送一次用户已授权的任务，按协议次序交付文本。回调返回假立即清理进程。
+    ///
+    /// # Errors
+    /// 空输入、超长、断开、服务调用失败或工具请求均中止。
+    pub fn stream(
+        &self,
+        id: u64,
+        prompt: String,
+        cancel: &AtomicBool,
+        emit: impl FnMut(&str) -> bool,
+    ) -> Result<CodexReport, &'static str> {
+        if prompt.trim().is_empty() || prompt.len() > 8192 {
+            return Err("任务内容为空或超限。");
+        }
+        self.execute(id, Some(prompt), cancel, emit)
+    }
+
+    /// 为本轮创建独立的只读会话，固定调用参数和提供商。
+    ///
+    /// # Errors
+    /// 若缺少模型权限、凭据或无法建立会话则中止。
+    fn execute(
+        &self,
+        id: u64,
+        prompt: Option<String>,
+        cancel: &AtomicBool,
+        emit: impl FnMut(&str) -> bool,
+    ) -> Result<CodexReport, &'static str> {
+        let model = prompt.is_some();
         let required = if model {
             Permission::Model
         } else {
@@ -142,7 +174,7 @@ impl Installation {
                 .ok_or("应用没有 OPENAI_API_KEY，未启动模型验证。")?;
             cmd.env("OPENAI_API_KEY",key).args(["-c","model_provider=\"specpilot\"","-c","model_providers.specpilot={name=\"OpenAI\",base_url=\"https://api.openai.com/v1\",env_key=\"OPENAI_API_KEY\",wire_api=\"responses\"}"]);
         }
-        run(&work, cmd, model, cancel)
+        run(&work, cmd, prompt, cancel, emit)
     }
 }
 
@@ -174,8 +206,9 @@ fn read_frames(reader: impl Read, tx: mpsc::SyncSender<io::Result<Vec<u8>>>) {
 fn run(
     _work: &Workspace,
     mut cmd: Command,
-    model: bool,
+    prompt: Option<String>,
     cancel: &AtomicBool,
+    mut emit: impl FnMut(&str) -> bool,
 ) -> Result<CodexReport, &'static str> {
     if cancel.load(Ordering::Acquire) {
         return Err("已取消。");
@@ -190,7 +223,8 @@ fn run(
     let stdout = tree.child.stdout.take().ok_or("无法读取 Codex。")?;
     let (tx, rx) = mpsc::sync_channel(4);
     thread::spawn(move || read_frames(stdout, tx));
-    let mut agent = Codex::new(model.then(|| PROMPT.into()));
+    let model = prompt.is_some();
+    let mut agent = Codex::new(prompt);
     let mut step = agent.start().map_err(|_| "初始化失败。")?;
     let mut reply = String::new();
     let deadline = Instant::now() + Duration::from_secs(if model { 60 } else { 15 });
@@ -206,8 +240,13 @@ fn run(
         }
         for event in step.events.drain(..) {
             match event {
-                Event::Text(s) if reply.len() + s.len() <= 4096 => reply.push_str(&s),
-                Event::Text(_) | Event::Tool => return Err("本次探测不允许工具或超长输出。"),
+                Event::Text(s) if reply.len() + s.len() <= 65536 => {
+                    if !emit(&s) {
+                        return Err("输出通道已关闭。");
+                    }
+                    reply.push_str(&s)
+                }
+                Event::Text(_) | Event::Tool => return Err("本次任务不允许工具或超长输出。"),
                 _ => {}
             }
         }
@@ -248,6 +287,86 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 使用本机回环 Responses 服务验证真实 CLI 的文本增量，不读取用户令牌或访问模型。
+    #[test]
+    fn local_stream() {
+        if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
+            return;
+        }
+        use serde_json::json;
+        use std::net::TcpListener;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let responder = thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut size = 0;
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(length) = line.to_lowercase().strip_prefix("content-length:") {
+                    size = length.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; size];
+            reader.read_exact(&mut body).unwrap();
+            let item = json!({"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"本机回复","annotations":[]}],"status":"completed"});
+            let events = [
+                json!({"type":"response.created","response":{"id":"resp1","status":"in_progress"}}),
+                json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}}),
+                json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"本机回复"}),
+                json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                json!({"type":"response.completed","response":{"id":"resp1","status":"completed","output":[item]}}),
+            ];
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            for event in events {
+                write!(
+                    socket,
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap()
+                )
+                .unwrap();
+            }
+        });
+        let work = Plan {
+            id: 1,
+            required: Permission::Model,
+            isolated: false,
+            inputs: vec![],
+        }
+        .authorize(Permission::Model)
+        .unwrap()
+        .prepare()
+        .unwrap();
+        let mut cmd = Command::new(Installation::locate().unwrap().path());
+        work.configure(&mut cmd);
+        cmd.env("CODEX_HOME",work.root.path()).env("OPENAI_API_KEY","local-test").args(["app-server","--listen","stdio://","-c","analytics.enabled=false","-c","features.shell_tool=false","-c","web_search=\"disabled\"","-c","model_provider=\"specpilot\"","-c",&format!("model_providers.specpilot={{name=\"OpenAI\",base_url=\"http://{address}/v1\",env_key=\"OPENAI_API_KEY\",wire_api=\"responses\"}}")]);
+        let mut output = String::new();
+        let report = run(
+            &work,
+            cmd,
+            Some("仅回复测试文本".into()),
+            &AtomicBool::new(false),
+            |text| {
+                output.push_str(text);
+                true
+            },
+        )
+        .unwrap();
+        responder.join().unwrap();
+        assert_eq!(output, "本机回复");
+        assert_eq!(report.status, Status::Completed);
+    }
     /// 超长帧不截成合法消息，损坏的末尾不被签收。
     #[test]
     fn reject_oversize() {

@@ -1,4 +1,4 @@
-//! 只接受连接检查和固定模型消息。原生对话框逐次核对运行位置和发送权限。
+//! 分别处理连接检查、固定模型验证与单轮用户输入。原生对话框逐次核对运行位置和发送权限。
 use crate::probe::ProbeState;
 use specpilot_executor::codex::{CodexReport, Installation, PROMPT};
 use tauri::{ipc::Channel, State, WebviewWindow};
@@ -37,4 +37,54 @@ pub(crate) async fn check_codex(
 #[tauri::command]
 pub(crate) fn cancel_codex(state: State<'_, CodexState>, id: u32) -> Result<bool, String> {
     state.0.cancel(id)
+}
+
+/// 将用户提交的单轮文本送至隔离配置的临时会话，输出经专属通道返回。
+///
+/// # Errors
+/// 超限、拒绝授权、运行过期、通道断开或协议异常均停止执行。
+#[tauri::command]
+pub(crate) async fn agent_turn(
+    window: WebviewWindow,
+    state: State<'_, CodexState>,
+    selection: u32,
+    ticket: specpilot_storage::operation::Ticket,
+    prompt: String,
+    on_started: Channel<u32>,
+    on_text: Channel<String>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    if prompt.trim().is_empty() || prompt.len() > 8192 || prompt.contains('\0') {
+        return Err("请输入 1 至 8192 字节的任务。".into());
+    }
+    let run = state.0.begin()?;
+    let app = window.app_handle().clone();
+    let cli = Installation::locate().ok_or("未发现 Codex 原生程序。")?;
+    let notice=format!("{}\n\n将以 OPENAI_API_KEY 连接 OpenAI，可能产生费用。只提交下方文本和 CLI 必需上下文，不附加项目文件。禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",cli.path().display());
+    let allowed = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .message(notice)
+            .parent(&window)
+            .title("允许本次模型请求？")
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+    })
+    .await
+    .map_err(|_| "授权窗口中断。")?;
+    if !allowed {
+        return Err("已放弃发送。".into());
+    }
+    crate::project::with_project(app, selection, move |_, store| {
+        store.operation(ticket, "Codex", move |_| {
+            on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
+            let result = cli
+                .stream(u64::from(run.id) + 1, prompt, &run.cancelled, |text| {
+                    on_text.send(text.to_owned()).is_ok()
+                })
+                .map_err(String::from)?;
+            Ok(format!("Codex {} · {:?}", result.version, result.status))
+        })
+    })
+    .await
 }

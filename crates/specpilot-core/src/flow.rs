@@ -46,6 +46,9 @@ pub struct Flow {
     /// 设计、任务和用例的冻结摘要。
     #[serde(default)]
     pub frozen: String,
+    /// 正在执行的宿主任务名，仅作中断恢复标记。
+    #[serde(default)]
+    pub pending: String,
 }
 impl Flow {
     /// 按上一状态和下一个事件序号判定转换。非法动作返回空，不更改原状态。
@@ -61,6 +64,7 @@ impl Flow {
                 status: Life::Active,
                 confirmed: String::new(),
                 frozen: String::new(),
+                pending: String::new(),
             });
         }
         let mut next = previous?.clone();

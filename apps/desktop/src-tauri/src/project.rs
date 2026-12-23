@@ -48,7 +48,10 @@ pub(crate) async fn choose_project(window: WebviewWindow) -> Result<Option<Selec
             return Ok(None);
         };
         let state = window.state::<ProjectState>();
-        let mut current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+        let mut current = state
+            .current
+            .try_lock()
+            .map_err(|_| "项目正在操作，请稍后重试。")?;
         *current = None;
         let root = folder.into_path().map_err(|_| "请选择本机目录。")?;
         let report =
@@ -67,7 +70,10 @@ pub(crate) async fn choose_project(window: WebviewWindow) -> Result<Option<Selec
 /// 状态锁损坏时不确认清除。
 #[tauri::command]
 pub(crate) fn forget_project(state: State<'_, ProjectState>, selection: u32) -> Result<(), String> {
-    let mut current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+    let mut current = state
+        .current
+        .try_lock()
+        .map_err(|_| "项目正在操作，请稍后重试。")?;
     if current.as_ref().is_some_and(|(id, _)| *id == selection) {
         *current = None
     }
@@ -153,7 +159,10 @@ pub(crate) async fn project_runs(
 ) -> Result<Snapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ProjectState>();
-        let current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+        let current = state
+            .current
+            .try_lock()
+            .map_err(|_| "项目正在操作，请稍后重试。")?;
         let (_, root) = current
             .as_ref()
             .filter(|(id, _)| *id == selection)
@@ -214,7 +223,10 @@ pub(crate) async fn with_project<T: Send + 'static>(
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ProjectState>();
-        let current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+        let current = state
+            .current
+            .try_lock()
+            .map_err(|_| "项目正在操作，请稍后重试。")?;
         let (_, root) = current
             .as_ref()
             .filter(|(id, _)| *id == selection)

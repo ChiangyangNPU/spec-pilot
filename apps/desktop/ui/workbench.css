@@ -55,3 +55,4 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #review-material { max-height: 40vh; overflow: auto; }
 #review-issues { white-space: pre-wrap; color: var(--remove); }
 #review-note { min-height: 76px; }
+#agent-output { min-height: 140px; max-height: 40vh; overflow: auto; }

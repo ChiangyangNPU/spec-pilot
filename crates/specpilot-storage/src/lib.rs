@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 pub mod approval;
 pub mod manuscript;
+pub mod operation;
 pub mod project;
 pub mod repairs;
 pub mod workflow;

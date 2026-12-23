@@ -37,6 +37,7 @@ fn main() {
             repair::preview_repair,
             environment::inspect_environment,
             codex::check_codex,
+            codex::agent_turn,
             codex::cancel_codex,
             probe::run_probe,
             probe::cancel_probe,

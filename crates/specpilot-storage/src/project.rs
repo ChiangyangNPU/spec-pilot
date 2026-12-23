@@ -189,11 +189,13 @@ impl ProjectStore {
             append(&tx, id, "interrupted", "上次检查中断，结果未知")?;
         }
         tx.commit()?;
-        Ok(Self {
+        let mut store = Self {
             db,
             identity,
             _lock: lock,
-        })
+        };
+        store.recover_operation()?;
+        Ok(store)
     }
 
     /// 以客户端编号去重，以预期项目版本排除迟到操作。仅能重试最新失败或中断节点。

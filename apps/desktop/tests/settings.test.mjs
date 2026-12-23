@@ -81,6 +81,11 @@ function installDesktop(config = {}) {
         args.onStarted.onmessage(0)
         if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
         return new Promise(resolve => { window.codexDone = resolve })
+      case 'agent_turn':
+        args.onStarted.onmessage(0)
+        window.stream = args.onText
+        window.stream.onmessage('<b>回复</b>')
+        return new Promise(resolve => { window.codexDone = result => resolve(result.status) })
       case 'cancel_codex':
         window.codex.push(args.id)
         window.codexDone({status: 'Cancelled'})
@@ -771,4 +776,25 @@ test('approval sends only an explicit decision on a visible revision', async fun
   assert.equal(vote.expected, 1)
   assert.match(await page.textContent('#review-issues'), /缺少/)
   assert.equal(await page.locator('#review-material b').count(), 0)
+})
+
+/** 文本在任务完成前可见。取消编号零、项目锁和迟到输出需独立保护。 */
+test('agent streams plain text before cancellation and ignores late messages', async function stream(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#agent"]')
+  await page.fill('#agent-input', '检查说明')
+  await page.click('#agent-send')
+  await page.waitForSelector('#agent-cancel')
+  assert.equal(await page.textContent('#agent-output'), '<b>回复</b>')
+  assert.equal(await page.locator('#agent-output b').count(), 0)
+  assert.equal(await page.isDisabled('#home-open'), true)
+  await page.click('#agent-cancel')
+  await page.waitForSelector('#agent-cancel', {state: 'hidden'})
+  await page.evaluate(() => window.stream.onmessage('迟到'))
+  assert.equal(await page.textContent('#agent-output'), '<b>回复</b>')
+  assert.deepEqual(await page.evaluate(() => window.codex), [0])
+  assert.match(await page.textContent('#agent-status'), /Cancelled/)
 })
