@@ -295,7 +295,7 @@ flowchart TD
 
 ### 9. 每个事实有明确的保存位置
 
-从 v0.1.0 开始使用 SQLite 管理本地运行状态。正式研发内容保存在项目文件和 Git 中，运行证据由 Rust 在受管目录保存。桌面应用和未来配套 CLI 只使用 Rust 运行编排、门禁和测试结果采集。被开发项目自身需要的工具链单独检测。
+从 0.0.x 预览期开始用 SQLite 保存[本机自检记录](docs/自检记录与中断恢复详细设计.md)。v0.1.0 的目标为项目级运行、事件和恢复。正式研发内容保存在项目文件和 Git 中，运行证据由 Rust 在受管目录保存。桌面应用和未来配套 CLI 只使用 Rust 运行编排、门禁和测试结果采集。被开发项目自身需要的工具链单独检测。
 
 | 载体 | 权威内容 | 写入与恢复规则 |
 |---|---|---|
@@ -472,6 +472,7 @@ flowchart TB
 | `AGENTS.md`、`.claude/skills/spec-pilot` | 既有终端发现方式 | 继续指向原 Skill，下载安装桌面应用不成为前置条件 |
 | `orchestrator/` | 终端现有 Python 工具及其回归 | 兼容已有用法。桌面构建、安装、启动、测试和故障恢复均不得调用它 |
 | [Cargo 工作区](Cargo.toml) 与 [specpilot-core](crates/specpilot-core/src/lib.rs) | 独立 Rust 内核，已实现阶段出口判定 | 纯 Rust 承担调度、门禁、受控命令、证据、熔断和恢复，按需拆分 crate |
+| [执行器](crates/specpilot-executor/) 与 [存储库](crates/specpilot-storage/) | 内置样例、退出码、取消、自检记录和中断识别 | 接入真实 Agent 前补齐隔离、授权和项目级恢复 |
 | [apps/desktop](apps/desktop/README.md) | Tauri 原生入口、设置窗口、Rust 文件存储与安装包配置 | 个人偏好与运行状态分开，UI 经类型化命令访问平台能力 |
 | [docs](docs/README.md) | 实现架构、功能设计、Mermaid 图、开发规范与打包说明 | 随功能同步维护设计、持久化契约和验收边界 |
 | `apps/cli/`，规划中 | 无界面 Rust 命令入口 | 与桌面链接同一套 Rust 服务，向终端 Skill 和 CI 输出稳定的结构化结果 |

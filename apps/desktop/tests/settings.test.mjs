@@ -60,6 +60,7 @@ function installDesktop(config = {}) {
   window.installs = []
   window.inspections = 0
   window.projects = []
+  window.historyQueries = 0
   window.probes = []
   window.cancelled = []
 
@@ -71,6 +72,9 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'probe_history':
+        if (++window.historyQueries === 2) throw '其他窗口正在使用自检记录。'
+        return config.history ?? []
       case 'run_probe':
         window.probes.push(Object.keys(args))
         if (config.probeError) throw '已有自检正在运行，请稍后重试。'
@@ -547,4 +551,34 @@ test('probe rejects concurrent launches visibly', async t => {
   await page.waitForSelector('#run-probe')
   assert.match(await page.locator('#probe-status').textContent(), /已有自检/)
   assert.equal(await page.locator('#cancel-probe').isVisible(), false)
+})
+
+/** 历史只按需读取，保留未知中断。读取失败必须清空旧行，运行期间不能并发读取。 */
+test('probe history preserves unknown outcomes and clears stale records', async t => {
+  const history = [
+    {id: 2, startedMs: 10000, outcome: {kind: 'cancelled'}, elapsedMs: 120},
+    {id: 1, startedMs: 9000, outcome: null, elapsedMs: null}
+  ]
+  const page = await open(t, installDesktop, {history})
+  await page.locator('a[href="#environment"]').click()
+  assert.equal(await page.evaluate(() => window.historyQueries), 0)
+  await page.locator('#probe-history').click()
+  const rows = page.locator('#probe-records li')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), 2)
+  assert.match(await rows.first().textContent(), /已取消 · 120 毫秒/)
+  assert.match(await rows.last().textContent(), /中断 · 结果未知/)
+  await page.locator('#probe-history').click()
+  await page.waitForSelector('#probe-records', {state: 'hidden'})
+  assert.equal(await rows.count(), 0)
+  assert.match(await page.locator('#history-status').textContent(), /其他窗口/)
+  await page.locator('#run-probe').click()
+  assert.equal(await page.locator('#probe-history').isDisabled(), true)
+  await page.evaluate(() => window.finishProbe({outcome: {kind: 'exited', code: 2}, elapsedMs: 2010, saved: false}))
+  await page.waitForSelector('#probe-warning')
+  assert.match(await page.locator('#probe-status').textContent(), /退出码 2/)
+  assert.match(await page.locator('#probe-warning').textContent(), /未能保存/)
+  await page.locator('#probe-history').click()
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), 2)
 })

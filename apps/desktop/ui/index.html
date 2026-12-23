@@ -94,7 +94,14 @@
             <button id="cancel-probe" type="button" hidden>取消运行</button>
           </div>
           <p id="probe-status" role="status">仅启动 SpecPilot 自身的子进程，不运行项目脚本。</p>
+          <p id="probe-warning" role="status" hidden></p>
           <pre id="probe-output" aria-label="标准错误" hidden></pre>
+          <div class="update-header history-header">
+            <h2>本机自检记录</h2>
+            <button id="probe-history" type="button">查看记录</button>
+          </div>
+          <p id="history-status" role="status">保留运行时间、状态和耗时，错误正文仅在本次显示。</p>
+          <ol id="probe-records" hidden></ol>
         </div>
       </section>
       <section id="project" hidden>

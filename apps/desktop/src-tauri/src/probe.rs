@@ -1,12 +1,61 @@
 //! 单节点自检的桌面命令。强引用只归当前任务，弱引用用于互斥和按编号取消。
 //! 不向 WebView 暴露程序、参数、目录或环境变量。
 
+use serde::Serialize;
 use specpilot_executor::{execute_probe, Execution};
+use specpilot_storage::{ProbeStore, Record, StoreError};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex, Weak,
 };
-use tauri::{ipc::Channel, State};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
+
+/// 本轮观测和独立的持久化状态。落盘失败也应展示已经取得的系统结果。
+#[derive(Serialize)]
+pub(crate) struct ProbeResult {
+    /// 延续已有的退出状态、耗时和诊断输出字段。
+    #[serde(flatten)]
+    execution: Execution,
+    /// 只有终态和结束事件已一并提交才为真。
+    saved: bool,
+}
+
+/// 将存储错误映射为可操作的提示，不向页面披露文件路径或底层 SQL。
+fn storage_message(error: StoreError) -> String {
+    match error {
+        StoreError::Busy => "其他窗口正在使用自检记录，请稍后重试。",
+        StoreError::Unsupported => "自检记录格式不兼容，请保留原文件并核对应用版本。",
+        StoreError::Unavailable => "无法访问自检记录，请检查本机存储和应用目录权限。",
+    }
+    .into()
+}
+
+/// 在后台线程从本地应用目录打开专用运行库，与用户偏好文件分开。
+///
+/// # Errors
+///
+/// 目录解析、版本验证、锁定或恢复失败时拒绝使用该库。
+fn open_store(app: &AppHandle) -> Result<ProbeStore, String> {
+    let directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "无法定位应用数据目录。")?;
+    ProbeStore::open(&directory).map_err(storage_message)
+}
+
+/// 仅在用户查询时返回最近五次自检记录，持锁恢复未结算尝试。
+///
+/// # Errors
+///
+/// 历史暂不可用时提示稍后重试，不能将错误伪装成空记录。
+#[tauri::command]
+pub(crate) async fn probe_history(app: AppHandle) -> Result<Vec<Record>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        open_store(&app)?.recent().map_err(storage_message)
+    })
+    .await
+    .map_err(|_| "读取自检记录的任务未完成。".to_string())?
+}
 
 /// 每个桌面进程共用一份准入状态，阻塞等待期间不会持锁。
 #[derive(Default)]
@@ -59,23 +108,30 @@ impl ProbeState {
     }
 }
 
-/// 先向窗口发送可取消编号，再在阻塞线程池等待观测值。
+/// 先向窗口发送可取消编号，再在阻塞线程池登记尝试、执行并保存观测值。
 ///
 /// # Errors
 ///
-/// 并发冲突、编号发送失败或后台任务中断时返回提示。正常的非零退出保留在观测值中。
+/// 并发冲突、无法登记、编号发送失败或后台任务中断时返回提示。正常的非零退出保留在观测值中。
 #[tauri::command]
 pub(crate) async fn run_probe(
+    app: AppHandle,
     state: State<'_, ProbeState>,
     on_started: Channel<u32>,
-) -> Result<Execution, String> {
+) -> Result<ProbeResult, String> {
     let run = state.begin()?;
     on_started
         .send(run.id)
         .map_err(|_| "无法通知窗口，自检未启动。")?;
-    tauri::async_runtime::spawn_blocking(move || execute_probe(&run.cancelled))
-        .await
-        .map_err(|_| "自检意外中断，未能确认结果。".into())
+    // 登记失败就不执行，避免产生无法追踪的新尝试。执行结束后即使写盘失败也保留观测。
+    tauri::async_runtime::spawn_blocking(move || {
+        let attempt = open_store(&app)?.start().map_err(storage_message)?;
+        let execution = execute_probe(&run.cancelled);
+        let saved = attempt.finish(&execution).is_ok();
+        Ok(ProbeResult { execution, saved })
+    })
+    .await
+    .map_err(|_| "自检意外中断，未能确认结果。".to_string())?
 }
 
 /// 提交本次取消意图，返回值只表示编号是否仍然有效。

@@ -33,6 +33,7 @@ fn main() {
             environment::inspect_environment,
             probe::run_probe,
             probe::cancel_probe,
+            probe::probe_history,
             project::choose_project,
             updater::update_info,
             updater::check_update,

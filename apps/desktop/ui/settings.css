@@ -158,3 +158,9 @@ dialog p { margin-top: 12px; }
 #probe { margin-top: 26px; }
 #probe .row { margin-bottom: 10px; }
 #probe-output { font: 13px/1.6 ui-monospace, monospace; background: var(--nav); padding: 12px 14px; border-radius: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-header { margin-top: 24px; }
+#probe-records { border: 1px solid var(--line); border-radius: 10px; padding: 0; margin: 12px 0 0; }
+#probe-records li { padding: 10px 14px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; }
+#probe-records li + li { border-top: 1px solid var(--line); }
+#probe-records time { color: var(--muted); }
+#probe-warning { color: var(--remove); }

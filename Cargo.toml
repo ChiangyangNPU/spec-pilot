@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/specpilot-core", "crates/specpilot-workspace", "crates/specpilot-executor", "apps/desktop/src-tauri"]
+members = [
+    "apps/desktop/src-tauri",
+    "crates/specpilot-core",
+    "crates/specpilot-executor",
+    "crates/specpilot-storage",
+    "crates/specpilot-workspace",
+]
 default-members = ["crates/specpilot-core"]
 resolver = "2"
 

@@ -30,14 +30,60 @@ function initializeProbe(invoke) {
   const stop = document.querySelector('#cancel-probe')
   const status = document.querySelector('#probe-status')
   const output = document.querySelector('#probe-output')
+  const warning = document.querySelector('#probe-warning')
+  const history = document.querySelector('#probe-history')
+  const records = document.querySelector('#probe-records')
+  const summary = document.querySelector('#history-status')
   let active = null
+
+  /**
+   * 查询最近五次尝试。查询和运行互斥，避免旧结果覆盖刚完成的执行。
+   * @returns {Promise<void>} 更新记录列表或显示读取失败提示。
+   */
+  async function loadHistory() {
+    if (active || history.disabled) return
+    history.disabled = button.disabled = true
+    records.hidden = true
+    records.replaceChildren()
+    summary.textContent = '正在读取记录…'
+    try {
+      const recent = await invoke('probe_history')
+      for (const entry of recent) {
+        const row = document.createElement('li')
+        const label = document.createElement('time')
+        const started = new Date(entry.startedMs)
+        label.dateTime = started.toISOString()
+        label.textContent = '#' + entry.id + ' · ' + started.toLocaleString('zh-CN', {hour12: false})
+        const outcome = entry.outcome
+          ? describeProbe(entry.outcome) + ' · ' + entry.elapsedMs + ' 毫秒'
+          : '中断 · 结果未知'
+        row.append(label, outcome)
+        records.append(row)
+      }
+      const interrupted = recent.some(entry => !entry.outcome)
+      summary.textContent = !recent.length ? '暂无自检记录。' : interrupted
+        ? '发现中断记录。点击运行可重新开始，原记录会保留。'
+        : '按启动顺序显示最近 ' + recent.length + ' 次记录。'
+      records.hidden = recent.length === 0
+    } catch (error) {
+      summary.textContent = typeof error === 'string' ? error : '自检记录暂不可用，请重试。'
+    } finally {
+      history.textContent = '刷新记录'
+      history.disabled = button.disabled = false
+    }
+  }
 
   /**
    * 同一时刻只发送一次请求。以对象身份隔离迟到的编号通知和取消响应。
    * @returns {Promise<void>} 执行完成或失败后恢复按钮。
    */
   async function start() {
-    if (active) return
+    if (active || button.disabled) return
+    history.disabled = true
+    warning.hidden = true
+    records.hidden = true
+    records.replaceChildren()
+    summary.textContent = '运行结束后可查看最近五次记录。'
     const request = {id: null}
     active = request
     button.hidden = true
@@ -57,6 +103,10 @@ function initializeProbe(invoke) {
       }
       const result = await invoke('run_probe', {onStarted})
       status.textContent = describeProbe(result.outcome) + ' · 耗时 ' + result.elapsedMs + ' 毫秒'
+      if (result.saved === false) {
+        warning.textContent = '本次结果未能保存，重开后记录将显示为中断。'
+        warning.hidden = false
+      }
       if (result.stderr) {
         output.textContent = result.stderr
         output.hidden = false
@@ -65,6 +115,7 @@ function initializeProbe(invoke) {
       status.textContent = typeof error === 'string' ? error : '自检未完成，请重试。'
     } finally {
       active = null
+      history.disabled = false
       stop.hidden = true
       button.hidden = false
       button.textContent = '重新运行'
@@ -90,6 +141,7 @@ function initializeProbe(invoke) {
     }
   }
 
+  history.addEventListener('click', loadHistory)
   button.addEventListener('click', start)
   stop.addEventListener('click', cancel)
   panel.hidden = false
