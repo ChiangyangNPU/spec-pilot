@@ -15,6 +15,7 @@
   <script src="repair.js" defer></script>
   <script src="runs.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="center.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -26,6 +27,7 @@
     <nav aria-label="工作台">
       <div class="caption">项目</div>
       <a href="#home"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3Z"/></svg>项目首页</a>
+      <a href="#center"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z M10 8l6 4-6 4z"/></svg>运行中心</a>
       <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
@@ -68,8 +70,29 @@
           <button type="button" class="jump" data-page="project">查看项目预检 →</button>
         </div>
         <div>
+          <div class="panel"><h2>研发运行</h2><p id="home-flow"></p><button type="button" class="jump" data-page="center">进入运行中心 →</button></div>
           <div class="panel"><h2>开发环境</h2><p>检查 Git、构建工具和 Agent CLI 的可用性。</p><button type="button" class="jump" data-page="environment">检查环境 →</button></div>
           <div class="panel"><h2>运行策略</h2><p>选择阶段间的推进方式。需求确认与最终验收始终由你决定。</p><button type="button" class="jump" data-page="strategy">设置默认策略 →</button></div>
+        </div>
+      </div>
+    </section>
+    <section id="center" class="workspace" hidden>
+      <p id="center-empty">从项目首页打开本机目录，即可查看研发运行。</p>
+      <div id="center-panel" hidden>
+        <div class="tools">
+          <button type="button" id="new-flow" class="primary">新建运行</button>
+          <button type="button" id="toggle-flow" hidden>暂停</button>
+          <button type="button" id="stop-flow" hidden>停止</button>
+          <button type="button" id="refresh-flow">刷新</button>
+        </div>
+        <p id="center-status" role="status"></p>
+        <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p>
+          <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
+        </div>
+        <div class="panel"><h2>运行时间线</h2>
+          <p>按时间倒序排列，可展开事件查看当时的阶段和策略。</p>
+          <div id="flow-events"></div>
+          <button type="button" id="flow-more" hidden>更早事件</button>
         </div>
       </div>
     </section>

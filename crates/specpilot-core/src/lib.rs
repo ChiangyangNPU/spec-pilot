@@ -4,10 +4,11 @@
 //! 这里不依赖窗口、语言环境、文件系统或具体的 Agent。
 
 #![deny(missing_docs)]
+pub mod flow;
 pub mod repair;
 
 /// 通过门禁后，设计和编码两个中间阶段的推进方式。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Strategy {
     /// 允许衔接下一阶段，仍受强制人工检查点限制。
     Automatic,
@@ -18,7 +19,7 @@ pub enum Strategy {
 }
 
 /// 产物已准备检查的阶段，顺序与产品四阶段契约一致。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Stage {
     /// 需求规格由用户确认后才可进入设计。
     Requirements,

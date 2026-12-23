@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 pub mod project;
 pub mod repairs;
+pub mod workflow;
 
 use rusqlite::{params, Connection};
 use serde::Serialize;

@@ -61,6 +61,8 @@ function installDesktop(config = {}) {
   window.inspections = 0
   window.projects = []
   window.runCalls = []
+  window.controls = []
+  window.timeline = {version: 0, current: null, events: []}
   window.historyQueries = 0
   window.codex = []
   window.probes = []
@@ -99,6 +101,18 @@ function installDesktop(config = {}) {
       case 'preview_repair':
         return [{phase: 'Ready', failures: 0}, {phase: 'Tripped', failures: 5}]
       case 'forget_project': return true
+      case 'workflow': {
+        const timeline = window.timeline
+        if (args.request) {
+          window.controls.push(args.request)
+          const control = args.request.control
+          timeline.version++
+          timeline.current = control.create ? {run: timeline.version, status: 'Active', strategy: control.create, stage: 'Requirements'} :
+            {...timeline.current, status: control === 'pause' ? 'Paused' : control === 'stop' ? 'Stopped' : 'Active'}
+          timeline.events.unshift({seq: timeline.version, flow: timeline.current, detail: '操作', at: 1})
+        }
+        return structuredClone(timeline)
+      }
       case 'project_runs': {
         window.runCalls.push(args)
         const seq = args.action ? 4 : 2
@@ -688,3 +702,25 @@ test('workbench is the default and shares project and appearance', async functio
   assert.equal(await page.textContent('#home-path').then(text => text.includes('工程')), false)
   assert.equal(await page.isChecked('[name=mode][value=dark]'), true)
 })
+
+/** 运行使用独立版本。新建冻结策略，暂停与恢复绑定上次显示的版本。 */
+test('run center pins policy and resets on project change', async function center(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('#toggle-flow')
+  await page.waitForFunction(() => document.querySelector('#toggle-flow').textContent === '恢复')
+  assert.match(await page.textContent('#home-flow'), /已暂停/)
+  await page.click('#toggle-flow')
+  await page.waitForSelector('#flow-events details:nth-child(3)')
+  assert.deepEqual(await page.evaluate(() => window.controls.map(req => req.expected)), [0, 1, 2])
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  assert.equal(await page.textContent('#flow-events'), '')
+})
+
+/** 提供带代次零的空工作区，供工作台不同入口共用。 */
+function sampleProject() {
+  return {selection: 0, root: '/demo', git: 'absent', buildFiles: [], guidance: [], documents: [], missing: [], skipped: []}
+}

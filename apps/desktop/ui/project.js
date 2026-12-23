@@ -14,6 +14,7 @@ function initializeProject(invoke) {
   const open = document.querySelector('#home-open')
   const hint = document.querySelector('#home-status')
   open.addEventListener('click', choose)
+  const selectCenter = initializeCenter(invoke)
   const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
   const remove = document.querySelector('#clear-project')
@@ -30,6 +31,7 @@ function initializeProject(invoke) {
   function clear() {
     display(null)
     hint.textContent = ''
+    selectCenter(null)
     selectRuns(null)
     report.hidden = true
     path.textContent = count.textContent = skipped.textContent = ''
@@ -45,6 +47,7 @@ function initializeProject(invoke) {
    */
   function render(snapshot) {
     display(snapshot)
+    selectCenter(snapshot.selection)
     selectRuns(snapshot.selection)
     const {root, git, buildFiles, guidance, changes, documents, missing, skipped: warnings} = snapshot
     const names = [...documents, ...missing].sort()

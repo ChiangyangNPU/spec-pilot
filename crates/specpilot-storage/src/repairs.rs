@@ -250,7 +250,7 @@ mod tests {
         let mut s = open();
         let key = s.begin(Node::Contracts, "check", 0, false).unwrap();
         s.finish(key, ResultKind::Blocked, "v1").unwrap();
-        s.db.execute_batch("DROP TABLE repairs; PRAGMA user_version=1;")
+        s.db.execute_batch("DROP TABLE workflow; DROP TABLE repairs; PRAGMA user_version=1;")
             .unwrap();
         drop(s);
         let s = open();

@@ -202,3 +202,53 @@ pub(crate) async fn project_runs(
     .await
     .map_err(|_| "项目检查已中断。".to_string())?
 }
+
+/// 对已选择目录执行短事务，持有代次锁，避免切换后仍向原目录提交。
+///
+/// # Errors
+/// 选择已撤销、目录被替换、存储忙或后台线程退出时拒绝。
+pub(crate) async fn with_project<T: Send + 'static>(
+    app: AppHandle,
+    selection: u32,
+    operation: impl FnOnce(&Path, &mut ProjectStore) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ProjectState>();
+        let current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+        let (_, root) = current
+            .as_ref()
+            .filter(|(id, _)| *id == selection)
+            .ok_or("选择已过期，请重新选择。")?;
+        if root.canonicalize().ok().as_ref() != Some(root) {
+            return Err("目录已变化，请重新选择。".into());
+        }
+        let base = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| "无法定位应用数据目录。")?;
+        let mut store =
+            ProjectStore::open(&base, root).map_err(|_| "项目记录被占用或版本不兼容，请刷新。")?;
+        operation(root, &mut store)
+    })
+    .await
+    .map_err(|_| "后台项目操作已中断。".to_string())?
+}
+
+/// 读取研发运行或执行一次生命周期控制。只读检查有独立的版本。
+///
+/// # Errors
+/// 不接受过期按钮、非法转换和损坏的运行库。
+#[tauri::command]
+pub(crate) async fn workflow(
+    app: AppHandle,
+    selection: u32,
+    request: Option<specpilot_storage::workflow::Request>,
+    before: Option<i64>,
+) -> Result<specpilot_storage::workflow::Timeline, String> {
+    with_project(app, selection, move |_, store| {
+        store
+            .workflow(request, before)
+            .map_err(|_| "运行已变化或记录不可用，请刷新。".into())
+    })
+    .await
+}

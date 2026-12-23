@@ -150,10 +150,14 @@ impl ProjectStore {
                 tx.pragma_update(None, "application_id", APP)?;
                 tx.pragma_update(None, "user_version", 1)?;
             }
-            (APP, 1) => {
-                // 独占锁仍在，读事务已固定 v1 视图。备份失败时不开始结构变更。
+            (APP, 1 | 2) => {
+                // 独占锁仍在，读事务已固定旧版视图。备份失败时不开始结构变更。
                 let backup = tempfile::Builder::new()
-                    .prefix("before-v2-")
+                    .prefix(if version == 1 {
+                        "before-v2-"
+                    } else {
+                        "before-v3-"
+                    })
                     .tempdir_in(&dir)
                     .map_err(|_| StoreError::Unavailable)?;
                 tx.backup(
@@ -163,13 +167,17 @@ impl ProjectStore {
                 )?;
                 let _ = backup.keep();
             }
-            (APP, 2) => {}
+            (APP, 3) => {}
             _ => return Err(StoreError::Unsupported),
         }
         // v1 只有节点历史。修复表和版本必须同时写入或同时回滚。
         if version < 2 {
             tx.execute_batch(include_str!("repairs.sql"))?;
             tx.pragma_update(None, "user_version", 2)?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("workflow.sql"))?;
+            tx.pragma_update(None, "user_version", 3)?;
         }
         let pending: Option<i64> = tx
             .query_row("SELECT id FROM attempts WHERE state='running'", [], |r| {

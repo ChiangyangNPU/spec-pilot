@@ -41,3 +41,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
   header { flex-wrap: wrap; }
 }
 @media (max-width: 620px) { #context { display: none; } }
+#stage-line [aria-current] { color: var(--accent); font-weight: 700; }
+#stage-line [aria-current]::before { content: '●'; }
+#flow-events details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; white-space: pre-wrap; }
+#flow-more { margin-top: 14px; }

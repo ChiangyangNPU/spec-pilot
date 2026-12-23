@@ -43,6 +43,7 @@ fn main() {
             probe::probe_history,
             project::choose_project,
             project::project_runs,
+            project::workflow,
             project::forget_project,
             updater::update_info,
             updater::check_update,
