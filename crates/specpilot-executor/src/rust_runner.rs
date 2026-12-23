@@ -163,6 +163,32 @@ fn build(work: &Workspace, compiler: &std::path::Path, test: bool) -> Command {
             cmd.env(key, value);
         }
     }
+    // rustup 和 MSVC 会从系统安装目录发现编译工具，单测及被测程序仍单独创建命令。
+    #[cfg(windows)]
+    for key in [
+        "SystemDrive",
+        "windir",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "CommonProgramFiles",
+        "CommonProgramFiles(x86)",
+        "CommonProgramW6432",
+        "ProgramData",
+        "VSINSTALLDIR",
+        "VCINSTALLDIR",
+        "VCToolsInstallDir",
+        "WindowsSdkDir",
+        "WindowsSDKVersion",
+        "UniversalCRTSdkDir",
+        "UCRTVersion",
+        "LIBPATH",
+        "PATHEXT",
+    ] {
+        if let Some(value) = env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
     if env::var_os("RUSTUP_HOME").is_none() {
         if let Some(home) = env::home_dir() {
             cmd.env("RUSTUP_HOME", home.join(".rustup"));

@@ -62,7 +62,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::missing_docs_in_private_items
-      - run: cargo test --workspace --locked
+      - name: Test workspace and identify failed checks
+        shell: bash
+        run: |
+          # 只发布固定格式的用例标识、源码行及诊断分类，保持 Cargo 原始失败状态。
+          set -o pipefail
+          log="$RUNNER_TEMP/specpilot-cargo-tests.log"
+          cargo test --workspace --locked 2>&1 | tee "$log" || {
+            status=${PIPESTATUS[0]}
+            grep -Eo 'test [a-zA-Z0-9_:]+ \.\.\. FAILED|[a-zA-Z0-9_-]+\.rs:[0-9]+:[0-9]+|LNK[0-9]{4}|os error [0-9]+|link\.exe|rustup|error\[E[0-9]+\]|退出码 [0-9-]+|无法启动编译器|输出超限|命令超时|单测没有全部执行通过|无法确认进程树退出|程序异常终止|无法安全读取|PermissionDenied|AlreadyExists|InvalidData|NotFound|Unsupported|Unavailable' "$log" \
+              | sort -u | head -n 20 | sed 's/^/::error title=Rust regression::/' || true
+            if [ "$status" -eq 0 ]; then exit 1; fi
+            exit "$status"
+          }
       - name: Validate Rustdoc including private modules
         env:
           RUSTDOCFLAGS: -D warnings
