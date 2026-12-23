@@ -165,3 +165,7 @@ dialog p { margin-top: 12px; }
 #probe-records time { color: var(--muted); }
 #probe-warning { color: var(--remove); }
 #codex-check { margin-top: 24px; } #codex-check .row { justify-content: flex-start; flex-wrap: wrap; margin: 12px 0; }
+#project-runs { margin-top: 22px; }
+#project-runs .row { flex-wrap: wrap; justify-content: flex-start; margin-top: 12px; }
+#project-runs ol { list-style: none; padding: 0; }
+#project-runs li { padding: 10px 0; border-top: 1px solid var(--line); white-space: pre-line; font-size: 13px; overflow-wrap: anywhere; }

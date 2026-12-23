@@ -60,6 +60,7 @@ function installDesktop(config = {}) {
   window.installs = []
   window.inspections = 0
   window.projects = []
+  window.runCalls = []
   window.historyQueries = 0
   window.codex = []
   window.probes = []
@@ -95,6 +96,12 @@ function installDesktop(config = {}) {
         if (config.cancelError && window.cancelled.length === 1) throw '发送失败'
         if (config.pauseCancel) return new Promise(resolve => { window.finishCancel = resolve })
         return true
+      case 'forget_project': return true
+      case 'project_runs': {
+        window.runCalls.push(args)
+        const seq = args.action ? 4 : 2
+        return {version: seq, events: [{seq, run: 1, node: 'inventory', attempt: seq / 2, kind: args.action ? 'finished' : 'interrupted', at: 1, detail: '<b>记录</b>'}]}
+      }
       case 'choose_project':
         window.projects.push(args)
         if (window.projects.length === 2) return null
@@ -604,4 +611,22 @@ test('Codex connection and paid probe require separate actions', async function 
   await page.click('[data-model=yes]')
   await page.waitForFunction(() => document.querySelector('#codex-state').textContent.includes('固定回复已核对'))
   assert.deepEqual(await page.evaluate(() => window.codex), [false, 0, true])
+})
+/** 预检不触发执行。只有用户查阅记录后才会携带已知版本发起重试。 */
+test('project attempts are scoped and versioned', async function projectHistory(t) {
+  const project = {selection: 0, root: '/demo', git: 'absent', buildFiles: [], guidance: [], documents: [], missing: [], skipped: []}
+  const page = await open(t, installDesktop, {project})
+  await page.click('a[href="#project"]')
+  await page.click('#choose-project')
+  assert.deepEqual(await page.evaluate(() => window.runCalls), [])
+  await page.click('#load-runs')
+  await page.click('#retry-node')
+  await page.waitForSelector('#retry-node', {state: 'hidden'})
+  const calls = await page.evaluate(() => window.runCalls)
+  assert.deepEqual(calls[0], {selection: 0, action: null, before: null})
+  assert.equal(calls[1].action.expected, 2)
+  assert.equal(calls[1].action.retry, true)
+  assert.equal(calls[1].action.node, 'inventory')
+  assert.equal(await page.locator('#project-runs li b').count(), 0)
+  assert.match(await page.locator('#project-runs ol').textContent(), /检查结束/)
 })

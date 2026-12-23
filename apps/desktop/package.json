@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/settings.test.mjs",
-    "check": "node --check ui/preferences.js && node --check ui/settings.js && node --check ui/updates.js && node --check ui/environment.js && node --check ui/codex.js && node --check ui/probe.js && node --check ui/project.js && node --check scripts/prepare-update.mjs && node --check tests/settings.test.mjs",
+    "check": "node --check ui/preferences.js && node --check ui/settings.js && node --check ui/updates.js && node --check ui/environment.js && node --check ui/codex.js && node --check ui/probe.js && node --check ui/runs.js && node --check ui/project.js && node --check scripts/prepare-update.mjs && node --check tests/settings.test.mjs",
     "dist:tauri:dir": "tauri build --ci --config src-tauri/tauri.local-mac.json --bundles app -- --locked",
     "dist:tauri:mac": "tauri build --ci --config src-tauri/tauri.local-mac.json --bundles app,dmg -- --locked",
     "dist:tauri:win": "tauri build --ci --bundles nsis -- --locked",

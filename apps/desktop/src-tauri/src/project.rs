@@ -1,17 +1,42 @@
-//! 项目选择命令。仅接受系统选择器的结果，页面无权直接提交本机路径。
-
+//! 项目路径只来自系统选择器。后续命令携带本次选择编号，不能用显示路径重新授权。
+use serde::{Deserialize, Serialize};
+use specpilot_storage::project::{Node, ProjectStore, ResultKind, Snapshot};
 use specpilot_workspace::{inspect, ProjectReport};
-use tauri::WebviewWindow;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Mutex,
+    },
+};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-/// 让用户选择单个项目，返回只读清单。取消时返回空值，由界面保留上一次选择。
-/// 在阻塞线程池等待目录选择器，避免阻塞窗口事件循环。
+/// 一次选择的界面投影。
+#[derive(Serialize)]
+pub(crate) struct Selection {
+    /// 窗口代次，后续命令只认当前值。
+    selection: u32,
+    /// 预检数据，界面展示路径仅供阅读。
+    #[serde(flatten)]
+    report: ProjectReport,
+}
+
+/// 只在当前进程内保存一个活动目录。
+#[derive(Default)]
+pub(crate) struct ProjectState {
+    /// 单调的选择编号。
+    next: AtomicU32,
+    /// 目录是原生选择结果，清除或更换时撤销旧编号。
+    current: Mutex<Option<(u32, PathBuf)>>,
+}
+
+/// 让用户选择项目并预检，取消时保留上次选择。
 ///
 /// # Errors
-///
-/// 非本机路径、目录不可列举或任务中断时返回可重试提示，不回显底层系统错误。
+/// 拒绝特殊目录、失效路径与后台中断。
 #[tauri::command]
-pub(crate) async fn choose_project(window: WebviewWindow) -> Result<Option<ProjectReport>, String> {
+pub(crate) async fn choose_project(window: WebviewWindow) -> Result<Option<Selection>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let selected = window
             .dialog()
@@ -22,11 +47,107 @@ pub(crate) async fn choose_project(window: WebviewWindow) -> Result<Option<Proje
         let Some(folder) = selected else {
             return Ok(None);
         };
+        let state = window.state::<ProjectState>();
+        let mut current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+        *current = None;
         let root = folder.into_path().map_err(|_| "请选择本机目录。")?;
-        inspect(&root)
-            .map(Some)
-            .map_err(|_| "无法读取该项目，请检查目录类型和访问权限后重新选择。".into())
+        let report =
+            inspect(&root).map_err(|_| "无法读取该项目，请检查目录类型和访问权限后重新选择。")?;
+        let selection = state.next.fetch_add(1, Ordering::Relaxed);
+        *current = Some((selection, root.canonicalize().map_err(|_| "目录已变化。")?));
+        Ok(Some(Selection { selection, report }))
     })
     .await
     .map_err(|_| "项目预检未完成，请重新选择。".to_string())?
+}
+
+/// 仅清除指定代次，迟到命令不得撤销新项目。
+///
+/// # Errors
+/// 状态锁损坏时不确认清除。
+#[tauri::command]
+pub(crate) fn forget_project(state: State<'_, ProjectState>, selection: u32) -> Result<(), String> {
+    let mut current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+    if current.as_ref().is_some_and(|(id, _)| *id == selection) {
+        *current = None
+    }
+    Ok(())
+}
+
+/// 只读节点操作，界面不能指定路径、状态或结果。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Action {
+    /// 用于幂等的窗口命令编号。
+    command: String,
+    /// 上次读取的项目版本。
+    expected: i64,
+    /// 是否为最新中断或失败节点的新尝试。
+    retry: bool,
+    /// 固定业务动作。
+    node: Node,
+}
+
+/// 执行一次只读检查，不解释用户项目的脚本。
+fn check(root: &Path, node: Node) -> (ResultKind, String) {
+    match node {
+        Node::Inventory => match inspect(root) {
+            Ok(r) => (
+                ResultKind::Finished,
+                format!(
+                    "发现 {} 份阶段文档，{} 份未确认",
+                    r.documents.len(),
+                    r.missing.len()
+                ),
+            ),
+            Err(_) => (ResultKind::Failed, "无法重新读取清单".into()),
+        },
+        Node::Contracts => (ResultKind::Blocked, "当前版本未启用文档检查".into()),
+    }
+}
+
+/// 读取项目历史或在相同独占锁下登记、执行并结算一项操作。
+///
+/// # Errors
+/// 已切换项目、旧版本、运行库不可用或任务中断时要求刷新。
+#[tauri::command]
+pub(crate) async fn project_runs(
+    app: AppHandle,
+    selection: u32,
+    action: Option<Action>,
+    before: Option<i64>,
+) -> Result<Snapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ProjectState>();
+        let current = state.current.lock().map_err(|_| "项目状态不可用。")?;
+        let (_, root) = current
+            .as_ref()
+            .filter(|(id, _)| *id == selection)
+            .ok_or("选择已过期，请重新选择。")?;
+        let base = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| "无法定位应用数据目录。")?;
+        if root.canonicalize().ok().as_ref() != Some(root) {
+            return Err("目录已变化，请重新选择。".into());
+        }
+        let mut store =
+            ProjectStore::open(&base, root).map_err(|_| "运行记录不可用或被占用，请稍后重试。")?;
+        if let Some(a) = action {
+            let key = store
+                .begin(a.node, &a.command, a.expected, a.retry)
+                .map_err(|_| "运行状态发生变化，请刷新记录。")?;
+            if key.fresh {
+                let (result, detail) = check(root, a.node);
+                store
+                    .finish(key, result, &detail)
+                    .map_err(|_| "检查结果未保存，请重新打开记录。")?;
+            }
+        }
+        store
+            .snapshot(before)
+            .map_err(|_| "读取运行记录失败。".into())
+    })
+    .await
+    .map_err(|_| "项目检查已中断。".to_string())?
 }

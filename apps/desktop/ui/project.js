@@ -9,6 +9,7 @@
  */
 function initializeProject(invoke) {
   if (!invoke) return
+  const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
   const remove = document.querySelector('#clear-project')
   const status = document.querySelector('#project-status')
@@ -22,6 +23,7 @@ function initializeProject(invoke) {
 
   /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
   function clear() {
+    selectRuns(null)
     report.hidden = true
     path.textContent = count.textContent = skipped.textContent = ''
     for (const field of report.querySelectorAll('dd')) field.textContent = ''
@@ -35,6 +37,7 @@ function initializeProject(invoke) {
    * @param {object} snapshot Rust 返回的本次工作区清单。
    */
   function render(snapshot) {
+    selectRuns(snapshot.selection)
     const {root, git, buildFiles, guidance, changes, documents, missing, skipped: warnings} = snapshot
     const names = [...documents, ...missing].sort()
     path.textContent = root

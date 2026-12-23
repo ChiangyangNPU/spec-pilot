@@ -25,6 +25,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(codex::CodexState::default())
+        .manage(project::ProjectState::default())
         .manage(probe::ProbeState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
@@ -39,6 +40,8 @@ fn main() {
             probe::cancel_probe,
             probe::probe_history,
             project::choose_project,
+            project::project_runs,
+            project::forget_project,
             updater::update_info,
             updater::check_update,
             updater::install_update
