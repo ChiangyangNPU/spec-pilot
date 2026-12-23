@@ -1,0 +1,11 @@
+[package]
+name = "specpilot-workspace"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"

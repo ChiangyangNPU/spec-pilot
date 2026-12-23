@@ -1,0 +1,87 @@
+/**
+ * 项目预检页。系统选择器管理路径，界面仅展示快照，不保存目录或构造文件请求。
+ * 全部文件名与路径使用文本节点，避免项目名被解释为 HTML。
+ */
+
+/**
+ * 绑定选择和清除按钮。浏览器预览隐藏原生入口。
+ * @param {Function|undefined} invoke 桌面命令桥，调用时不传入文件系统参数。
+ */
+function initializeProject(invoke) {
+  if (!invoke) return
+  const button = document.querySelector('#choose-project')
+  const remove = document.querySelector('#clear-project')
+  const status = document.querySelector('#project-status')
+  const report = document.querySelector('#project-report')
+  const files = document.querySelector('#project-documents')
+  const count = document.querySelector('#document-count')
+  const path = document.querySelector('#project-path')
+  const skipped = document.querySelector('#project-skipped')
+  const markers = {directory: '发现 .git 目录', file: '发现 .git 指针文件', absent: '当前目录未识别到 .git'}
+  const prompt = '选择项目后可查看已有的开发约束、构建入口和阶段文档。'
+
+  /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
+  function clear() {
+    report.hidden = true
+    path.textContent = count.textContent = skipped.textContent = ''
+    for (const field of report.querySelectorAll('dd')) field.textContent = ''
+    files.replaceChildren()
+    status.textContent = prompt
+    button.textContent = '选择目录'
+  }
+
+  /**
+   * 按编号展示既有与缺少的文档，异常路径另列说明。文件存在性不转换为门禁结论。
+   * @param {object} snapshot Rust 返回的本次工作区清单。
+   */
+  function render(snapshot) {
+    const {root, git, buildFiles, guidance, changes, documents, missing, skipped: warnings} = snapshot
+    const names = [...documents, ...missing].sort()
+    path.textContent = root
+    document.querySelector('#project-git').textContent = markers[git]
+    document.querySelector('#project-build').textContent = buildFiles.join('、') || '未发现常见构建文件'
+    document.querySelector('#project-guidance').textContent = guidance.join('、') || '未发现约束或说明文件'
+    document.querySelector('#project-changes').textContent = changes ? '发现 docs/changes' : '未发现 docs/changes'
+    count.textContent = '阶段文档 · ' + documents.length + ' / ' + names.length
+    files.replaceChildren()
+    for (const name of names) {
+      const row = document.createElement('li')
+      const badge = document.createElement('span')
+      const present = documents.includes(name)
+      badge.textContent = present ? '已发现' : '未确认'
+      if (present) badge.className = 'present'
+      row.append(name, badge)
+      files.append(row)
+    }
+    skipped.textContent = warnings.length ? '已跳过空文件、异常类型、链接或无法访问的条目，包括 ' + warnings.join('、') : ''
+    button.textContent = '更换目录'
+    status.textContent = ''
+    report.hidden = false
+  }
+
+  /**
+   * 一次只打开一个系统选择器。取消保留上次结果，失败清除旧状态并允许重试。
+   * @returns {Promise<void>} 对话框和本次预检均已结束。
+   */
+  async function choose() {
+    if (button.disabled) return
+    button.disabled = remove.disabled = true
+    const previous = status.textContent
+    status.textContent = '正在等待目录选择或读取项目清单…'
+    try {
+      const snapshot = await invoke('choose_project')
+      if (snapshot) render(snapshot)
+      else status.textContent = previous
+    } catch (error) {
+      clear()
+      status.textContent = typeof error === 'string' ? error : '无法完成预检，请重新选择目录。'
+    } finally {
+      button.disabled = remove.disabled = false
+    }
+  }
+
+  clear()
+  button.addEventListener('click', choose)
+  remove.addEventListener('click', clear)
+  button.hidden = false
+}

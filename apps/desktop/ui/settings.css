@@ -131,10 +131,25 @@ dialog form { justify-content: flex-end; gap: 10px; margin-top: 20px; }
 dialog p { margin-top: 12px; }
 
 /* 长路径只在当前行内折行，不扩宽设置窗口。状态同时提供文字和颜色。 */
-#environment button { flex-shrink: 0; }
+#environment button, #project button { flex-shrink: 0; }
 .checks { list-style: none; margin: 14px 0 24px; padding: 0; border: 1px solid var(--line); border-radius: 12px; }
 .checks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: var(--space); }
 .checks li + li { border-top: 1px solid var(--line); }
 .checks p { grid-column: 1 / -1; overflow-wrap: anywhere; margin: 0; }
 .checks span { border-radius: 6px; padding: 2px 8px; font-size: 12px; color: var(--muted); background: var(--track); }
 .checks .found { color: var(--accent); background: var(--soft); }
+
+/* 保持路径和文件名可复制，在最小窗口内按列换行。 */
+#project .row { margin-bottom: 12px; }
+#project-status:empty, #project-skipped:empty { display: none; }
+.project-location { display: flex; justify-content: space-between; gap: 14px; align-items: center; margin-top: 20px; }
+#project-path, #project-details dd, #project-skipped { overflow-wrap: anywhere; }
+#project-details { grid-template-columns: max-content minmax(0, 1fr); column-gap: 22px; font-size: 13px; }
+#project-details dt { color: var(--muted); }
+#project-details dd { color: var(--text); margin: 0; }
+#document-count { margin-top: 24px; }
+#project-documents { padding: 0; margin: 12px 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 8px; }
+#project-documents li { background: var(--nav); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; padding: 9px 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#project-documents span { color: var(--muted); }
+#project-documents .present { color: var(--accent); }
+#project .about-foot { margin-top: 24px; }

@@ -59,6 +59,7 @@ function installDesktop(config = {}) {
   window.checks = 0
   window.installs = []
   window.inspections = 0
+  window.projects = []
 
   /**
    * 按命令模拟异步响应。首个请求可由测试主动释放，避免依赖机器执行速度。
@@ -68,6 +69,11 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'choose_project':
+        window.projects.push(args)
+        if (window.projects.length === 2) return null
+        if (window.projects.length === 3) throw '无法读取该项目，请重新选择。'
+        return config.project
       case 'inspect_environment':
         window.inspections++
         if (window.inspections === 2) throw new Error('temporary failure')
@@ -416,13 +422,13 @@ test('development restrictions and check failures are visible', async t => {
 test('environment checks are local, explicit and recoverable', async t => {
   const web = await open(t)
   await web.locator('a[href="#environment"]').click()
-  await web.waitForSelector("#environment")
+  await web.waitForSelector('#environment')
   assert.equal(await web.locator('#inspect-environment').isVisible(), false)
   const environment = {git: '/tools/' + 'long'.repeat(40) + '/<b>git</b>', codex: null, docker: null, storageWritable: false}
   const page = await open(t, installDesktop, {environment})
   await page.setViewportSize({width: 640, height: 540})
   await page.locator('a[href="#environment"]').click()
-  await page.waitForSelector("#environment")
+  await page.waitForSelector('#environment')
   assert.equal(await page.evaluate(() => window.inspections), 0)
   assert.equal(await page.locator('#reset').isVisible(), false)
   const button = page.locator('#inspect-environment')
@@ -436,5 +442,42 @@ test('environment checks are local, explicit and recoverable', async t => {
   assert.match(await page.locator('#environment-status').textContent(), /重试/)
   await button.click()
   assert.equal(await page.locator('#environment-list').isVisible(), true)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
+})
+
+/** 原生选择不接收页面路径。取消保留原结果，出错和清除移除旧路径，不能触发偏好写入。 */
+test('project preflight preserves cancellation and clears stale results', async t => {
+  const web = await open(t)
+  await web.locator('a[href="#project"]').click()
+  await web.waitForSelector('#project')
+  assert.equal(await web.locator('#choose-project').isVisible(), false)
+  const project = {
+    root: '/project/' + '目录'.repeat(80) + '/<b>demo</b>', git: 'file', buildFiles: ['Cargo.toml'],
+    guidance: ['AGENTS.md'], changes: true, documents: ['02-design.md'],
+    missing: ['01-srs.md', '03-tasks.md'], skipped: ['03-tasks.md']
+  }
+  const page = await open(t, installDesktop, {project})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.locator('a[href="#project"]').click()
+  const button = page.locator('#choose-project')
+  await button.click()
+  const readPath = page.locator('#project-path')
+  assert.equal(await readPath.textContent(), project.root)
+  assert.equal(await page.locator('#project-path b').count(), 0)
+  assert.match(await page.locator('#project-git').textContent(), /指针/)
+  assert.match(await page.locator('#document-count').textContent(), /1 \/ 3/)
+  assert.match(await page.locator('#project-documents li').first().textContent(), /01-srs.md未确认/)
+  assert.match(await page.locator('#project-skipped').textContent(), /03-tasks/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  await button.click()
+  assert.equal(await readPath.textContent(), project.root)
+  await button.click()
+  assert.equal(await readPath.textContent(), '')
+  assert.match(await page.locator('#project-status').textContent(), /重新选择/)
+  await button.click()
+  await page.locator('#clear-project').click()
+  assert.equal(await readPath.textContent(), '')
+  assert.equal(await page.locator('#project-report').isVisible(), false)
+  assert.deepEqual(await page.evaluate(() => window.projects), [{}, {}, {}, {}])
   assert.deepEqual(await page.evaluate(() => window.writes), [])
 })
