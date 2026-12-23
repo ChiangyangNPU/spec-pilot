@@ -3,6 +3,7 @@ members = [
     "apps/desktop/src-tauri",
     "crates/specpilot-core",
     "crates/specpilot-agent",
+    "crates/specpilot-contracts",
     "crates/specpilot-executor",
     "crates/specpilot-storage",
     "crates/specpilot-workspace",

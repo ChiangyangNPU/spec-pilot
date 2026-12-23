@@ -136,11 +136,12 @@
           <p id="project-skipped"></p>
           <div id="project-runs" hidden>
             <h2>项目运行记录</h2>
-            <div class="row"><button type="button" id="load-runs">刷新记录</button><button type="button" id="inventory" hidden>检查清单</button><button type="button" id="retry-node" hidden>重试上次检查</button></div>
+            <div class="row"><button type="button" id="load-runs">刷新记录</button><button type="button" id="inventory" hidden>检查清单</button><button type="button" id="contracts" hidden>核对阶段文档</button><button type="button" id="retry-node" hidden>重试上次检查</button></div>
+            <p>核对将读取 00～06 和 README 正文，仅在本机分析。审批和测试证据缺失会阻塞门禁。</p>
             <p role="status"></p><ol></ol><button type="button" id="older-events" hidden>加载更早事件</button>
           </div>
         </div>
-        <p class="about-foot">预检只确认文件是否存在且非空。尚未核查 Git 改动、文档内容和审批记录。</p>
+        <p class="about-foot">选择目录时只核对文件清单。阶段检查需单独发起，不会更改工作树。</p>
       </section>
       <section id="about" hidden>
         <div class="product">

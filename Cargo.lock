@@ -3237,6 +3237,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "specpilot-contracts"
+version = "0.0.1"
+dependencies = [
+ "regex",
+ "sha2",
+]
+
+[[package]]
 name = "specpilot-core"
 version = "0.0.1"
 
@@ -3287,7 +3295,9 @@ dependencies = [
 name = "specpilot-workspace"
 version = "0.0.1"
 dependencies = [
+ "libc",
  "serde",
+ "specpilot-contracts",
  "tempfile",
 ]
 

@@ -102,7 +102,23 @@ fn check(root: &Path, node: Node) -> (ResultKind, String) {
             ),
             Err(_) => (ResultKind::Failed, "无法重新读取清单".into()),
         },
-        Node::Contracts => (ResultKind::Blocked, "当前版本未启用文档检查".into()),
+        Node::Contracts => {
+            let docs = specpilot_workspace::documents(root);
+            // 历史 Markdown 没有宿主签发的审批或执行记录，只能用于定位结构问题。
+            let report = docs.evaluate(&Default::default());
+            if docs != specpilot_workspace::documents(root) {
+                return (
+                    ResultKind::Failed,
+                    "文档在检查期间发生变化，请重新核对。".into(),
+                );
+            }
+            let result = if report.passed(6) {
+                ResultKind::Finished
+            } else {
+                ResultKind::Blocked
+            };
+            (result, report.summary())
+        }
     }
 }
 

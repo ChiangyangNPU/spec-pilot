@@ -10,6 +10,7 @@ function initializeRuns(invoke) {
   const buttons = panel.querySelectorAll('button')
   const retry = panel.querySelector('#retry-node')
   const older = panel.querySelector('#older-events')
+  const contracts = panel.querySelector('#contracts')
   const start = panel.querySelector('#inventory')
   const labels = {running: '开始', finished: '检查结束', failed: '失败', interrupted: '中断', blocked: '阻塞'}
   let current
@@ -25,7 +26,7 @@ function initializeRuns(invoke) {
       current.version = snapshot.version
       current.latest = snapshot.events[0]
       retry.hidden = !['interrupted', 'failed'].includes(current.latest?.kind)
-      start.hidden = false
+      contracts.hidden = start.hidden = false
     }
     for (const item of snapshot.events) {
       const row = document.createElement('li')
@@ -53,8 +54,8 @@ function initializeRuns(invoke) {
     for (const button of buttons) button.disabled = true
     status.textContent = '正在核对运行记录…'
     try {
-      const action = target === start || target === retry ? {
-        node: target === retry ? view.latest.node : 'inventory',
+      const action = target === start || target === contracts || target === retry ? {
+        node: target === retry ? view.latest.node : target === contracts ? 'contracts' : 'inventory',
         expected: view.version, command: crypto.randomUUID(), retry: target === retry
       } : null
       const snapshot = await invoke('project_runs', {selection: view.selection, action, before: append ? view.before : null})
@@ -63,7 +64,7 @@ function initializeRuns(invoke) {
       if (current === view) {
         status.textContent = typeof error === 'string' ? error : '记录不可用，请刷新。'
         list.replaceChildren()
-        start.hidden = retry.hidden = older.hidden = true
+        contracts.hidden = start.hidden = retry.hidden = older.hidden = true
       }
     } finally {
       view.busy = false
@@ -79,7 +80,7 @@ function initializeRuns(invoke) {
     panel.hidden = !current
     list.replaceChildren()
     for (const button of buttons) button.disabled = false
-    start.hidden = retry.hidden = older.hidden = true
+    contracts.hidden = start.hidden = retry.hidden = older.hidden = true
     status.textContent = '记录保存在本机，清除预检结果不会删除历史。'
   }
 }

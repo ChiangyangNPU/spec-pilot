@@ -4,6 +4,8 @@
 //! 文件存在不代表内容有效，也不构成运行、写入、审批或恢复历史状态的依据。
 
 #![deny(missing_docs)]
+mod documents;
+pub use documents::documents;
 
 use serde::Serialize;
 use std::{fs, io, path::Path};
