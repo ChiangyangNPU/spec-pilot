@@ -1,0 +1,26 @@
+[package]
+name = "specpilot-desktop"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specpilot-core = { path = "../../../crates/specpilot-core" }
+tauri = { version = "2", features = [] }
+tempfile = "3"
+tauri-plugin-updater = "2.14.1"
+semver = "1"
+tokio = { version = "1", features = ["sync"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+# 只在发包校验工具里创建无窗口的模拟运行时，复用真实更新插件验签。
+tauri = { version = "2", features = ["test"] }

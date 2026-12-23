@@ -2,6 +2,10 @@
 
 **中文** | [English](README_EN.md)
 
+[桌面设置预览](apps/desktop/README.md) · [产品设计](specpilot-tauri-product-design.md) · [工程文档](docs/README.md) · [打包发布](docs/打包发布.md) · [桌面 CI](.github/workflows/desktop.yml)
+
+桌面产品使用独立的 Rust 内核和 Tauri。当前可以在仓库根目录运行 `cargo run --locked -p specpilot-desktop` 体验主题与设置。下文介绍现有终端 Skill，使用它无需安装桌面应用。
+
 > 规格驱动的 AI 四阶段自动开发流水线：**AI 执行需求 → 设计 → 编码 → 测试全部阶段，人只在两个节点介入——确认需求、最终验收。**
 
 ```mermaid
@@ -22,10 +26,13 @@ flowchart LR
 
 ## 这是什么
 
-本仓库包含五部分：
+仓库中的桌面与终端模块分开构建。
 
 | 目录/文件 | 内容 |
 |-----------|------|
+| [docs/](docs/README.md) | 桌面架构、功能详细设计与 Mermaid 图、开发规范和双平台打包指南 |
+| [apps/desktop/](apps/desktop/README.md) | **桌面设置预览**，包含 Tauri 窗口、主题、偏好、[应用更新](docs/应用更新详细设计.md)和浏览器测试 |
+| [crates/specpilot-core/](crates/specpilot-core/src/lib.rs) | **Rust 内核**，当前实现阶段出口策略与人工检查点判定 |
 | [.agents/skills/spec-pilot/](.agents/skills/spec-pilot/) | **SpecPilot skill**——ZCode 中的可执行流水线：`SKILL.md` 主流程 + 6 份带序号的阶段产物模板（含编码前冻结的测试用例模板）+ 编码自检清单 + 轻量级变更模板 |
 | [orchestrator/](orchestrator/README.md) | **薄编排器**——机械层：阶段门禁、熔断计数、退出码采集由脚本强制（`gate`/`test`/`reset`），"真实运行""最多 5 轮"从提示词承诺变为物理约束；含 GitHub Actions 自证工作流与项目 CI 模板、容器沙箱执行器（无网络、只读根、仅挂载项目目录） |
 | [examples/todo-cli/](examples/todo-cli/) | **一次完整级真实运行的产物**——CLI 待办工具从 SRS 到测试报告的全链产物，代码与测试真实跑通（42/42 单测全绿），展示"跑完长什么样" |

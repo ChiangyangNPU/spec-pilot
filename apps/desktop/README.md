@@ -1,0 +1,62 @@
+# SpecPilot 桌面设置预览
+
+桌面预览从 `0.0.1` 开始。应用和 Rust 内核共用[工作区版本](../../Cargo.toml)。它可以切换主题、调整字号与布局、保存默认运行策略，并在桌面模式中用 [Rust 内核](../../crates/specpilot-core/src/lib.rs) 预览四个阶段的出口动作。完整研发流水线、Agent 调用和项目存储仍在[产品规划](../../specpilot-tauri-product-design.md)中。
+
+[架构设计](../../docs/架构设计.md) · [设置与主题](../../docs/设置与主题详细设计.md) · [运行策略](../../docs/运行策略详细设计.md) · [应用更新](../../docs/应用更新详细设计.md) · [开发规范](../../docs/开发规范.md) · [打包发布](../../docs/打包发布.md)
+
+| 浅色与松石配色 | 深色与松石配色 |
+|---|---|
+| ![浅色设置窗口](docs/light.png) | ![深色设置窗口](docs/dark.png) |
+
+## 使用
+
+在仓库根目录用已安装的 Rust 工具链启动。构建需要本机 Tauri 2 开发环境。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC 构建工具和 WebView2，Ubuntu 的依赖见[桌面 CI](../../.github/workflows/desktop.yml)。
+
+```sh
+cargo run --locked -p specpilot-desktop
+```
+
+桌面模式由 Rust 将七项偏好保存在应用配置目录的 `settings.json`，首次运行可导入旧版 WebView 偏好。macOS 目录为 `~/Library/Application Support/app.specpilot.desktop`，Windows 为 `%APPDATA%\app.specpilot.desktop`。恢复默认只影响当前分类。损坏或不支持的配置会保留原件并显示提示。
+
+也可以直接打开 [ui/index.html](ui/index.html) 体验浏览器界面。浏览器单独使用 localStorage。原生标题栏同步和 Rust 的阶段预览仅在桌面模式下可用。
+
+前端使用 HTML、CSS 和原生 JavaScript。Tauri 直接嵌入 `ui/`。运行桌面应用无需 Node.js、Python、外部 Agent 或相邻工程。Node.js 用于界面测试和调用项目锁定的打包工具。
+
+## 本地检查
+
+仓库根目录执行以下命令。默认的 `cargo test` 只跑独立内核，`--workspace` 包含桌面。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::missing_docs_in_private_items
+cargo test --workspace --locked
+cargo doc --workspace --locked --no-deps --document-private-items
+cargo build --workspace --locked
+```
+
+浏览器测试在 `apps/desktop/` 目录运行。
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npx playwright install chromium
+npm test
+```
+
+已安装 Google Chrome 的 macOS 或 Linux 开发机也可使用 `BROWSER_CHANNEL=chrome npm test`，省略浏览器下载。
+
+## 关于与更新
+
+在桌面设置中查看当前版本，手动检查更新或开启下次启动检查（默认关闭）。发现新版后可先阅读更新说明，确认后才下载和安装。开发构建只检查，macOS 请先将应用拖入“应用程序”。首次发布清单前，检查可能提示更新源暂不可用。见[应用更新设计](../../docs/应用更新详细设计.md)。
+
+![关于与更新界面示意](docs/updates.png)
+
+## 测试安装包
+
+在 `apps/desktop/` 执行 `npm ci --ignore-scripts` 后，在 macOS 运行 `npm run dist:tauri:mac`，在 Windows 运行 `npm run dist:tauri:win`。产物位于仓库根 `target/release/bundle/`。macOS 测试包使用临时签名，Windows 脚本未配置发布者证书。更新包由维护者在本机单独签名，开发者账号为可选项。完整步骤见[打包发布](../../docs/打包发布.md)。
+
+## 当前边界
+
+- 外观跟随系统或固定深浅色。松石、靛蓝、暖砂三套配色可独立切换。预览使用静态示例，不读取个人项目。
+- 运行策略只保存本机偏好，按假设门禁通过的场景展示决策。此窗口不会启动 Agent、批准任何需求或操作工作区。
+- 终端仍按[原有 Skill 说明](../../README.md)使用。现有终端 Python 工具与桌面程序没有调用关系。

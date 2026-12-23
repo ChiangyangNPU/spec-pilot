@@ -1,0 +1,16 @@
+{
+  "name": "specpilot-desktop-ui",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/settings.test.mjs",
+    "check": "node --check ui/preferences.js && node --check ui/settings.js && node --check ui/updates.js && node --check scripts/prepare-update.mjs && node --check tests/settings.test.mjs",
+    "dist:tauri:dir": "tauri build --ci --config src-tauri/tauri.local-mac.json --bundles app -- --locked",
+    "dist:tauri:mac": "tauri build --ci --config src-tauri/tauri.local-mac.json --bundles app,dmg -- --locked",
+    "dist:tauri:win": "tauri build --ci --bundles nsis -- --locked",
+    "prepare:update": "node scripts/prepare-update.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6",
+    "playwright": "1.58.2"
+  }
+}

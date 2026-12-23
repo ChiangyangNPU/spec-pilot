@@ -1,0 +1,160 @@
+/**
+ * 设置页的偏好模型。脚本位于样式表之前，让浏览器首帧使用已保存的配色。
+ * 桌面模式先读 Rust 文件，再由控制器显示窗口。系统明暗变化永远不触发写盘。
+ *
+ * @typedef {Object} Preferences
+ * @property {'system'|'light'|'dark'} mode 用户选择的模式。
+ * @property {'pine'|'indigo'|'sand'} palette 强调色方案。
+ * @property {boolean} contrast 是否增强对比度。
+ * @property {'small'|'normal'|'large'} size 预览字号。
+ * @property {boolean} compact 是否使用紧凑间距。
+ * @property {'auto'|'review'|'step'} strategy 新运行的默认策略。
+ * @property {boolean} autoCheck 是否在下次桌面启动后检查更新。
+ */
+
+/**
+ * 初始化一个窗口的偏好状态，隔离磁盘基准、写入队列和浏览器兼容键。
+ * @returns {object} 控制器共用的状态、只读默认值、恢复和保存操作。
+ */
+function createPreferences() {
+  const invoke = window.__TAURI__?.core.invoke
+  const key = 'specpilot.settings.v1'
+  const defaults = Object.freeze({
+    mode: 'system', palette: 'pine', contrast: false,
+    size: 'normal', compact: false, strategy: 'auto', autoCheck: false
+  })
+  const options = {
+    mode: ['light', 'dark', 'system'], palette: ['pine', 'indigo', 'sand'],
+    size: ['small', 'normal', 'large'], strategy: ['auto', 'review', 'step']
+  }
+  const state = {...defaults}
+  const dark = window.matchMedia('(prefers-color-scheme: dark)')
+  /** @type {Preferences|null} 最后一次由磁盘确认的值，首次写入前为 null。 */
+  let expected = null
+  let loadProblem = ''
+  let queue = Promise.resolve('')
+
+  /**
+   * 从当前用户选择计算实际的明暗与样式类。只更新 DOM，保留表单焦点和选项。
+   * 系统事件也可调用本函数，手动模式下实际明暗不受系统变化影响。
+   */
+  function apply() {
+    const root = document.documentElement
+    root.dataset.mode = state.mode === 'system' ? (dark.matches ? 'dark' : 'light') : state.mode
+    root.dataset.palette = state.palette
+    root.dataset.size = state.size
+    root.classList.toggle('contrast', state.contrast)
+    root.classList.toggle('compact', state.compact)
+  }
+
+  /**
+   * 逐字段读取浏览器或旧版桌面偏好，忽略额外字段，缺失和非法值使用默认值。
+   * @returns {boolean} 是否存在至少一个合法旧值，可供桌面首次迁移。
+   * @throws {Error} 浏览器禁用存储或旧数据完全不可用时由恢复流程显示提示。
+   */
+  function readLocal() {
+    const source = localStorage.getItem(key)
+    if (source === null) return false
+    const raw = JSON.parse(source)
+    let found = false
+    for (const field of Object.keys(defaults)) {
+      // 旧键从未提供过联网授权，不能用它启用桌面启动检查。
+      if (field === 'autoCheck') continue
+      const value = raw?.[field]
+      if (options[field] ? options[field].includes(value) : typeof value === 'boolean') {
+        state[field] = value
+        found = true
+      }
+    }
+    if (!found) throw new Error('没有可用的旧偏好。')
+    return true
+  }
+
+  /**
+   * 保存一次操作时的快照，桌面只在 Rust 成功返回后推进比较基准。
+   * @param {Preferences} snapshot 完整副本，后续表单修改不会改变它。
+   * @returns {Promise<void>} 当前快照已写入对应环境。
+   * @throws {Error|string} 配置读取失败、冲突或存储不可用时拒绝，保留原基准。
+   */
+  async function persist(snapshot) {
+    if (!invoke) {
+      localStorage.setItem(key, JSON.stringify(snapshot))
+      return
+    }
+    if (loadProblem) throw new Error(loadProblem)
+    await invoke('save_settings', {expected, settings: snapshot})
+    expected = snapshot
+    // 清理历史键失败不影响已经落盘的数据，下次有原生文件时仍优先读取文件。
+    try { localStorage.removeItem(key) } catch { /* WebView 可能禁用了本地存储。 */ }
+  }
+
+  /**
+   * 将单次写入结果转换成可显示的消息，保证队列不会被一次失败永久中断。
+   * @param {Preferences} snapshot 等待写入的快照。
+   * @returns {Promise<string>} 成功返回空串，失败保留当前窗口的预览。
+   */
+  async function commit(snapshot) {
+    try {
+      await persist(snapshot)
+      return ''
+    } catch (error) {
+      const detail = loadProblem || (typeof error === 'string' ? error : '无法写入偏好。')
+      return detail + '本次修改仅在当前窗口生效。'
+    }
+  }
+
+  /**
+   * 立即应用界面选择，按操作顺序写盘。入队时拷贝值，执行时读取最新比较基准。
+   * @returns {Promise<string>} 本次保存对应的状态提示。
+   */
+  function save() {
+    apply()
+    queue = queue.then(commit.bind(null, {...state}))
+    return queue
+  }
+
+  /**
+   * 读取初始偏好。桌面仅在 Rust 明确返回 null 时尝试迁移旧键。
+   * 读取原件失败时保留原件并禁用本窗口写入，防止空默认值被当作有效基准。
+   * @returns {Promise<string>} 初始提示。失败仍应用默认样式，供窗口正常打开。
+   */
+  async function restore() {
+    if (invoke) {
+      try {
+        expected = await invoke('load_settings')
+        if (expected !== null) {
+          Object.assign(state, expected)
+          apply()
+          return ''
+        }
+      } catch (error) {
+        loadProblem = typeof error === 'string' ? error : '无法读取桌面设置，请重启应用。'
+        apply()
+        return loadProblem + '已使用默认显示。'
+      }
+    }
+    try {
+      const found = readLocal()
+      if (invoke && found) return save()
+    } catch {
+      apply()
+      return '无法读取偏好，已恢复默认显示。'
+    }
+    apply()
+    return ''
+  }
+
+  /**
+   * 安装器可能退出当前进程。调用方先冻结表单，再等待最后一个完整快照完成。
+   * @returns {Promise<string>} 空串允许继续，有错误时返回当前保存提示。
+   */
+  function whenSaved() {
+    return queue
+  }
+
+  dark.addEventListener('change', apply)
+  // 浏览器的 restore 在首次异步等待前已完成外观应用。桌面控制器等待同一个任务。
+  return {state, defaults, save, ready: restore(), invoke, whenSaved}
+}
+
+const preferences = createPreferences()

@@ -2,3 +2,10 @@
 __pycache__/
 *.pyc
 .python-version
+
+/target/
+/apps/desktop/node_modules/
+/apps/desktop/src-tauri/gen/
+
+# 本地更新签名私钥不进入版本库
+*.key

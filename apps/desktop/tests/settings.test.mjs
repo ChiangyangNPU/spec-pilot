@@ -1,0 +1,349 @@
+/**
+ * 设置页的浏览器回归。每个测试单独创建上下文，模拟 IPC 只用于检查界面契约。
+ * 真实文件的版本、并发和持久化由 Rust 临时目录测试覆盖。
+ */
+import assert from 'node:assert/strict'
+import {test, before, after} from 'node:test'
+import {chromium} from 'playwright'
+
+const url = new URL('../ui/index.html', import.meta.url).href
+let browser
+
+/** 启动一次浏览器进程。开发机可指定已安装的 Chrome，CI 默认使用 Chromium。 */
+async function launchBrowser() {
+  browser = await chromium.launch(process.env.BROWSER_CHANNEL ? {channel: process.env.BROWSER_CHANNEL} : {})
+}
+
+/** 释放浏览器进程，即使启动阶段失败也允许清理钩子执行。 */
+async function closeBrowser() {
+  await browser?.close()
+}
+
+before(launchBrowser)
+after(closeBrowser)
+
+/**
+ * 启动隔离的设置页，等待初始偏好应用完毕，并在用例结束时检查未捕获异常。
+ * @param {import('node:test').TestContext} t 本次测试的生命周期。
+ * @param {Function} [setup] 在页面脚本之前执行的环境初始化函数。
+ * @param {object} [options] 序列化到浏览器上下文的模拟参数。
+ * @returns {Promise<import('playwright').Page>} 使用浅色系统偏好的页面。
+ */
+async function open(t, setup, options) {
+  const page = await browser.newPage({colorScheme: 'light'})
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  /** 销毁测试页面后报告异步异常，避免通过部分 DOM 断言掩盖启动失败。 */
+  async function cleanup() {
+    await page.close()
+    assert.deepEqual(errors, [])
+  }
+  t.after(cleanup)
+  page.setDefaultTimeout(5000)
+  if (setup) await page.addInitScript(setup, options)
+  await page.goto(url)
+  await page.waitForSelector('body:not([inert])')
+  return page
+}
+
+/**
+ * 在浏览器初始化脚本中模拟桌面桥。调用记录保留入参副本，便于检查比较基准。
+ * @param {object} config 可配置旧键、文件内容、失败次数或需要延迟的操作。
+ */
+function installDesktop(config = {}) {
+  if (config.legacy) localStorage.setItem('specpilot.settings.v1', JSON.stringify(config.legacy))
+  window.calls = []
+  window.writes = []
+  window.disk = config.disk ?? null
+  window.checks = 0
+  window.installs = []
+
+  /**
+   * 按命令模拟异步响应。首个请求可由测试主动释放，避免依赖机器执行速度。
+   * @param {string} name 桌面命令名称。
+   * @param {object} args 对应的命令参数。
+   * @returns {Promise<unknown>} 对应 Rust 接口的模拟结果。
+   */
+  async function invoke(name, args = {}) {
+    switch (name) {
+      case 'update_info':
+        return {version: '0.0.1', supported: true, restriction: config.restriction}
+      case 'check_update':
+        window.checks++
+        if (config.checkError) throw '检查更新失败，请检查网络。'
+        return config.candidate ?? null
+      case 'install_update':
+        window.installs.push(args.version)
+        args.onProgress.onmessage(35)
+        await new Promise(resolve => { window.finishDownload = resolve })
+        args.onProgress.onmessage(100)
+        if (config.installError) throw '更新包签名或版本校验失败。'
+        return
+      case 'load_settings':
+        if (config.readError) throw '不支持此设置版本。'
+        return structuredClone(window.disk)
+      case 'save_settings':
+        window.writes.push(structuredClone(args))
+        if (config.pauseWrite && window.writes.length === 1) {
+          await new Promise(resolve => { window.finishWrite = resolve })
+        }
+        if (config.failFirst && window.writes.length === 1) throw '无法写入设置。'
+        window.disk = structuredClone(args.settings)
+        return
+      case 'set_appearance':
+        if (config.pauseDark && args.mode === 'dark') {
+          await new Promise(resolve => { window.finishDark = resolve })
+        }
+        window.calls.push(args.mode)
+        return
+      case 'preview_strategy':
+        if (config.pauseAuto && args.strategy === 'auto') {
+          await new Promise(resolve => { window.finishOld = resolve })
+        }
+        return ['confirm', args.strategy, args.strategy, 'accept']
+      default:
+        throw new Error('未知命令 ' + name)
+    }
+  }
+  window.__TAURI__ = {core: {invoke, Channel: class {}}}
+}
+
+/** 系统变化应实时生效，手动选择、配色和对比度应跨刷新保留。 */
+test('system changes are live while manual mode and palette survive reload', async t => {
+  const page = await open(t)
+  assert.equal(await page.locator('html').getAttribute('data-mode'), 'light')
+  await page.emulateMedia({colorScheme: 'dark'})
+  await page.waitForSelector('html[data-mode=dark]')
+  await page.locator('[name=mode][value=light]').check()
+  await page.locator('[name=palette][value=indigo]').check()
+  await page.locator('[name=contrast]').check()
+  await page.reload()
+  assert.equal(await page.locator('html[data-mode=light][data-palette=indigo].contrast').count(), 1)
+  await page.locator('[name=mode][value=system]').check()
+  assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark')
+})
+
+/** 最小窗口宽度下不应横向溢出，阅读页重置不得覆盖外观与策略。 */
+test('reset is scoped to the open section and previews fit the minimum window', async t => {
+  const page = await open(t)
+  await page.setViewportSize({width: 640, height: 540})
+  await page.locator('[name=palette][value=sand]').check()
+  await page.locator('a[href="#reading"]').click()
+  await page.locator('[name=size][value=large]').check()
+  await page.locator('[name=compact]').check()
+  assert.equal(await page.locator('html.compact[data-size=large]').count(), 1)
+  await page.locator('#reset').click()
+  assert.equal(await page.locator('html[data-size=normal][data-palette=sand]:not(.compact)').count(), 1)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  await page.locator('a[href="#strategy"]').click()
+  await page.locator('[name=strategy][value=review]').check()
+  await page.reload()
+  assert.equal(await page.locator('[name=strategy][value=review]').isChecked(), true)
+})
+
+/** 浏览器的损坏 JSON 应触发可见提示，并保留默认显示。 */
+test('invalid local preferences fall back to a usable window', async t => {
+  const page = await open(t, () => localStorage.setItem('specpilot.settings.v1', '{'))
+  assert.equal(await page.locator('html[data-mode=light][data-palette=pine]').count(), 1)
+  assert.match(await page.locator('#notice').textContent(), /默认/)
+})
+
+/** 深色同步尚未返回时再改为浅色，最终原生模式必须和界面一致。 */
+test('rapid changes leave the last selection in the native bridge', async t => {
+  const page = await open(t, installDesktop, {pauseDark: true})
+  await page.locator('[name=mode][value=dark]').check()
+  await page.waitForFunction(() => typeof window.finishDark === 'function')
+  await page.locator('[name=mode][value=light]').check()
+  await page.evaluate(() => window.finishDark())
+  await page.waitForFunction(() => window.calls.length === 3)
+  assert.deepEqual(await page.evaluate(() => window.calls), ['system', 'dark', 'light'])
+})
+
+/** 旧的自动流预览迟到时，不得覆盖最新的手动单步结果。 */
+test('a late policy response cannot replace a newer selection', async t => {
+  const page = await open(t, installDesktop, {pauseAuto: true})
+  await page.locator('a[href="#strategy"]').click()
+  await page.waitForFunction(() => typeof window.finishOld === 'function')
+  await page.locator('[name=strategy][value=step]').check()
+  await page.waitForFunction(() => document.querySelectorAll('#policy dd')[1].textContent === 'step')
+  await page.evaluate(() => window.finishOld())
+  assert.deepEqual(await page.locator('#policy dd').allTextContents(), ['confirm', 'step', 'step', 'accept'])
+})
+
+/** 浏览器限制写入时，应能继续预览并获知重开后会丢失本次修改。 */
+test('a storage write failure still applies preferences and shows a warning', async t => {
+  const page = await open(t, () => {
+    /** 模拟隐私模式或浏览器策略禁止存储的失败。 */
+    Storage.prototype.setItem = () => { throw new DOMException('blocked', 'SecurityError') }
+  })
+  await page.locator('[name=mode][value=dark]').check()
+  assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark')
+  assert.match(await page.locator('#notice').textContent(), /仅在当前窗口生效/)
+})
+
+/** 首次桌面导入只接受合法字段，成功后才清除旧键。 */
+test('desktop migrates valid legacy fields only when the file is absent', async t => {
+  const legacy = {mode: 'dark', palette: 'fake', compact: true, contrast: 'yes', unused: 1, autoCheck: true}
+  const page = await open(t, installDesktop, {legacy})
+  const snapshot = {mode: 'dark', palette: 'pine', size: 'normal', contrast: false, compact: true, strategy: 'auto', autoCheck: false}
+  assert.deepEqual(await page.evaluate(() => window.writes), [{expected: null, settings: snapshot}])
+  assert.equal(await page.evaluate(() => localStorage.getItem('specpilot.settings.v1')), null)
+  assert.deepEqual(await page.evaluate(() => window.calls), ['dark'])
+})
+
+/** 迁移中断保留旧键，下次正常写入仍以空磁盘为基准，成功后清理。 */
+test('desktop migration can retry without losing the legacy record', async t => {
+  const page = await open(t, installDesktop, {legacy: {mode: 'dark'}, failFirst: true})
+  assert.match(await page.locator('#notice').textContent(), /仅在当前窗口/)
+  assert.match(await page.evaluate(() => localStorage.getItem('specpilot.settings.v1')), /dark/)
+  await page.locator('[name=contrast]').check()
+  await page.waitForFunction(() => window.disk?.contrast)
+  assert.equal(await page.evaluate(() => window.writes[1].expected), null)
+  assert.equal(await page.evaluate(() => localStorage.getItem('specpilot.settings.v1')), null)
+  assert.equal(await page.locator('#notice').textContent(), '')
+})
+
+/** 原生文件优先于旧键，快速编辑按快照顺序保存，基准随上一次写入成功推进。 */
+test('native settings win and pending writes advance their baseline in order', async t => {
+  const disk = {mode: 'dark', palette: 'sand', size: 'large', contrast: false, compact: true, strategy: 'review', autoCheck: false}
+  const page = await open(t, installDesktop, {disk, legacy: {mode: 'light'}, pauseWrite: true})
+  assert.equal(await page.locator('html.compact[data-mode=dark][data-size=large]').count(), 1)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
+  await page.locator('[name=contrast]').check()
+  await page.waitForFunction(() => typeof window.finishWrite === 'function')
+  await page.locator('[name=palette][value=pine]').check()
+  assert.equal(await page.evaluate(() => window.writes.length), 1)
+  await page.evaluate(() => window.finishWrite())
+  await page.waitForFunction(() => window.disk.palette === 'pine')
+  const first = {...disk, contrast: true}
+  assert.deepEqual(await page.evaluate(() => window.writes), [
+    {expected: disk, settings: first},
+    {expected: first, settings: {...first, palette: 'pine'}}
+  ])
+})
+
+/** 读取异常必须保留用户原件，不从旧缓存恢复，也不在后续调整时意外写盘。 */
+test('an unreadable desktop file cannot be overwritten by fallback or edits', async t => {
+  const page = await open(t, installDesktop, {legacy: {mode: 'dark'}, readError: true})
+  assert.deepEqual(await page.evaluate(() => window.calls), ['system'])
+  assert.match(await page.locator('#notice').textContent(), /版本/)
+  await page.locator('[name=mode][value=dark]').check()
+  assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark')
+  assert.match(await page.locator('#notice').textContent(), /仅在当前窗口/)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
+})
+
+/** 浏览器无更新按钮。桌面默认不联网，可手动检查和保存下次启动的偏好。 */
+test('update checks are desktop-only and opt-in', async t => {
+  const web = await open(t)
+  await web.locator('a[href="#about"]').click()
+  assert.equal(await web.locator('#updates').isVisible(), false)
+  const page = await open(t, installDesktop)
+  await page.locator('a[href="#about"]').click()
+  assert.equal(await page.locator('#version').textContent(), 'v0.0.1')
+  assert.equal(await page.evaluate(() => window.checks), 0)
+  await page.locator('#check-update').click()
+  assert.match(await page.locator('#update-status').textContent(), /最新版本/)
+  await page.locator('[name=autoCheck]').check()
+  assert.equal(await page.evaluate(() => window.disk.autoCheck), true)
+  assert.equal(await page.evaluate(() => window.checks), 1)
+})
+
+/** 使用可控时钟验证启动延时和手动优先。自动检查只能产生提示。 */
+test('startup checks run once and never install without approval', async t => {
+  const disk = {mode: 'system', palette: 'pine', size: 'normal', contrast: false, compact: false, strategy: 'auto', autoCheck: true}
+  for (const action of ['startup', 'manual', 'disable']) {
+    const page = await open(t, installDesktop, {disk, candidate: {version: '0.0.2'}})
+    await page.clock.install()
+    await page.reload()
+    await page.locator('a[href="#about"]').click()
+    if (action === 'manual') await page.locator('#check-update').click()
+    if (action === 'disable') await page.locator('[name=autoCheck]').uncheck()
+    await page.clock.fastForward(6000)
+    assert.equal(await page.evaluate(() => window.checks), action === 'disable' ? 0 : 1)
+    assert.deepEqual(await page.evaluate(() => window.installs), [])
+    assert.equal(await page.locator('#update-confirm').isVisible(), false)
+  }
+})
+
+/** 说明是纯文本。稍后不会下载，确认后使用原版本并显示进度，验签失败可重试。 */
+test('installation requires confirmation and surfaces progress and errors', async t => {
+  const candidate = {version: '0.0.2', notes: '<b>更新说明</b>'}
+  const page = await open(t, installDesktop, {candidate, installError: true})
+  await page.locator('a[href="#about"]').click()
+  await page.locator('#check-update').click()
+  assert.equal(await page.locator('#release-notes').textContent(), candidate.notes)
+  await page.locator('#install-update').click()
+  await page.locator('dialog button[value=cancel]').click()
+  assert.deepEqual(await page.evaluate(() => window.installs), [])
+  await page.locator('#install-update').click()
+  await page.locator('dialog button[value=install]').click()
+  await page.waitForSelector('#update-progress[value="35"]')
+  assert.deepEqual(await page.evaluate(() => window.installs), ['0.0.2'])
+  await page.evaluate(() => window.finishDownload())
+  assert.match(await page.locator('#update-status').textContent(), /校验失败/)
+  assert.equal(await page.locator('#check-update').isEnabled(), true)
+  await page.locator('#check-update').click()
+  assert.equal(await page.evaluate(() => window.checks), 2)
+})
+
+/** 偏好尚未成功写盘时不得重启，即便用户已明确同意安装。 */
+test('failed preference writes block installation', async t => {
+  const page = await open(t, installDesktop, {candidate: {version: '0.0.2'}, failFirst: true})
+  await page.locator('a[href="#about"]').click()
+  await page.locator('[name=autoCheck]').check()
+  await page.locator('#check-update').click()
+  await page.locator('#install-update').click()
+  await page.locator('dialog button[value=install]').click()
+  await page.locator('#update-status').filter({hasText: '尚未保存'}).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.installs), [])
+  assert.equal(await page.locator('[name=autoCheck]').isEnabled(), true)
+  await page.keyboard.press('Control+,')
+  await page.waitForSelector('#appearance')
+})
+
+/** 安装先等待正在进行的保存。确认、写盘与下载期间不能用快捷键或历史导航修改设置。 */
+test('installation waits for saved settings and locks navigation until failure', async t => {
+  const page = await open(t, installDesktop, {
+    candidate: {version: '0.0.2'}, pauseWrite: true, installError: true
+  })
+  await page.locator('a[href="#about"]').click()
+  await page.locator('[name=autoCheck]').check()
+  await page.waitForFunction(() => typeof window.finishWrite === 'function')
+  await page.locator('#check-update').click()
+  await page.locator('#install-update').click()
+  await page.keyboard.press('Meta+,')
+  assert.equal(new URL(page.url()).hash, '#about')
+  await page.locator('dialog button[value=install]').click()
+  await page.locator('#update-status').filter({hasText: '正在确认设置已保存'}).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.installs), [])
+  assert.equal(await page.locator('[name=autoCheck]').isDisabled(), true)
+  await page.keyboard.press('Control+,')
+  assert.equal(new URL(page.url()).hash, '#about')
+  await page.evaluate(() => window.finishWrite())
+  await page.waitForSelector('#update-progress[value="35"]')
+  assert.equal(await page.evaluate(() => window.disk.autoCheck), true)
+  assert.deepEqual(await page.evaluate(() => window.installs), ['0.0.2'])
+  await page.evaluate(() => { location.hash = 'strategy' })
+  await page.waitForFunction(() => location.hash === '#about')
+  assert.equal(await page.locator('#reset').isVisible(), false)
+  assert.equal(await page.getByRole('progressbar').isVisible(), true)
+  await page.evaluate(() => window.finishDownload())
+  await page.locator('#update-status').filter({hasText: '校验失败'}).waitFor()
+  await page.locator('a[href="#reading"]').click()
+  assert.equal(await page.locator('#reset').isEnabled(), true)
+})
+
+/** 开发环境能看到版本与说明，不能确认安装。服务失败也不能误报已是最新。 */
+test('development restrictions and check failures are visible', async t => {
+  const dev = await open(t, installDesktop, {candidate: {version: '0.0.2'}, restriction: '开发模式'})
+  await dev.locator('a[href="#about"]').click()
+  await dev.locator('#check-update').click()
+  assert.equal(await dev.locator('#release').isVisible(), true)
+  assert.equal(await dev.locator('#install-update').isVisible(), false)
+  const offline = await open(t, installDesktop, {checkError: true})
+  await offline.locator('a[href="#about"]').click()
+  await offline.locator('#check-update').click()
+  assert.match(await offline.locator('#update-status').textContent(), /检查网络/)
+  assert.equal(await offline.locator('#check-update').isEnabled(), true)
+})

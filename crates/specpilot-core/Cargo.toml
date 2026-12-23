@@ -1,0 +1,5 @@
+[package]
+name = "specpilot-core"
+version.workspace = true
+edition = "2021"
+publish = false

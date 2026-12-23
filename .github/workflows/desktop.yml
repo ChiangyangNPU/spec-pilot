@@ -1,0 +1,114 @@
+name: SpecPilot Desktop
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
+  rust:
+    name: Rust and Tauri / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Tauri system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::missing_docs_in_private_items
+      - run: cargo test --workspace --locked
+      - name: Validate Rustdoc including private modules
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --locked --no-deps --document-private-items
+      # Tauri 直接嵌入 apps/desktop/ui，使用真实资源验证编译。
+      - run: cargo build --workspace --locked
+
+  # 手动运行时才构建测试安装包。只上传 Actions 临时产物，不创建 Release。
+  package:
+    name: Package / ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch'
+    needs: [settings, rust]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: dist:tauri:mac
+            artifact: target/release/bundle/dmg/SpecPilot_*.dmg
+          - os: windows-latest
+            script: dist:tauri:win
+            artifact: target/release/bundle/nsis/SpecPilot_*-setup.exe
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci --ignore-scripts
+        working-directory: apps/desktop
+      - run: npm run ${{ matrix.script }}
+        working-directory: apps/desktop
+      - name: Verify macOS bundle and disk image
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/SpecPilot.app
+          hdiutil verify target/release/bundle/dmg/SpecPilot_*.dmg
+      - name: Check Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem target/release/bundle/nsis/SpecPilot_*-setup.exe -File)
+          if ($files.Count -ne 1 -or $files[0].Length -eq 0) { throw "Expected one non-empty NSIS installer" }
+          Get-FileHash $files[0].FullName -Algorithm SHA256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SpecPilot-preview-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 7

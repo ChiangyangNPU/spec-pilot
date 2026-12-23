@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpecPilot · 设置</title>
+  <script src="preferences.js"></script>
+  <link rel="stylesheet" href="settings.css">
+  <link rel="icon" href="mark.svg">
+  <script src="updates.js" defer></script>
+  <script src="settings.js" defer></script>
+</head>
+<!-- 偏好恢复完成后再启用输入，避免旧值覆盖用户操作。 -->
+<body inert>
+  <aside>
+    <div class="brand"><img src="mark.svg" alt="">SpecPilot</div>
+    <div class="caption">工作台设置</div>
+    <nav aria-label="设置分类">
+      <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
+      <a href="#reading"><svg viewBox="0 0 24 24"><path d="M3 6V4h13v2M9.5 4v16m-3 0h6m2-8v-1h7v1M18 11v9m-2 0h4"/></svg>阅读与布局</a>
+      <a href="#strategy"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 10.5Q18 17 8 17"/></svg>运行策略</a>
+      <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>关于与更新</a>
+    </nav>
+    <div class="local"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>仅保存在本机</div>
+  </aside>
+  <main>
+    <header>
+      <h1 id="heading">外观</h1>
+      <button id="reset" type="button"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 2 8"/></svg>恢复默认</button>
+    </header>
+    <p id="notice" role="status"></p>
+    <form>
+      <section id="appearance">
+        <fieldset class="row">
+          <div><h2>显示模式</h2><p>跟随系统或固定窗口的明暗。</p></div>
+          <div class="segment" role="group" aria-label="显示模式">
+            <label><input type="radio" name="mode" value="system"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>跟随系统</label>
+            <label><input type="radio" name="mode" value="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>浅色</label>
+            <label><input type="radio" name="mode" value="dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>深色</label>
+          </div>
+        </fieldset>
+        <fieldset class="palette">
+          <legend>配色方案</legend>
+          <div class="cards">
+            <label data-palette="pine"><input type="radio" name="palette" value="pine"><span class="sample"></span>松石</label>
+            <label data-palette="indigo"><input type="radio" name="palette" value="indigo"><span class="sample"></span>靛蓝</label>
+            <label data-palette="sand"><input type="radio" name="palette" value="sand"><span class="sample"></span>暖砂</label>
+          </div>
+        </fieldset>
+        <label class="row"><span><strong>提高对比度</strong><small>加强正文、分隔线和控件边界。</small></span><input type="checkbox" role="switch" name="contrast"></label>
+      </section>
+      <section id="reading" hidden>
+        <div class="row">
+          <div><h2>正文字号</h2><p>调整文档和代码预览的文字大小。</p></div>
+          <div class="segment" role="group" aria-label="正文字号">
+            <label><input name="size" type="radio" value="small">小</label>
+            <label><input name="size" type="radio" value="normal">标准</label>
+            <label><input name="size" type="radio" value="large">大</label>
+          </div>
+        </div>
+        <label class="row"><span><strong>紧凑布局</strong><small>缩小内容行距，显示更多信息。</small></span><input type="checkbox" role="switch" name="compact"></label>
+      </section>
+      <section id="strategy" hidden>
+        <fieldset>
+          <legend>新运行的默认策略</legend>
+          <p>此处保存偏好并预览阶段出口。当前版本不会启动 Agent 或修改项目。</p>
+          <label class="choice"><input type="radio" name="strategy" value="auto"><span><strong>自动流</strong><small>门禁通过后自动继续，保留需求确认和最终验收。</small></span></label>
+          <label class="choice"><input type="radio" name="strategy" value="review"><span><strong>逐阶段审批</strong><small>设计和编码完成后分别等待人工放行。</small></span></label>
+          <label class="choice"><input type="radio" name="strategy" value="step"><span><strong>手动单步</strong><small>完成当前节点后停下，由你选择下一步。</small></span></label>
+        </fieldset>
+        <div id="policy" hidden>
+          <h2>各阶段通过门禁后</h2>
+          <dl><dt>需求</dt><dd></dd><dt>设计</dt><dd></dd><dt>编码</dt><dd></dd><dt>测试</dt><dd></dd></dl>
+        </div>
+      </section>
+      <section id="about" hidden>
+        <div class="product">
+          <img src="mark.svg" alt="" width="60" height="60">
+          <div><h2>SpecPilot <span id="version"></span></h2><p id="host"></p></div>
+        </div>
+        <div id="updates" hidden>
+          <label class="row">
+            <span><strong>启动时检查更新</strong><small>下次启动时检查新版本，下载和安装都需你确认。</small></span>
+            <input type="checkbox" role="switch" name="autoCheck">
+          </label>
+          <div class="update-header">
+            <h2>应用更新</h2>
+            <button type="button" id="check-update">检查更新</button>
+          </div>
+          <p id="update-status" role="status">可手动检查新版本。</p>
+          <progress id="update-progress" max="100" aria-label="下载进度" hidden></progress>
+          <p id="update-restriction"></p>
+          <div id="release" hidden>
+            <h2 id="release-version"></h2>
+            <p id="release-notes"></p>
+            <button id="install-update" type="button">下载并安装</button>
+          </div>
+        </div>
+        <p id="browser-hint">请打开桌面应用检查更新。</p>
+        <p class="about-foot">终端 Skill 独立使用。按 Ctrl / ⌘ + , 返回外观设置。</p>
+      </section>
+    </form>
+    <section class="preview" aria-label="工作台效果示例">
+      <h2>实时预览</h2>
+      <div class="document">
+        <div class="bar"><span class="dot"></span>todo-cli <span>/</span> 01-srs.md <span class="badge">示例</span></div>
+        <div class="excerpt">
+          <strong><b>FR-1</b> 添加待办</strong>
+          <p>待办内容包含换行符时，拒绝写入并提示原因。</p>
+          <div class="diff old">− 允许多行内容</div>
+          <div class="diff new">+ 含换行符时返回退出码 2</div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="update-confirm" aria-labelledby="confirm-heading">
+    <h2 id="confirm-heading">确认安装更新</h2>
+    <p id="confirm-message"></p>
+    <form method="dialog">
+      <button value="cancel" autofocus>稍后</button>
+      <button value="install">确认安装</button>
+    </form>
+  </dialog>
+</body>
+</html>

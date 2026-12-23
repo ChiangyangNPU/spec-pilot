@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">
+  <title>SpecPilot</title>
+  <defs>
+    <!-- 内折处略暗，向右翼边缘逐渐恢复纸白色。 -->
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="30" y1="32" x2="43" y2="43">
+      <stop stop-color="#b9b9b9"/>
+      <stop offset=".46" stop-color="#e3e3e3"/>
+      <stop offset="1" stop-color="#f9f9f9"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="0" y1="1" x2=".7" y2=".15">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#c6c6c6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#000"/>
+  <path fill="url(#tail)" d="m29 39 5 7-9 4z"/>
+  <path fill="url(#fold)" d="m13 37 38-24-13 39-9-13 13-16-17 13z"/>
+  <path fill="#fff" d="m11 32 40-19-26 23z"/>
+</svg>

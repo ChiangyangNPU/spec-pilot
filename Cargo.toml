@@ -1,0 +1,7 @@
+[workspace]
+members = ["crates/specpilot-core", "apps/desktop/src-tauri"]
+default-members = ["crates/specpilot-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.1"
