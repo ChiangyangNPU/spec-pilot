@@ -252,11 +252,16 @@ fn cargo_targets(
                 "target",
             ]);
         if action == "build" {
-            cmd.args(["--bin", &package]);
+            cmd.args(["--package", &package, "--bin", &package]);
         } else {
-            cmd.args(["--locked", "--no-run"]);
+            cmd.args(["--workspace", "--locked", "--no-run"]);
         }
-        log(&format!("cargo {action} · 离线"));
+        let scope = if action == "build" {
+            package.as_str()
+        } else {
+            "全部工作区成员"
+        };
+        log(&format!("cargo {action} · {scope} · 离线"));
         // Cargo 元数据只用于定位产物，向用户展示 stderr 诊断与命令状态。
         let reading = observe(&mut cmd, cancel, 60, &mut |line| {
             if !line.starts_with("{\"reason\":") {

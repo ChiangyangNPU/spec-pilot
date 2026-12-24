@@ -65,7 +65,13 @@ fn markers(files: &[(&str, &str)]) -> Result<BTreeMap<String, Vec<String>>, Stri
     let mut locations: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut count = 0;
     for &(path, body) in files {
-        if !path.starts_with("src/") || !path.ends_with(".rs") {
+        // 仅认包根后的首个 src 或 tests，避免把集成测试里的嵌套 src 当实现。
+        if path
+            .split('/')
+            .find(|part| matches!(*part, "src" | "tests"))
+            != Some("src")
+            || !path.ends_with(".rs")
+        {
             continue;
         }
         for (number, line) in body.lines().enumerate() {

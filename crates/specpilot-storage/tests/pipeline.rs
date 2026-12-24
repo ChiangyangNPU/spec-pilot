@@ -309,3 +309,84 @@ fn batch_delivery() {
         assert!(delivery.contains(&format!("{}\n", p.files[i])))
     }
 }
+
+/// 虚拟根的 CLI 依赖本地库。库测试失败必须拦截，修复后交付包含全部成员和追踪位置。
+#[test]
+fn workspace_delivery() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let readme = artifact(root, 7).unwrap();
+    let original = artifact(root, 8).unwrap();
+    let (helper, main) = original.split_once("/// 回显参数").unwrap();
+    let helper = helper
+        .split_once("// specpilot:")
+        .unwrap()
+        .1
+        .replace("fn first", "pub fn first");
+    fs::create_dir_all(root.join("apps/tool/src")).unwrap();
+    fs::create_dir_all(root.join("crates/parser/src")).unwrap();
+    fs::remove_file(root.join("src/main.rs")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['apps/tool','crates/parser']\nresolver='2'",
+    )
+    .unwrap();
+    fs::write(root.join("apps/tool/Cargo.toml"),"[package]\nname='echo-cli'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nparser={path='../../crates/parser'}").unwrap();
+    fs::write(
+        root.join("crates/parser/Cargo.toml"),
+        "[package]\nname='parser'\nversion='0.1.0'\nedition='2024'",
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/tool/src/main.rs"),
+        format!("use parser::first;\nuse std::process::ExitCode;\n/// 回显参数{main}"),
+    )
+    .unwrap();
+    let library = "crates/parser/src/lib.rs";
+    let bad=format!("// specpilot:{helper}\n/// 缺参行为校验。\n#[test] fn missing() {{ assert!(first(std::iter::empty()).is_some()); }}");
+    fs::write(root.join(library), &bad).unwrap();
+    let reason = verify(root, &mut store, false).unwrap_err();
+    assert!(reason.contains("单测"), "{reason}");
+    let p = store.pipeline(root).unwrap();
+    assert_eq!(p.names[8], "apps/tool/src/main.rs");
+    assert_eq!(p.package.as_deref(), Some("echo-cli"));
+    assert!(!p.editable.iter().any(|i| p.names[*i].ends_with(".toml")));
+    let index = p.names.iter().position(|n| n == library).unwrap();
+    let good = bad.replace("is_some()", "is_none()");
+    let files = [(index, good.clone()), (7, format!("{readme}\n成员说明"))]
+        .into_iter()
+        .map(|(index, body)| Publication {
+            index,
+            body,
+            revision: p.revision.clone(),
+        })
+        .collect();
+    store
+        .publish_set(
+            root,
+            Ticket {
+                command: "workspace".into(),
+                expected: p.version,
+            },
+            files,
+        )
+        .unwrap();
+    verify(root, &mut store, false).unwrap();
+    fs::write(root.join(library), &bad).unwrap();
+    assert!(!store
+        .checkpoint(root, None)
+        .unwrap()
+        .unwrap()
+        .issues
+        .is_empty());
+    fs::write(root.join(library), good).unwrap();
+    approve(root, &mut store);
+    let seq = store.head().unwrap().0;
+    fs::remove_file(root.join(library)).unwrap();
+    assert!(store.delivery(seq).unwrap().contains(library));
+    let trace = store.trace(root, Some(seq)).unwrap();
+    assert!(trace.rows[0].code.iter().any(|line| line.contains(library)));
+    assert!(!root.join("target").exists() && !root.join("Cargo.lock").exists());
+}

@@ -1,6 +1,7 @@
 //! 在已选目录枚举可复制的 Rust 输入。调用者只能按当前快照编号发布。
 use crate::{
     artifact,
+    cargo::{relative, split_source, CargoLayout},
     documents::{read, replace},
     entry, Entry,
 };
@@ -11,7 +12,7 @@ use std::{
     path::Path,
 };
 
-/// 一个快照最多包含清单和 127 个源码文件，正文总量限制为 4 MiB。
+/// 一个快照最多包含 128 个清单和源码文件，正文总量限制为 4 MiB。
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// 单文件兼容旧交付 JSON，Cargo 使用显式版本键保存排序后的项目相对路径。
@@ -28,7 +29,7 @@ pub enum Source {
 }
 
 /// 仅接受可直接作为单个文件或目录名的跨平台片段。
-fn component(name: &str) -> bool {
+pub(super) fn component(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
@@ -45,53 +46,6 @@ fn component(name: &str) -> bool {
             && name.as_bytes()[3].is_ascii_digit())
 }
 
-/// 检查清单能力边界。Cargo 自行验证版本、包名保留词等语义。
-///
-/// # Errors
-/// 拒绝非标准目标、构建脚本、依赖、工作区和不支持的版次。
-fn manifest(text: &str) -> Result<String, String> {
-    let table = text
-        .parse::<toml::Table>()
-        .map_err(|_| "Cargo.toml 解析失败。")?;
-    let package = table
-        .get("package")
-        .and_then(toml::Value::as_table)
-        .ok_or("仅支持单包 CLI。")?;
-    if table.iter().any(|(k, v)| {
-        k != "package"
-            && !(matches!(k.as_str(), "dependencies" | "dev-dependencies")
-                && v.as_table().is_some_and(|t| t.is_empty()))
-    }) || package.keys().any(|k| {
-        !matches!(
-            k.as_str(),
-            "name"
-                | "version"
-                | "edition"
-                | "authors"
-                | "description"
-                | "license"
-                | "publish"
-                | "rust-version"
-                | "repository"
-                | "keywords"
-                | "categories"
-                | "homepage"
-                | "documentation"
-        )
-    }) || !matches!(
-        package.get("edition").and_then(toml::Value::as_str),
-        Some("2021" | "2024")
-    ) {
-        return Err("仅支持 Rust 2021 / 2024 无依赖、标准目标的 Cargo CLI，请检查清单。".into());
-    }
-    package
-        .get("name")
-        .and_then(toml::Value::as_str)
-        .filter(|n| component(n) && !n.starts_with('-'))
-        .map(str::to_owned)
-        .ok_or("Cargo 包名无效。".into())
-}
-
 /// 从父目录向下枚举，读取前阻止重解析目录。空目录同样计入遍历预算。
 ///
 /// # Errors
@@ -103,7 +57,9 @@ fn scan(
     budget: &mut usize,
     remaining: &mut usize,
 ) -> Result<(), String> {
-    if dir.split('/').count() > 8 || entry(&root.join(dir)) != Entry::Directory {
+    if split_source(dir).is_none_or(|(_, path)| path.split('/').count() > 8)
+        || entry(&root.join(dir)) != Entry::Directory
+    {
         return Err("源码目录无效或层数超限。".into());
     }
     let mut seen = BTreeSet::new();
@@ -119,7 +75,11 @@ fn scan(
         }
         let name = format!("{dir}/{child}");
         match entry(&root.join(&name)) {
-            Entry::Directory if component(&child) && !name.eq_ignore_ascii_case("src/bin") => {
+            Entry::Directory
+                if component(&child)
+                    && !split_source(&name)
+                        .is_some_and(|(_, path)| path.eq_ignore_ascii_case("src/bin")) =>
+            {
                 scan(root, &name, files, budget, remaining)?
             }
             Entry::File
@@ -156,26 +116,44 @@ impl Source {
                 .map(Self::Single)
                 .map_err(|_| "无法安全读取 src/main.rs。".into());
         }
-        if ["build.rs", "examples", "benches"]
-            .iter()
-            .any(|n| entry(&root.join(n)) != Entry::Absent)
-        {
-            return Err("当前模板不支持 build.rs、examples 或 benches。".into());
-        }
         let text = read(root, "Cargo.toml").map_err(|_| "无法安全读取 Cargo.toml。")?;
-        manifest(&text)?;
+        let layout = CargoLayout::members(&text)?;
         let mut remaining = MAX_BYTES - text.len();
         let mut files = BTreeMap::from([("Cargo.toml".into(), text)]);
         let mut budget = 256;
-        for dir in ["src", "tests"] {
-            if entry(&root.join(dir)) != Entry::Absent {
-                scan(root, dir, &mut files, &mut budget, &mut remaining)?
+        for dir in &layout.packages {
+            // 先检查中间目录，再读取成员清单。避免通过链接扩大根目录的读取范围。
+            if !dir.is_empty() {
+                let mut parent = root.to_owned();
+                for part in dir.split('/') {
+                    parent.push(part);
+                    if entry(&parent) != Entry::Directory {
+                        return Err("工作区成员目录无效。".into());
+                    }
+                }
+                let key = relative(dir, "Cargo.toml");
+                let body = read(root, &key).map_err(|_| format!("无法读取 {key}。"))?;
+                remaining = remaining
+                    .checked_sub(body.len())
+                    .ok_or("工程超过 4 MiB。")?;
+                files.insert(key, body);
+            }
+            if ["build.rs", "examples", "benches"]
+                .iter()
+                .any(|name| entry(&root.join(relative(dir, name))) != Entry::Absent)
+            {
+                return Err("当前模板不支持 build.rs、examples 或 benches。".into());
+            }
+            for child in ["src", "tests"] {
+                let path = relative(dir, child);
+                if entry(&root.join(&path)) != Entry::Absent {
+                    scan(root, &path, &mut files, &mut budget, &mut remaining)?
+                }
             }
         }
-        if !files.contains_key("src/main.rs") {
-            return Err("Cargo CLI 需要现有 src/main.rs。".into());
-        }
-        Ok(Self::Cargo { cargo_v1: files })
+        let source = Self::Cargo { cargo_v1: files };
+        source.package()?;
+        Ok(source)
     }
 
     /// 主入口始终排第一，其余路径有序，供展示、审批和摘要共用。
@@ -187,7 +165,9 @@ impl Source {
                     .iter()
                     .map(|(k, v)| (k.as_str(), v.as_str()))
                     .collect();
-                entries.sort_by_key(|(path, _)| *path != "src/main.rs");
+                entries.sort_by_key(|(path, _)| {
+                    !split_source(path).is_some_and(|(_, key)| key == "src/main.rs")
+                });
                 entries
             }
         }
@@ -201,22 +181,12 @@ impl Source {
         let Self::Cargo { cargo_v1: files } = self else {
             return Ok(None);
         };
-        if !files.contains_key("src/main.rs")
-            || files.keys().any(|path| {
-                if path == "Cargo.toml" {
-                    return false;
-                }
-                let Some((dir, file)) = path.rsplit_once('/') else {
-                    return true;
-                };
-                !matches!(dir.split('/').next(), Some("src" | "tests"))
-                    || !dir.split('/').all(component)
-                    || !file.strip_suffix(".rs").is_some_and(component)
-            })
-        {
-            return Err("项目源码路径无效。".into());
+        if files.len() > 128 || files.values().map(String::len).sum::<usize>() > MAX_BYTES {
+            return Err("清单及源码超过 128 个文件或 4 MiB。".into());
         }
-        manifest(files.get("Cargo.toml").ok_or("缺少清单。")?).map(Some)
+        CargoLayout::members(files.get("Cargo.toml").ok_or("缺少清单。")?)?
+            .verify(files)
+            .map(Some)
     }
 
     /// 按编号替换已发现的模块，不信任界面传入的路径。

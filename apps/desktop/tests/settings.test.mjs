@@ -898,8 +898,8 @@ test('agent proposal stays unpublished until a user decision', async function pr
 /** 清单只读，主入口以外的模块使用宿主快照生成的编号。 */
 test('cargo template exposes reviewed modules and protects manifest', async function cargoView(t) {
   const cargo = {version: 1, run: 1, stage: 'Implementation', revision: 'cargo1', package: 'demo',
-    names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs', 'Cargo.toml', 'src/lib.rs'],
-    files: ['', '', '', '', '', '', '', '', 'fn main() {}', '[package]', 'pub fn run() {}'],
+    names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'apps/demo/src/main.rs', 'Cargo.toml', 'core/src/lib.rs', 'core/Cargo.toml'],
+    files: ['', '', '', '', '', '', '', '', 'fn main() {}', '[workspace]', 'pub fn run() {}', '[package]'],
     editable: [5, 7, 8, 10], tasks: ['T1'], repair: {phase: 'Empty'}, behavior: true}
   const page = await open(t, installDesktop, {home: true, project: sampleProject(), cargo})
   await page.click('#home-open')
@@ -907,6 +907,9 @@ test('cargo template exposes reviewed modules and protects manifest', async func
   await page.selectOption('#pipe-file', '9')
   assert.equal(await page.isVisible('#pipe-publish'), false)
   assert.match(await page.textContent('#pipe-title'), /Cargo · demo/)
+  await page.selectOption('#pipe-file', '11')
+  assert.match(await page.textContent('#pipe-help'), /工作区/)
+  assert.equal(await page.isVisible('#pipe-stage'), false)
   await page.selectOption('#pipe-file', '10')
   assert.equal(await page.inputValue('#pipe-text'), 'pub fn run() {}')
   assert.equal(await page.isVisible('#pipe-publish'), true)
