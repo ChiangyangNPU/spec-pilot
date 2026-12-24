@@ -4,6 +4,7 @@ __pycache__/
 .python-version
 
 /target/
+/artifacts/
 /apps/desktop/node_modules/
 /apps/desktop/src-tauri/gen/
 
