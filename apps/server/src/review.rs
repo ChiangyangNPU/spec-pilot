@@ -181,7 +181,7 @@ mod tests {
             .unwrap();
         let link: Link = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("DROP TABLE comments; DROP INDEX publications; ALTER TABLE events DROP COLUMN git_commit; PRAGMA user_version=2;
+        db.execute_batch("ALTER TABLE space DROP COLUMN name; DROP TABLE comments; DROP INDEX publications; ALTER TABLE events DROP COLUMN git_commit; PRAGMA user_version=2;
             INSERT INTO events(member,revision,at,author) VALUES('alice',lower(hex(randomblob(32))),123,'alice');").unwrap();
         assert!(Service::open(&path).is_err());
         Service::upgrade(&path).unwrap();

@@ -105,7 +105,7 @@ mod tests {
         let service = Service::init(&path).unwrap();
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE comments; DROP INDEX publications; PRAGMA user_version=3;")
+            .execute_batch("ALTER TABLE space DROP COLUMN name; DROP TABLE comments; DROP INDEX publications; PRAGMA user_version=3;")
             .unwrap();
         assert!(Service::open(&path).is_err());
         Service::upgrade(&path).unwrap();

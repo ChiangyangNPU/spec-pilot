@@ -176,10 +176,61 @@ pub struct Comment {
     pub note: Note,
 }
 
+/// 单个成员的公开身份，不返回任何凭证信息。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Member {
+    /// 空间内唯一的账号。
+    pub name: String,
+    /// 由管理员分配的固定职责。
+    pub role: Role,
+    /// 仅有效成员可被指派。
+    pub active: bool,
+}
+
+/// 服务器返回的项目名和成员摘要。主机管理员可直接查看完整名单。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Directory {
+    /// 未命名时为空，展示端回退到空间号。
+    pub name: String,
+    /// 优先展示有效成员。
+    pub members: Vec<Member>,
+    /// 名单是否截断。
+    pub more: bool,
+}
+
+impl Directory {
+    /// 项目名仅作展示，禁止首尾空白、控制字符和双向文本覆盖。
+    pub fn valid_name(name: &str) -> bool {
+        name.len() <= 96
+            && name.trim() == name
+            && !name.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+    }
+
+    /// 身份必须唯一，已返回的本人资料须与认证角色一致。
+    pub fn valid(&self, member: &str, role: Role) -> bool {
+        let mut names = std::collections::BTreeSet::new();
+        Self::valid_name(&self.name)
+            && self.members.len() <= 80
+            && (!self.more || self.members.len() == 80)
+            && self.members.iter().all(|m| {
+                member_name(&m.name)
+                    && names.insert(m.name.as_str())
+                    && (m.name != member || (m.active && m.role == role))
+            })
+            && (self.more || names.contains(member))
+    }
+}
+
 /// 最近一次核对所得信息，不包含成员秘密或本地路径。
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
+    /// 仅认证成功后提供。
+    pub directory: Directory,
     /// 与连接文件逐字核对。
     pub space: String,
     /// 服务认证的实际操作者。
@@ -259,7 +310,8 @@ impl Workspace {
     /// 核对身份、完整的尾部窗口及可无损传给网页的版本，拒绝截断或乱序响应。
     pub fn matches(&self, link: &Link) -> bool {
         let top = self.version();
-        self.space == link.space
+        self.directory.valid(&self.member, self.role)
+            && self.space == link.space
             && self.member == link.member
             && (0..=9_007_199_254_740_991).contains(&top)
             && self.entries.len() == top.min(20) as usize

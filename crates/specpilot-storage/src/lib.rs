@@ -5,6 +5,7 @@
 pub mod approval;
 mod audit;
 pub mod blueprints;
+pub mod bookmarks;
 mod changes;
 pub mod collaboration;
 pub mod dashboard;

@@ -163,7 +163,7 @@ impl ProjectStore {
                 tx.pragma_update(None, "application_id", APP)?;
                 tx.pragma_update(None, "user_version", 1)?;
             }
-            (APP, 1..=15) => {
+            (APP, 1..=16) => {
                 // 独占锁仍在，读事务已固定旧版视图。备份失败时不开始结构变更。
                 let backup = tempfile::Builder::new()
                     .prefix(&format!("before-v{}-", version + 1))
@@ -176,7 +176,7 @@ impl ProjectStore {
                 )?;
                 let _ = backup.keep();
             }
-            (APP, 16) => {}
+            (APP, 17) => {}
             _ => return Err(StoreError::Unsupported),
         }
         // v1 只有节点历史。修复表和版本必须同时写入或同时回滚。
@@ -254,6 +254,10 @@ impl ProjectStore {
         if version < 16 {
             tx.execute_batch(include_str!("audit.sql"))?;
             tx.pragma_update(None, "user_version", 16)?;
+        }
+        if version < 17 {
+            tx.execute_batch("CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, origin TEXT NOT NULL,space TEXT NOT NULL,member TEXT NOT NULL,name TEXT NOT NULL,UNIQUE(origin,space,member)) STRICT;")?;
+            tx.pragma_update(None, "user_version", 17)?;
         }
         let audit = crate::audit::Identity::read(&tx)?;
         let pending: Option<i64> = tx

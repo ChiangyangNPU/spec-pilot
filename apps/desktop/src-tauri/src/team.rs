@@ -17,6 +17,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 pub(crate) struct Session {
     /// 文件对端及身份。
     link: Link,
+    /// 最近一次成功响应中的项目名称，仅供用户主动收藏。
+    name: String,
     /// 出错或提交后须重新核对。
     version: Option<i64>,
     /// 与最后一次响应绑定的完整提交号，窗口不能覆盖。
@@ -65,6 +67,11 @@ impl Session {
 pub(crate) enum Action {
     /// 用户选择本机连接文件并同意访问。
     Connect,
+    /// 按编号选定书签后重新选文件，不能从页面提供原点。
+    Reconnect {
+        /// 当前项目的书签编号。
+        id: i64,
+    },
     /// 读远端后重新核对本机摘要。
     Refresh,
     /// 释放本机连接，不访问远端。
@@ -395,6 +402,7 @@ impl Session {
             .map(specpilot_workspace::Documents::requirement_ids);
         let material = body.filter(|_| workspace.role == specpilot_core::team::Role::Reviewer);
         self.assignment = Assignment::from_workspace(&workspace);
+        self.name.clone_from(&workspace.directory.name);
         self.seen = workspace.seen();
         self.version = Some(workspace.version());
         self.commit = workspace.entries.first().and_then(|e| e.commit.clone());
@@ -408,6 +416,54 @@ impl Session {
     }
 }
 
+/// 离线书签操作，收藏的来源固定为最近成功核对的身份。
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub(crate) enum BookmarkAction {
+    /// 只读本机书签。
+    List,
+    /// 新增或更新当前连接。
+    Save,
+    /// 删除本项目的一条书签。
+    Remove {
+        /// 唯一编号。
+        id: i64,
+    },
+}
+
+/// 使用同一项目锁维护书签，不读取连接文件，不发起网络请求。
+///
+/// # Errors
+/// 选择失效、未成功连接或存储失败时提示重新核对。
+#[tauri::command]
+pub(crate) async fn team_bookmarks(
+    window: WebviewWindow,
+    selection: u32,
+    action: BookmarkAction,
+) -> Result<Vec<specpilot_storage::bookmarks::Bookmark>, String> {
+    with_project(window.app_handle().clone(), selection, move |_, store| {
+        match action {
+            BookmarkAction::List => {}
+            BookmarkAction::Save => {
+                let state = window.state::<ProjectState>();
+                let active = state.team.try_lock().map_err(|_| "团队操作尚未结束。")?;
+                let session = active
+                    .as_ref()
+                    .filter(|s| s.version.is_some())
+                    .ok_or("请先核对当前空间。")?;
+                store
+                    .remember_space(&session.link, &session.name)
+                    .map_err(|_| "无法保存，请检查存储和 32 条书签上限。")?;
+            }
+            BookmarkAction::Remove { id } => store
+                .forget_space(id)
+                .map_err(|_| "删除失败，请刷新书签。")?,
+        }
+        store.bookmarks().map_err(|_| "无法读取本项目书签。".into())
+    })
+    .await
+}
+
 /// 操作在后台执行，沿用原生项目锁，保证凭证和目录不被其他选择替换。
 ///
 /// # Errors
@@ -418,52 +474,69 @@ pub(crate) async fn team_sync(
     selection: u32,
     action: Action,
 ) -> Result<Option<View>, String> {
-    with_project(window.app_handle().clone(), selection, move |root, _| {
-        let state = window.state::<ProjectState>();
-        let mut active = state.team.try_lock().map_err(|_| "团队操作尚未结束。")?;
-        match action {
-            Action::Leave => {
-                *active = None;
-                Ok(None)
-            }
-            Action::Connect => {
-                *active = None;
-                let Some(file) = window
-                    .dialog()
-                    .file()
-                    .set_parent(&window)
-                    .add_filter("团队连接", &["spteam"])
-                    .blocking_pick_file()
-                else {
-                    return Ok(None);
-                };
-                let link = read_link(&file.into_path().map_err(|_| "请选择本机文件。")?, root)?;
-                if !approve(
-                    &window,
-                    root,
-                    &link,
-                    "仅本次打开期间连接并读取团队空间？不上传文件。",
-                ) {
-                    return Ok(None);
+    with_project(
+        window.app_handle().clone(),
+        selection,
+        move |root, store| {
+            let state = window.state::<ProjectState>();
+            let mut active = state.team.try_lock().map_err(|_| "团队操作尚未结束。")?;
+            match action {
+                Action::Leave => {
+                    *active = None;
+                    Ok(None)
                 }
-                let mut session = Session {
-                    link,
-                    version: None,
-                    seen: 0,
-                    assignment: None,
-                    commit: None,
-                };
-                let view = session.sync(root, Action::Refresh, |_, _| false)?;
-                *active = Some(session);
-                Ok(Some(view))
+                Action::Connect | Action::Reconnect { .. } => {
+                    if active.is_some() {
+                        return Err("请先断开已有连接。".into());
+                    }
+                    let Some(file) = window
+                        .dialog()
+                        .file()
+                        .set_parent(&window)
+                        .add_filter("团队连接", &["spteam"])
+                        .blocking_pick_file()
+                    else {
+                        return Ok(None);
+                    };
+                    let link = read_link(&file.into_path().map_err(|_| "请选择本机文件。")?, root)?;
+                    if let Action::Reconnect { id } = action {
+                        if !store
+                            .bookmarks()
+                            .map_err(|_| "无法读取书签。")?
+                            .iter()
+                            .any(|b| b.id == id && b.matches(&link))
+                        {
+                            return Err("文件与书签的服务、空间或成员不符，未发起连接。".into());
+                        }
+                    }
+                    if !approve(
+                        &window,
+                        root,
+                        &link,
+                        "仅本次打开期间连接并读取团队空间？不上传文件。",
+                    ) {
+                        return Ok(None);
+                    }
+                    let mut session = Session {
+                        link,
+                        version: None,
+                        seen: 0,
+                        assignment: None,
+                        commit: None,
+                        name: String::new(),
+                    };
+                    let view = session.sync(root, Action::Refresh, |_, _| false)?;
+                    *active = Some(session);
+                    Ok(Some(view))
+                }
+                other => active
+                    .as_mut()
+                    .ok_or("请先连接团队空间。")?
+                    .sync(root, other, |link, text| approve(&window, root, link, text))
+                    .map(Some),
             }
-            other => active
-                .as_mut()
-                .ok_or("请先连接团队空间。")?
-                .sync(root, other, |link, text| approve(&window, root, link, text))
-                .map(Some),
-        }
-    })
+        },
+    )
     .await
 }
 
@@ -471,6 +544,51 @@ pub(crate) async fn team_sync(
 mod tests {
     use super::*;
     use specpilot_server::Service;
+
+    /// 同一监听端口上同名成员按空间隔离，重复挂载拒绝启动、跨库凭证被拒。
+    #[test]
+    fn multiple_spaces_on_one_port() {
+        use specpilot_core::team::Role;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        // 由系统分配独立回环端口，测试后随运行时释放。
+        let bind = || {
+            runtime
+                .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+                .unwrap()
+        };
+        let socket = bind();
+        let origin = format!("http://{}", socket.local_addr().unwrap());
+        let mut projects = Vec::new();
+        let mut links = Vec::new();
+        for (name, role) in [("alpha", Role::Publisher), ("beta", Role::Reviewer)] {
+            let service = Service::init(&base.join(name)).unwrap();
+            service.rename(name).unwrap();
+            let file = base.join(format!("{name}.spteam"));
+            service.grant("alice", &origin, &file, role).unwrap();
+            let link: Link = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            projects.push(service);
+            links.push(link);
+        }
+        assert!(runtime
+            .block_on(specpilot_server::serve_projects(
+                bind(),
+                vec![projects[0].clone(); 2]
+            ))
+            .is_err());
+        let server = runtime.spawn(specpilot_server::serve_projects(socket, projects));
+        let a = exchange(&links[0], Intent::Read).unwrap();
+        assert_eq!(a.directory.name, "alpha");
+        assert_eq!(a.role, Role::Publisher);
+        assert_eq!(
+            exchange(&links[1], Intent::Read).unwrap().role,
+            Role::Reviewer
+        );
+        links[0].space = links[1].space.clone();
+        assert!(exchange(&links[0], Intent::Read).is_err());
+        server.abort();
+    }
 
     /// 本机真实 HTTP 贯通两份独立工作树。断线、冲突、用户取消、复读漂移和撤权均不得发布。
     #[test]
@@ -499,6 +617,7 @@ mod tests {
                 seen: 0,
                 assignment: None,
                 commit: None,
+                name: String::new(),
             };
             let view = session.sync(&root, Action::Refresh, |_, _| false).unwrap();
             assert_eq!(view.workspace.version(), 0);
@@ -654,6 +773,7 @@ mod tests {
                     seen: 0,
                     assignment: None,
                     commit: None,
+                    name: String::new(),
                 },
             )
         };

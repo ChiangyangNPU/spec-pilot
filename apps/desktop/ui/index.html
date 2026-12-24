@@ -163,14 +163,19 @@
         <summary>团队空间 · <span id="team-mode">个人离线</span></summary>
         <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，可选择分享正式需求摘要和完整提交号。评论明文对全空间可见。草稿和源码留在本机。</p>
         <div class="tools">
+          <button id="team-list">本项目书签</button>
           <button type="button" id="team-connect">选择连接文件</button>
           <button type="button" id="team-refresh" hidden>重新核对</button>
           <button type="button" id="team-leave" hidden>断开连接</button>
           <button class="jump" data-page="editor">查看本机需求 →</button>
         </div>
+        <div id="team-bookmarks" hidden></div>
         <p role="status" id="team-status"></p>
         <div id="team-view" hidden>
+          <h3 id="team-name"></h3>
           <small id="team-source"></small>
+          <div class="tools"><button id="team-save">收藏或更新书签</button></div>
+          <details><summary>空间成员</summary><ul id="team-members"></ul></details>
           <div class="columns">
             <div><h3>本机正式需求</h3><pre id="team-local"></pre></div>
             <div><h3>空间最新修订</h3><pre id="team-remote"></pre></div>
@@ -182,7 +187,7 @@
           <pre id="team-commit" hidden></pre>
           <p id="team-task"></p>
           <div class="tools" id="team-assignment" hidden>
-            <label>评审人账号 <input id="team-reviewer" maxlength="40" autocomplete="off"></label>
+            <label>评审人账号 <input id="team-reviewer" list="team-candidates" maxlength="40" autocomplete="off"><datalist id="team-candidates"></datalist></label>
             <button id="team-assign">指派评审</button>
           </div>
           <section id="team-discussion" hidden aria-labelledby="team-comments-title">

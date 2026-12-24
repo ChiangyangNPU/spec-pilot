@@ -6,6 +6,12 @@
  */
 function initializeTeam(invoke,changed) {
   const panel = document.querySelector('#team-panel')
+  const shelf = document.querySelector('#team-bookmarks')
+  const members = document.querySelector('#team-members')
+  const candidates = document.querySelector('#team-candidates')
+  const name = document.querySelector('#team-name')
+  const list = document.querySelector('#team-list')
+  const save = document.querySelector('#team-save')
   const mode = document.querySelector('#team-mode')
   const status = document.querySelector('#team-status')
   const connect = document.querySelector('#team-connect')
@@ -36,6 +42,67 @@ function initializeTeam(invoke,changed) {
   const send = document.querySelector('#team-send')
   const labels = {Published:'待指派',Assigned:'待评审',Approved:'已通过',Rejected:'已退回',Revoked:'撤权失效'}
   let current
+
+  /** 重连与删除仅传本机编号，已有连接需先显式断开。 */
+  function renderShelf() {
+    shelf.replaceChildren()
+    shelf.hidden = !current?.bookmarks
+    if (shelf.hidden) return
+    shelf.textContent = current.bookmarks.length ? '重连需重新选择对应文件并确认。' : '本项目还没有书签。'
+    for (const item of current.bookmarks) {
+      const row = document.createElement('div')
+      row.className = 'tools'
+      const label = document.createElement('small')
+      label.textContent = [item.name,item.member,item.origin,item.space].filter(Boolean).join(' · ')
+      const reconnect = document.createElement('button')
+      reconnect.textContent = '重连'
+      reconnect.hidden = !!current.connected
+      reconnect.dataset.bookmark = item.id
+      reconnect.addEventListener('click',request)
+      const remove = document.createElement('button')
+      remove.textContent = '移除书签'
+      remove.dataset.bookmark = item.id
+      remove.addEventListener('click',bookmarks)
+      row.append(label,reconnect,remove)
+      shelf.append(row)
+    }
+  }
+
+  /** 只操作当前本机项目，过期响应不回填，错误不影响当前服务连接。 */
+  async function bookmarks(event) {
+    const owner = current
+    if (!owner || busy()) return
+    const button = event.currentTarget
+    const action = button === list ? {kind:'List'} : button === save ? {kind:'Save'} : {kind:'Remove',id:Number(button.dataset.bookmark)}
+    owner.pending = panel.inert = true
+    try {
+      owner.bookmarks = await invoke('team_bookmarks',{selection:owner.selection,action})
+      if (owner !== current) return
+      renderShelf()
+      status.textContent = action.kind === 'Save' ? '书签已保存，凭证仍由你保管。' : ''
+    } catch (error) {
+      if (owner === current) status.textContent = typeof error === 'string' ? error : '书签操作失败。'
+    } finally {
+      owner.pending = false
+      if (owner === current) panel.inert = false
+    }
+  }
+  for (const button of [list,save]) button.addEventListener('click',bookmarks)
+
+  /** 按认证快照展示名单，仅为有效评审人提供快捷输入。 */
+  function renderDirectory(workspace) {
+    members.replaceChildren()
+    candidates.replaceChildren()
+    name.textContent = workspace?.directory?.name || workspace?.space || ''
+    for (const item of workspace?.directory?.members ?? []) {
+      const row = document.createElement('li')
+      const review = item.role === 'Reviewer'
+      row.textContent = item.name+' · '+(review ? '评审人' : '发布人')+(item.active ? '' : ' · 已停用')
+      members.append(row)
+      if (review && item.active) candidates.append(new Option(item.name,item.name))
+    }
+    if (workspace?.directory?.more) members.append('仅显示前 80 名，可手动填写评审人账号。')
+  }
 
   /** 只在原生操作期间阻止切换所选项目。 */
   function busy() {
@@ -93,6 +160,8 @@ function initializeTeam(invoke,changed) {
     history.replaceChildren()
     task.textContent = reviewer.value = material.textContent = ''
     decision.hidden = assignment.hidden = true
+    renderShelf()
+    renderDirectory(data?.workspace)
     renderDiscussion(data)
     view.hidden = !data
     if (!data) return
@@ -129,6 +198,10 @@ function initializeTeam(invoke,changed) {
     if (!owner || busy()) return
     const target = event.currentTarget
     const action = {kind:target === connect ? 'Connect' : target === leave ? 'Leave' : 'Refresh'}
+    if (target.dataset.bookmark) {
+      action.kind = 'Reconnect'
+      action.id = Number(target.dataset.bookmark)
+    }
     if (!compose.hidden && owner.data) {
       owner.draft = {version:owner.data.workspace.entries[0].version,text:note.value,target:position.value}
     }

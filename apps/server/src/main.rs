@@ -23,24 +23,36 @@ fn main() -> Result<(), Error> {
             Service::open(Path::new(db))?.issue(member, origin, Path::new(file))
         }
         [cmd, db, member] if cmd == "revoke" => Service::open(Path::new(db))?.revoke(member),
-        [cmd, db, port] if cmd == "serve" => {
+        [cmd, db, name] if cmd == "rename" => Service::open(Path::new(db))?.rename(name),
+        [cmd, db] if cmd == "members" => {
+            let directory = Service::open(Path::new(db))?.directory()?;
+            println!(
+                "{}",
+                serde_json::to_string(&directory).map_err(|_| Error::Storage)?
+            );
+            Ok(())
+        }
+        [cmd, db, port, rest @ ..] if cmd == "serve" => {
             let port = port
                 .parse::<u16>()
                 .ok()
                 .filter(|n| *n > 0)
                 .ok_or(Error::Invalid)?;
-            let service = Service::open(Path::new(db))?;
+            let mut projects = vec![Service::open(Path::new(db))?];
+            for path in rest {
+                projects.push(Service::open(Path::new(path))?);
+            }
             tokio::runtime::Runtime::new()
                 .map_err(|_| Error::Storage)?
                 .block_on(async move {
                     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
                         .await
                         .map_err(|_| Error::Storage)?;
-                    specpilot_server::serve(listener, service).await
+                    specpilot_server::serve_projects(listener, projects).await
                 })
         }
         _ => {
-            eprintln!("specpilot-server init DB | upgrade DB | issue DB MEMBER ORIGIN FILE | reviewer DB MEMBER ORIGIN FILE | revoke DB MEMBER | serve DB PORT");
+            eprintln!("specpilot-server init DB | upgrade DB | issue DB MEMBER ORIGIN FILE | reviewer DB MEMBER ORIGIN FILE | revoke DB MEMBER | rename DB NAME | members DB | serve DB PORT [DB ...]");
             Err(Error::Invalid)
         }
     }

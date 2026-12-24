@@ -59,6 +59,7 @@ fn main() {
             project::sessions,
             project::choose_project,
             team::team_sync,
+            team::team_bookmarks,
             project::project_runs,
             project::inbox,
             project::dashboard,

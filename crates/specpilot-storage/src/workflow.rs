@@ -266,7 +266,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        store.db.execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; PRAGMA user_version=15;").unwrap();
+        store.db.execute_batch("DROP TABLE bookmarks; DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; PRAGMA user_version=15;").unwrap();
         drop(store);
         let mut store = open().unwrap();
         let history = store
@@ -313,7 +313,7 @@ mod tests {
         let store = open();
         store
             .db
-            .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
+            .execute_batch("DROP TABLE bookmarks; DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
             .unwrap();
         drop(store);
         let mut store = open();

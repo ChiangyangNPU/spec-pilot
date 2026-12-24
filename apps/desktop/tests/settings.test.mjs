@@ -262,6 +262,9 @@ function installDesktop(config = {}) {
         window.inboxCalls = (window.inboxCalls ?? 0)+1
         if (window.waitInbox) await new Promise(resolve => { window.finishInbox = resolve })
         return window.inboxSnapshot ?? config.inbox ?? {local:null,team:'Offline'}
+      case 'team_bookmarks':
+        window.bookmarkRequest = args
+        return args.action.kind === 'Remove' ? [] : [{id:7,name:'研发',member:'alice',space:'a'.repeat(32),origin:'https://example.org'}]
       case 'team_sync':
         window.teamCalls ??= []
         window.teamCalls.push(args)
@@ -2781,4 +2784,26 @@ test('recipe diagnostic scenarios stay local and clear after edits',async functi
   await page.waitForFunction(() => document.querySelector('#recipe-status').textContent.includes('其他窗口'))
   assert.equal(await page.inputValue('#recipe-title'),'冲突后保留')
   assert.equal(await page.isVisible('#recipe-diagnosis'),false)
+})
+/** 书签读取和移除离线可用，重连只交编号，停用评审人不参与补全。 */
+test('team bookmarks are local and reconnect by id', async function teamBookmarks(t) {
+  const team = {origin:'https://example.org',workspace:{space:'a'.repeat(32),member:'alice',role:'Publisher',entries:[],
+    directory:{name:'研发',members:[{name:'bob',role:'Reviewer',active:true},{name:'old',role:'Reviewer',active:false}]}}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.click('#home-open')
+  await page.click('#team-panel > summary')
+  await page.click('#team-list')
+  assert.equal(await page.evaluate(() => window.teamCalls),undefined)
+  await page.getByRole('button',{name:'重连',exact:true}).click()
+  assert.deepEqual(await page.evaluate(() => window.teamCalls),[{selection:0,action:{kind:'Reconnect',id:7}}])
+  assert.equal(await page.textContent('#team-name'),'研发')
+  assert.match(await page.textContent('#team-members'),/已停用/)
+  assert.equal(await page.locator('#team-candidates option').count(),1)
+  await page.click('#team-save')
+  assert.deepEqual(await page.evaluate(() => window.bookmarkRequest.action),{kind:'Save'})
+  await page.click('#team-leave')
+  assert.equal(await page.textContent('#team-members'),'')
+  await page.getByRole('button',{name:'移除书签'}).click()
+  assert.deepEqual(await page.evaluate(() => window.bookmarkRequest.action),{kind:'Remove',id:7})
+  assert.equal(await page.evaluate(() => window.teamCalls.length),2)
 })

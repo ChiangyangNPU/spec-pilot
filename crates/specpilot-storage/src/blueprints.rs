@@ -168,7 +168,7 @@ mod tests {
         let path = root.path();
         let db = ProjectStore::open(path, path).unwrap();
         db.db
-            .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; PRAGMA user_version=14;")
+            .execute_batch("DROP TABLE bookmarks; DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; PRAGMA user_version=14;")
             .unwrap();
         drop(db);
         let mut db = ProjectStore::open(path, path).unwrap();

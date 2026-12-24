@@ -11,11 +11,14 @@ use hyper_util::rt::TokioIo;
 use std::{convert::Infallible, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Semaphore};
 
+/// 只从管理员启动时指定的库选择，网络请求没有文件系统寻址权。
+type Projects = Arc<std::collections::BTreeMap<String, Service>>;
+
 /// 只允许固定路径和单个授权头。限制实际读取字节数，包括分块请求。
 ///
 /// # Errors
 /// 报文错误、权限不足、版本冲突或任务失败只返回固定类别。
-async fn dispatch(service: Service, request: Request<Incoming>) -> Result<Vec<u8>, Error> {
+async fn dispatch(service: Projects, request: Request<Incoming>) -> Result<Vec<u8>, Error> {
     if request.method() != Method::POST
         || request.uri() != "/v1/workspace"
         || request.headers().get_all("authorization").iter().count() != 1
@@ -33,7 +36,9 @@ async fn dispatch(service: Service, request: Request<Incoming>) -> Result<Vec<u8
         .await
         .map_err(|_| Error::Invalid)?
         .to_bytes();
-    let message = serde_json::from_slice(&body).map_err(|_| Error::Invalid)?;
+    let message: specpilot_core::team::Request =
+        serde_json::from_slice(&body).map_err(|_| Error::Invalid)?;
+    let service = service.get(&message.space).ok_or(Error::Denied)?.clone();
     // SQLite 等待写锁时不占用网络事件线程。
     let workspace = tokio::task::spawn_blocking(move || service.exchange(&token, message))
         .await
@@ -43,7 +48,7 @@ async fn dispatch(service: Service, request: Request<Incoming>) -> Result<Vec<u8
 
 /// 所有响应禁止缓存，错误体为空。成功体仅包含已认证的空间投影。
 async fn respond(
-    service: Service,
+    service: Projects,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let (status, body) = match dispatch(service, request).await {
@@ -66,6 +71,25 @@ async fn respond(
 /// # Errors
 /// 拒绝公开监听，监听套接字失效时退出。单个请求失败不影响其他连接。
 pub async fn serve(listener: TcpListener, service: Service) -> Result<(), Error> {
+    serve_projects(listener, vec![service]).await
+}
+
+/// 构建固定空间映射并共享监听端口。保留单库入口的超时、回环与并发限制。
+///
+/// # Errors
+/// 空列表、重复空间号、无效库或监听失败均停止整个服务。
+pub async fn serve_projects(listener: TcpListener, projects: Vec<Service>) -> Result<(), Error> {
+    let mut map = std::collections::BTreeMap::new();
+    for project in projects {
+        let (_, id) = project.connection()?;
+        if map.insert(id, project).is_some() {
+            return Err(Error::Invalid);
+        }
+    }
+    if map.is_empty() {
+        return Err(Error::Invalid);
+    }
+    let service = Arc::new(map);
     if listener.local_addr().map_err(|_| Error::Storage)?.ip() != Ipv4Addr::LOCALHOST {
         return Err(Error::Invalid);
     }
