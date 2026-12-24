@@ -27,7 +27,7 @@ function initializeProject(invoke) {
   }
   /** 切换分支前核对当前项目的输入，切换成功后重新选择同一代次。 */
   async function canSwitch() {
-    return !button.disabled && await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard() && await profiles.discard()
+    return !button.disabled && !team.busy() && await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard() && await profiles.discard()
   }
   const gitPanel = initializeGit(invoke, canSwitch, render)
   const recipe = initializeRecipe(invoke)
@@ -36,6 +36,7 @@ function initializeProject(invoke) {
   const pipeline = initializePipeline(invoke, published)
   const editor = initializeEditor(invoke, published)
   const selectApproval = initializeApproval(invoke)
+  const team = initializeTeam(invoke)
   const trace = initializeTrace(invoke)
   const selectCenter = initializeCenter(invoke, trace.open)
   const selectRuns = initializeRuns(invoke)
@@ -62,6 +63,7 @@ function initializeProject(invoke) {
     display(null)
     hint.textContent = ''
     selectApproval(null)
+    team.select(null)
     trace.select(null)
     selectCenter(null)
     selectRuns(null)
@@ -88,6 +90,7 @@ function initializeProject(invoke) {
       pipeline.select(snapshot.selection)
       editor.select(snapshot.selection)
       selectApproval(snapshot.selection)
+      team.select(snapshot.selection)
       trace.select(snapshot.selection)
       selectCenter(snapshot.selection)
       selectRuns(snapshot.selection)
@@ -122,7 +125,7 @@ function initializeProject(invoke) {
    */
   async function choose(event) {
     const recent = typeof event === 'number' ? event : null
-    if (button.disabled || !(await recipe.discard()) || !(await editor.discard()) || !(await pipeline.discard()) || !(await knowledge.discard()) || !(await profiles.discard())) return
+    if (button.disabled || team.busy() || !(await recipe.discard()) || !(await editor.discard()) || !(await pipeline.discard()) || !(await knowledge.discard()) || !(await profiles.discard())) return
     open.disabled = button.disabled = remove.disabled = true
     hint.textContent = '正在等待选择…'
     const previous = status.textContent
@@ -148,7 +151,7 @@ function initializeProject(invoke) {
   button.addEventListener('click', choose)
   /** 清除预检也会撤销编辑授权。 */
   async function forget() {
-    if (await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard() && await profiles.discard()) clear()
+    if (!team.busy() && await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard() && await profiles.discard()) clear()
   }
   remove.addEventListener('click', forget)
   button.hidden = false

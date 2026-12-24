@@ -37,6 +37,7 @@
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
   <script src="git.js" defer></script>
+  <script src="team.js" defer></script>
   <script src="project.js" defer></script>
   <script src="navigation.js" defer></script>
   <script src="settings.js" defer></script>
@@ -134,6 +135,26 @@
         <p>本机仅记录最近十个项目路径。重新打开需确认，移除不会删除项目。</p>
         <div id="recent-list"></div><p id="recent-status" role="status"></p>
         <button id="recent-refresh">刷新列表</button>
+      </details>
+      <details class="panel" id="team-panel" hidden>
+        <summary>团队空间 · <span id="team-mode">个人离线</span></summary>
+        <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，这里只核对正式需求的摘要。草稿和源码留在本机。</p>
+        <div class="tools">
+          <button type="button" id="team-connect">选择连接文件</button>
+          <button type="button" id="team-refresh" hidden>重新核对</button>
+          <button type="button" id="team-leave" hidden>断开连接</button>
+          <button class="jump" data-page="editor">查看本机需求 →</button>
+        </div>
+        <p role="status" id="team-status"></p>
+        <div id="team-view" hidden>
+          <small id="team-source"></small>
+          <div class="columns">
+            <div><h3>本机正式需求</h3><pre id="team-local"></pre></div>
+            <div><h3>空间最新修订</h3><pre id="team-remote"></pre></div>
+          </div>
+          <button type="button" id="team-publish" class="primary">分享本机需求摘要</button>
+          <details><summary>最近 20 条空间记录</summary><ol id="team-history"></ol></details>
+        </div>
       </details>
       <details class="panel" id="git-panel" hidden>
         <summary>Git 工作区 · 分支、变更与提交</summary>

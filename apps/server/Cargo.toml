@@ -1,0 +1,20 @@
+[package]
+name = "specpilot-server"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[dependencies]
+specpilot-core = { path = "../../crates/specpilot-core" }
+getrandom = "0.4"
+hyper = { version = "1", features = ["http1","server"] }
+http-body-util = "0.1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["net","rt-multi-thread","time","sync"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

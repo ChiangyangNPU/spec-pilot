@@ -1,0 +1,414 @@
+//! 自托管连接只由用户选择。凭证留在原生进程，页面只能提交当前项目的显式意图。
+use crate::project::{with_project, ProjectState};
+use serde::{Deserialize, Serialize};
+use specpilot_core::{
+    audit::valid_hex,
+    team::{allowed_origin, member_name, Intent, Link, Request, Workspace},
+};
+use std::{io::Read, path::Path, time::Duration};
+use tauri::{Manager, WebviewWindow};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+/// 连接和最近一次成功读取的版本只在当前项目选择期间有效。
+pub(crate) struct Session {
+    /// 文件对端及身份。
+    link: Link,
+    /// 出错或提交后须重新核对。
+    version: Option<i64>,
+}
+
+/// 页面动作不包含端点、令牌、路径或发布者。
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub(crate) enum Action {
+    /// 用户选择本机连接文件并同意访问。
+    Connect,
+    /// 读远端后重新核对本机摘要。
+    Refresh,
+    /// 释放本机连接，不访问远端。
+    Leave,
+    /// 发布当前正式需求版本。
+    Publish {
+        /// 最近一次核对得到的事件号。
+        expected: i64,
+        /// 页面所见的本机摘要，发送前从正式文件复读。
+        revision: String,
+    },
+}
+
+/// 页面仅获得服务原点、团队历史和本机摘要。
+#[derive(Serialize)]
+pub(crate) struct View {
+    /// 已确认的服务原点。
+    origin: String,
+    /// 认证后的只读状态。
+    workspace: Workspace,
+    /// 本地尚未发布正式需求时为空。
+    local: Option<String>,
+}
+
+/// 校验连接文件及规范原点。只接受用户明确选择的项目外普通小文件。
+///
+/// # Errors
+/// 路径异常、格式错误、明文远端或夹带额外字段时拒绝。
+fn read_link(path: &Path, root: &Path) -> Result<Link, String> {
+    let invalid = "请选择项目外的有效 .spteam 连接文件。";
+    if path.extension().is_none_or(|ext| ext != "spteam")
+        || !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 2048)
+        || path
+            .canonicalize()
+            .map_err(|_| invalid)?
+            .starts_with(root.canonicalize().map_err(|_| invalid)?)
+    {
+        return Err(invalid.into());
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(2049).read_to_end(&mut data))
+        .map_err(|_| invalid)?;
+    if data.len() > 2048 {
+        return Err(invalid.into());
+    }
+    let link: Link = serde_json::from_slice(&data).map_err(|_| invalid)?;
+    let url = reqwest::Url::parse(&link.origin).map_err(|_| invalid)?;
+    if link.format != 1
+        || !valid_hex(&link.space, 32)
+        || !valid_hex(&link.token, 64)
+        || !member_name(&link.member)
+        || !allowed_origin(&link.origin, &url.origin().ascii_serialization())
+    {
+        return Err(invalid.into());
+    }
+    Ok(link)
+}
+
+/// 向固定原点做一次有界请求。不跟随重定向、不重试、不向窗口返回原始错误或响应体。
+///
+/// # Errors
+/// 超时、失权、并发冲突或协议不一致均须重新核对，不能推断上次写入失败。
+fn exchange(link: &Link, intent: Intent) -> Result<Workspace, String> {
+    let offline = "连接中断或服务异常，提交状态未知。保留本机材料，请重新核对。";
+    let invalid = "空间响应不匹配，请重新核对服务和身份。";
+    // 升级插件也使用 ring，团队连接可能先于第一次检查更新。
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .map_err(|_| offline)?;
+    let response = client
+        .post(format!("{}/v1/workspace", link.origin))
+        .bearer_auth(&link.token)
+        .json(&Request {
+            space: link.space.clone(),
+            intent,
+        })
+        .send()
+        .map_err(|_| offline)?;
+    match response.status().as_u16() {
+        200 => {}
+        403 => return Err("凭证已失效或无权限，请联系空间管理员。".into()),
+        409 => return Err("空间已有变化或修订重复，请重新核对并手工合并。".into()),
+        _ => return Err(offline.into()),
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(16385)
+        .read_to_end(&mut bytes)
+        .map_err(|_| offline)?;
+    if bytes.len() > 16384 {
+        return Err(invalid.into());
+    }
+    let workspace: Workspace = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
+    if !workspace.matches(link) {
+        return Err(invalid.into());
+    }
+    Ok(workspace)
+}
+
+/// 仅使用本机正式需求的原始字节，不读取草稿、源码和运行记录。
+///
+/// # Errors
+/// 不可安全读取文件时禁止发送。
+fn local(root: &Path) -> Result<Option<String>, String> {
+    let text =
+        specpilot_workspace::requirement(root).map_err(|_| "无法读取正式需求，请检查文件。")?;
+    Ok((!text.trim().is_empty()).then(|| specpilot_storage::manuscript::digest(&text)))
+}
+
+/// 人工确认前展示实际项目、目标及身份。无法确认时不发送请求。
+fn approve(window: &WebviewWindow, root: &Path, link: &Link, action: &str) -> bool {
+    window
+        .dialog()
+        .message(format!(
+            "{action}\n项目 {}\n服务 {}\n空间 {}\n成员 {}",
+            root.display(),
+            link.origin,
+            link.space,
+            link.member
+        ))
+        .parent(window)
+        .title("确认团队操作")
+        .buttons(MessageDialogButtons::OkCancel)
+        .blocking_show()
+}
+
+impl Session {
+    /// 校验用户所见状态并按需重新授权。请求失败后先读再写。
+    ///
+    /// # Errors
+    /// 断网、用户拒绝、目录或需求漂移、版本失效均阻止使用旧快照。
+    fn sync(
+        &mut self,
+        root: &Path,
+        action: Action,
+        confirm: impl FnOnce(&Link, &str) -> bool,
+    ) -> Result<View, String> {
+        let version = self.version.take();
+        let current = local(root)?;
+        let intent = match action {
+            Action::Refresh => Intent::Read,
+            Action::Publish { expected, revision } => {
+                if version != Some(expected) || current.as_ref() != Some(&revision) {
+                    return Err("项目或空间已变化，请重新核对。".into());
+                }
+                if !confirm(
+                    &self.link,
+                    &format!("仅分享正式需求摘要至版本 #{expected} 之后？\n{revision}"),
+                ) {
+                    return Err("已取消分享。".into());
+                }
+                if local(root)? != current {
+                    return Err("确认期间需求已变化，请重新核对。".into());
+                }
+                Intent::Publish { expected, revision }
+            }
+            _ => return Err("请重新连接。".into()),
+        };
+        let workspace = exchange(&self.link, intent)?;
+        self.version = Some(workspace.version());
+        Ok(View {
+            origin: self.link.origin.clone(),
+            workspace,
+            local: current,
+        })
+    }
+}
+
+/// 操作在后台执行，沿用原生项目锁，保证凭证和目录不被其他选择替换。
+///
+/// # Errors
+/// 选择过期、用户拒绝、空间冲突或网络异常时不自动重新提交。
+#[tauri::command]
+pub(crate) async fn team_sync(
+    window: WebviewWindow,
+    selection: u32,
+    action: Action,
+) -> Result<Option<View>, String> {
+    with_project(window.app_handle().clone(), selection, move |root, _| {
+        let state = window.state::<ProjectState>();
+        let mut active = state.team.try_lock().map_err(|_| "团队操作尚未结束。")?;
+        match action {
+            Action::Leave => {
+                *active = None;
+                Ok(None)
+            }
+            Action::Connect => {
+                *active = None;
+                let Some(file) = window
+                    .dialog()
+                    .file()
+                    .set_parent(&window)
+                    .add_filter("团队连接", &["spteam"])
+                    .blocking_pick_file()
+                else {
+                    return Ok(None);
+                };
+                let link = read_link(&file.into_path().map_err(|_| "请选择本机文件。")?, root)?;
+                if !approve(
+                    &window,
+                    root,
+                    &link,
+                    "仅本次打开期间连接并读取团队空间？不上传文件。",
+                ) {
+                    return Ok(None);
+                }
+                let mut session = Session {
+                    link,
+                    version: None,
+                };
+                let view = session.sync(root, Action::Refresh, |_, _| false)?;
+                *active = Some(session);
+                Ok(Some(view))
+            }
+            other => active
+                .as_mut()
+                .ok_or("请先连接团队空间。")?
+                .sync(root, other, |link, text| approve(&window, root, link, text))
+                .map(Some),
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use specpilot_server::Service;
+
+    /// 本机真实 HTTP 贯通两份独立工作树。断线、冲突、用户取消、复读漂移和撤权均不得发布。
+    #[test]
+    fn two_clients_offline_and_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let service = Service::init(&base.join("team.db")).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let socket = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let origin = format!("http://{}", socket.local_addr().unwrap());
+        let running = runtime.spawn(specpilot_server::serve(socket, service.clone()));
+        let mut clients = Vec::new();
+        for member in ["alice", "bob"] {
+            let root = base.join(member);
+            std::fs::create_dir_all(root.join("docs")).unwrap();
+            std::fs::write(root.join("docs/01-srs.md"), member).unwrap();
+            let file = base.join(format!("{member}.spteam"));
+            service.issue(member, &origin, &file).unwrap();
+            assert!(read_link(&file, base).is_err());
+            let link = read_link(&file, &root).unwrap();
+            let mut session = Session {
+                link,
+                version: None,
+            };
+            let view = session.sync(&root, Action::Refresh, |_, _| false).unwrap();
+            assert_eq!(view.workspace.version(), 0);
+            assert!(!serde_json::to_string(&view)
+                .unwrap()
+                .contains(&session.link.token));
+            clients.push((root, session, view.local.unwrap()));
+        }
+        let (root, alice, a) = &mut clients[0];
+        let publish = |expected, revision: &str| Action::Publish {
+            expected,
+            revision: revision.into(),
+        };
+        assert!(alice.sync(root, publish(0, a), |_, _| false).is_err());
+        alice.sync(root, Action::Refresh, |_, _| false).unwrap();
+        let path = root.join("docs/01-srs.md");
+        assert!(alice
+            .sync(root, publish(0, a), |_, _| {
+                std::fs::write(&path, "updated").unwrap();
+                true
+            })
+            .is_err());
+        let updated = alice
+            .sync(root, Action::Refresh, |_, _| false)
+            .unwrap()
+            .local
+            .unwrap();
+        assert_eq!(
+            alice
+                .sync(root, publish(0, &updated), |_, _| true)
+                .unwrap()
+                .workspace
+                .version(),
+            1
+        );
+        let (root, bob, b) = &mut clients[1];
+        assert!(bob
+            .sync(root, publish(0, b), |_, _| true)
+            .err()
+            .unwrap()
+            .contains("合并"));
+        assert!(bob.sync(root, publish(1, b), |_, _| true).is_err());
+        let latest = bob.sync(root, Action::Refresh, |_, _| false).unwrap();
+        assert_eq!(latest.workspace.entries[0].revision, updated);
+        service.revoke("bob").unwrap();
+        assert!(bob
+            .sync(root, publish(1, b), |_, _| true)
+            .err()
+            .unwrap()
+            .contains("无权限"));
+        assert_eq!(
+            std::fs::read_to_string(root.join("docs/01-srs.md")).unwrap(),
+            "bob"
+        );
+        // 真实服务拒绝超限请求，不将正文或认证信息放入错误响应。
+        let response = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("{origin}/v1/workspace"))
+            .bearer_auth(&bob.link.token)
+            .body("z".repeat(2050))
+            .send()
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 400);
+        assert!(response.bytes().unwrap().is_empty());
+        running.abort();
+        let _ = runtime.block_on(running);
+        let (root, alice, _) = &mut clients[0];
+        assert!(alice.sync(root, Action::Refresh, |_, _| false).is_err());
+        assert!(alice.version.is_none());
+        // 离线保存的草稿重连后仍是草稿，重新读取不会分享或覆盖它。
+        let mut store =
+            specpilot_storage::project::ProjectStore::open(&base.join("state"), root).unwrap();
+        let saved = store
+            .edit(
+                root,
+                specpilot_storage::manuscript::Edit {
+                    base: updated.clone(),
+                    generation: 0,
+                    text: "本机草稿".into(),
+                    publish: false,
+                },
+            )
+            .unwrap();
+        let addr = origin.strip_prefix("http://").unwrap();
+        let socket = runtime
+            .block_on(tokio::net::TcpListener::bind(addr))
+            .unwrap();
+        let restarted = runtime.spawn(specpilot_server::serve(socket, service));
+        let after = alice.sync(root, Action::Refresh, |_, _| false).unwrap();
+        assert_eq!(after.workspace.version(), 1);
+        assert_eq!(after.local, Some(updated));
+        assert_eq!(saved.draft.as_deref(), Some("本机草稿"));
+        assert_eq!(store.manuscript(root).unwrap().draft, saved.draft);
+        restarted.abort();
+    }
+
+    /// 拒绝额外路径、用户信息、明文远端和伪造的非规范回环原点。
+    #[test]
+    fn connection_file_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client.spteam");
+        let root = dir.path().join("other");
+        std::fs::create_dir(&root).unwrap();
+        for origin in [
+            "http://example.org",
+            "https://user@example.org",
+            "https://example.org/p",
+            "http://127.0.0.1.example.org",
+            "https://example.org?token=1",
+            "https://example.org",
+        ] {
+            let data = Link {
+                format: 1,
+                origin: origin.into(),
+                space: "a".repeat(32),
+                member: "a".into(),
+                token: "b".repeat(64),
+            };
+            std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+            assert_eq!(
+                read_link(&path, &root).is_ok(),
+                origin == "https://example.org"
+            );
+        }
+    }
+}

@@ -13,6 +13,7 @@ pub mod node;
 pub mod recipe;
 pub mod registry;
 pub mod repair;
+pub mod team;
 pub mod template;
 
 /// 通过门禁后，设计和编码两个中间阶段的推进方式。

@@ -8,6 +8,8 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking","rustls-no-provider","json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 specpilot-core = { path = "../../../crates/specpilot-core" }
@@ -26,5 +28,7 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
+specpilot-server = { path = "../../server" }
+
 # 只在发包校验工具里创建无窗口的模拟运行时，复用真实更新插件验签。
 tauri = { version = "2", features = ["test"] }

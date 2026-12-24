@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "apps/desktop/src-tauri",
+    "apps/server",
     "crates/specpilot-core",
     "crates/specpilot-agent",
     "crates/specpilot-contracts",

@@ -1,0 +1,92 @@
+//! 只在 IPv4 回环监听。由宿主反代负责远程 TLS，HTTP 层限制并发、时间及消息长度。
+use crate::{Error, Service};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    body::{Bytes, Incoming},
+    server::conn::http1,
+    service::service_fn,
+    Method, Request, Response,
+};
+use hyper_util::rt::TokioIo;
+use std::{convert::Infallible, net::Ipv4Addr, sync::Arc, time::Duration};
+use tokio::{net::TcpListener, sync::Semaphore};
+
+/// 只允许固定路径和单个授权头。限制实际读取字节数，包括分块请求。
+///
+/// # Errors
+/// 报文错误、权限不足、版本冲突或任务失败只返回固定类别。
+async fn dispatch(service: Service, request: Request<Incoming>) -> Result<Vec<u8>, Error> {
+    if request.method() != Method::POST
+        || request.uri() != "/v1/workspace"
+        || request.headers().get_all("authorization").iter().count() != 1
+    {
+        return Err(Error::Invalid);
+    }
+    let token = request.headers()["authorization"]
+        .to_str()
+        .ok()
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .ok_or(Error::Denied)?
+        .to_owned();
+    let body = Limited::new(request.into_body(), 2048)
+        .collect()
+        .await
+        .map_err(|_| Error::Invalid)?
+        .to_bytes();
+    let message = serde_json::from_slice(&body).map_err(|_| Error::Invalid)?;
+    // SQLite 等待写锁时不占用网络事件线程。
+    let workspace = tokio::task::spawn_blocking(move || service.exchange(&token, message))
+        .await
+        .map_err(|_| Error::Storage)??;
+    serde_json::to_vec(&workspace).map_err(|_| Error::Storage)
+}
+
+/// 所有响应禁止缓存，错误体为空。成功体仅包含已认证的空间投影。
+async fn respond(
+    service: Service,
+    request: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let (status, body) = match dispatch(service, request).await {
+        Ok(bytes) => (200, bytes),
+        Err(Error::Denied) => (403, vec![]),
+        Err(Error::Conflict) => (409, vec![]),
+        Err(Error::Invalid) => (400, vec![]),
+        Err(Error::Storage) => (503, vec![]),
+    };
+    Ok(Response::builder()
+        .status(status)
+        .header("cache-control", "no-store")
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .expect("固定响应头和状态码"))
+}
+
+/// 由调用方绑定回环端口并控制生命周期，最多同时处理 32 条单请求连接。
+///
+/// # Errors
+/// 拒绝公开监听，监听套接字失效时退出。单个请求失败不影响其他连接。
+pub async fn serve(listener: TcpListener, service: Service) -> Result<(), Error> {
+    if listener.local_addr().map_err(|_| Error::Storage)?.ip() != Ipv4Addr::LOCALHOST {
+        return Err(Error::Invalid);
+    }
+    let slots = Arc::new(Semaphore::new(32));
+    loop {
+        let permit = slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Storage)?;
+        let (stream, _) = listener.accept().await.map_err(|_| Error::Storage)?;
+        let service = service.clone();
+        // 连接超时丢弃响应。已进入数据库的写操作可能成功，客户端必须重新读取。
+        tokio::spawn(async move {
+            let _permit = permit;
+            let handler = service_fn(move |request| respond(service.clone(), request));
+            let conn = http1::Builder::new()
+                .keep_alive(false)
+                .max_buf_size(16384)
+                .serve_connection(TokioIo::new(stream), handler);
+            let _ = tokio::time::timeout(Duration::from_secs(10), conn).await;
+        });
+    }
+}

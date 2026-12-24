@@ -253,6 +253,12 @@ function installDesktop(config = {}) {
         return true
       case 'preview_repair':
         return [{phase: 'Ready', failures: 0}, {phase: 'Tripped', failures: 5}]
+      case 'team_sync':
+        window.teamCalls ??= []
+        window.teamCalls.push(args)
+        if (args.action.kind === 'Leave') return null
+        if (window.conflict) throw '空间冲突，请重新核对。'
+        return config.team
       case 'forget_project': return true
       case 'requirement_revision': return '旧版'
       case 'requirement':
@@ -2529,4 +2535,35 @@ test('custom definition conflict retains unsaved fields',async function customCo
   await page.click('#decision [value=cancel]')
   await page.click('a[href="#center"]')
   assert.equal(await page.inputValue('#custom-template'),'核对测试')
+})
+
+/** 个人模式不主动访问服务，失败时丢弃旧结论，断开后不残留历史和身份。 */
+test('optional team space requires explicit project connection and reread', async function optionalTeam(t) {
+  const team = {origin:'https://example.org',local:'b'.repeat(64),workspace:{
+    member:'alice',space:'c'.repeat(32),entries:[{member:'bob',version:9,revision:'a'.repeat(64),at:1000}]
+  }}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.setViewportSize({width:640,height:540})
+  await page.click('#home-open')
+  await page.click('#team-panel > summary')
+  assert.equal(await page.evaluate(() => window.teamCalls),undefined)
+  await page.click('#team-connect')
+  await page.waitForSelector('#team-view')
+  assert.match(await page.textContent('#team-status'),/摘要不同/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.evaluate(() => { window.conflict = true })
+  await page.click('#team-publish')
+  await page.waitForSelector('#team-view',{state:'hidden'})
+  assert.match(await page.textContent('#team-status'),/冲突/)
+  assert.deepEqual(await page.evaluate(() => window.teamCalls),[
+    {selection:0,action:{kind:'Connect'}},
+    {selection:0,action:{kind:'Publish',revision:team.local,expected:9}}
+  ])
+  await page.evaluate(() => { window.conflict = false })
+  await page.click('#team-refresh')
+  await page.waitForSelector('#team-view')
+  await page.click('#team-leave')
+  await page.waitForSelector('#team-connect')
+  assert.equal(await page.textContent('#team-history'),'')
+  assert.equal(await page.textContent('#team-mode'),'个人离线')
 })

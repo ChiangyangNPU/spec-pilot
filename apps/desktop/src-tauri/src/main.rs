@@ -14,6 +14,7 @@ mod probe;
 mod project;
 mod repair;
 mod settings;
+mod team;
 mod templates;
 mod updater;
 
@@ -57,6 +58,7 @@ fn main() {
             project::recent_projects,
             project::sessions,
             project::choose_project,
+            team::team_sync,
             project::project_runs,
             project::dashboard,
             project::workflow,

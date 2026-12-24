@@ -32,6 +32,8 @@ pub(crate) struct ProjectState {
     next: AtomicU32,
     /// 目录是原生选择结果，清除或更换时撤销旧编号。
     current: Mutex<Option<(u32, PathBuf)>>,
+    /// 当前选择专用的临时团队连接，替换目录前先释放凭证。
+    pub(crate) team: Mutex<Option<crate::team::Session>>,
 }
 
 /// 让用户选择项目并预检，取消时保留上次选择。
@@ -90,6 +92,7 @@ pub(crate) async fn choose_project(
             return Err("目录已变化，请重新选择。".into());
         }
         let remembered = base.is_some_and(|dir| Recent::list(&dir, Some(&canonical), None).is_ok());
+        *state.team.lock().map_err(|_| "团队连接不可用。")? = None;
         *current = Some((selection, canonical));
         Ok(Some(Selection {
             selection,
@@ -112,6 +115,7 @@ pub(crate) fn forget_project(state: State<'_, ProjectState>, selection: u32) -> 
         .try_lock()
         .map_err(|_| "项目正在操作，请稍后重试。")?;
     if current.as_ref().is_some_and(|(id, _)| *id == selection) {
+        *state.team.lock().map_err(|_| "团队连接不可用。")? = None;
         *current = None
     }
     Ok(())
