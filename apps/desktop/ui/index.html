@@ -14,6 +14,7 @@
   <script src="codex.js" defer></script>
   <script src="repair.js" defer></script>
   <script src="runs.js" defer></script>
+  <script src="dashboard.js" defer></script>
   <script src="home.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="board.js" defer></script>
@@ -92,6 +93,38 @@
         </svg>
       </div>
       <p id="home-status" role="status"></p>
+      <details class="panel" id="dashboard" hidden>
+        <summary>研发仪表盘 · 项目进度、缺陷趋势与耗时</summary>
+        <div class="tools">
+          <select id="dash-scope" aria-label="统计运行范围">
+            <option value="Ten">最近 10 次运行</option><option value="Thirty">最近 30 次运行</option><option value="All">全部运行</option>
+          </select>
+          <button id="dash-refresh">刷新统计</button>
+          <small id="dash-version"></small>
+        </div>
+        <p id="dash-status" role="status"></p>
+        <div id="dash-content" hidden>
+          <div id="dash-counts"></div>
+          <div id="dash-current">
+            <div><h3 id="dash-stage"></h3><progress id="dash-progress" max="4" aria-label="已完成阶段"></progress></div>
+            <div><h3>待审批事项</h3><p id="dash-review"></p>
+              <button id="dash-check" class="jump" data-page="review">核对阶段材料 →</button>
+            </div>
+          </div>
+          <div class="dash-header"><h3>缺陷趋势</h3><button class="jump" data-page="center" data-panel="flow-history">运行时间线 →</button></div>
+          <small>最近 12 次行为测试中的失败用例数 · 从左到右按执行先后排列</small>
+          <div id="dash-chart" role="group" aria-label="行为测试失败用例数"></div>
+          <p id="dash-sample" aria-live="polite"></p>
+          <div class="dash-header"><h3>节点耗时</h3><button class="jump" data-page="center" data-panel="logs">查看节点日志 →</button></div>
+          <div class="dash-table">
+            <table id="dash-time">
+              <thead><tr><th>节点类型</th><th>次数</th><th>累计</th><th>平均</th><th>最长</th></tr></thead>
+              <tbody id="dash-rows"></tbody>
+            </table>
+          </div>
+          <small id="dash-note"></small>
+        </div>
+      </details>
       <details class="panel" id="recents" hidden>
         <summary>最近项目</summary>
         <p>本机仅记录最近十个项目路径。重新打开需确认，移除不会删除项目。</p>

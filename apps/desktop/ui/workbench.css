@@ -243,3 +243,30 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #knowledge-category, #knowledge-list { margin-top: 8px; }
 #agent-selected button { margin: 4px; }
 #agent-choices label[hidden], #agent-choices pre[hidden] { display: none; }
+
+/* 研发仪表盘的计数、趋势和表格沿用主题变量，窄屏只在图表内部滚动。 */
+#dashboard .tools { margin-block: 16px; }
+#dash-version { margin-left: auto; }
+#dash-counts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(104px,100%),1fr)); gap: 8px; }
+#dash-counts > div { padding: 12px; color: var(--muted); background: var(--nav); border-radius: 9px; font-size: 13px; }
+#dash-counts strong { display: block; font-size: 24px; color: var(--text); margin-top: 5px; }
+#dash-counts > div:first-child { background: var(--soft); }
+#dash-counts > div:first-child strong { color: var(--accent); }
+#dash-current:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 16px; margin-top: 20px; }
+#dash-progress { accent-color: var(--accent); width: 100%; margin: 10px 0; height: 12px; }
+#dashboard h3 { margin: 0; font-size: 15px; }
+#dash-review { margin: 6px 0; }
+.dash-header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding: 16px 0 8px; margin-top: 16px; }
+#dashboard .jump { margin: 0; }
+#dash-chart { display: flex; gap: 5px; overflow: auto; margin-top: 10px; }
+#dash-chart button { min-width: 36px; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; padding: 6px; height: 96px; border-color: transparent; }
+#dash-chart button[aria-pressed=true] { background: var(--nav); border-color: var(--line); }
+#dash-chart span { width: min(100%,48px); background: var(--remove); border-radius: 4px 4px 0 0; }
+#dash-chart .passed { background: var(--accent); }
+#dash-sample { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.dash-table { overflow: auto; max-height: 290px; }
+#dash-time { width: 100%; text-align: right; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+#dash-time :is(td,th) { white-space: nowrap; padding: 9px; border-bottom: 1px solid var(--line); }
+#dash-time th { color: var(--muted); background: var(--nav); position: sticky; top: 0; }
+#dash-time :is(td,th):first-child { text-align: left; }
+#dash-note { margin-top: 12px; }

@@ -256,6 +256,19 @@ fn fail_repair_accept() {
     publish(root, 8, &wrong, &source).unwrap();
     approve(root, &mut store);
     assert_eq!(store.head().unwrap().1.unwrap().status, Life::Delivered);
+    // 同一次运行的失败观测和修复证明会重复出现在快照里，验收后仍只显示两个样本。
+    let dashboard = store
+        .dashboard(root, specpilot_storage::dashboard::Scope::All)
+        .unwrap();
+    assert_eq!((dashboard.runs, dashboard.delivered), (1, 1));
+    assert_eq!(dashboard.current.unwrap().completed, 4);
+    assert_eq!(dashboard.trend.len(), 2);
+    assert!(dashboard.trend[0].failed > 0);
+    assert_eq!(dashboard.trend[1].failed, 0);
+    assert!(dashboard
+        .timings
+        .iter()
+        .any(|group| group.kind == "根验证" && group.count >= 2));
     assert!(store.pipeline(root).is_err());
     let event = store.head().unwrap().0;
     publish(root, 8, &source, &wrong).unwrap();

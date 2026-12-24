@@ -450,3 +450,21 @@ pub(crate) async fn profiles(
 ) -> Result<Vec<specpilot_storage::profiles::Entry>, String> {
     with_project(app, selection, move |_, store| store.profiles(request)).await
 }
+
+/// 只接受选择号和固定统计范围。统计过程离开窗口线程并复用项目锁。
+///
+/// # Errors
+/// 选择已撤销、项目繁忙或统计来源损坏时拒绝展示不完整数据。
+#[tauri::command]
+pub(crate) async fn dashboard(
+    app: AppHandle,
+    selection: u32,
+    scope: specpilot_storage::dashboard::Scope,
+) -> Result<specpilot_storage::dashboard::Dashboard, String> {
+    with_project(app, selection, move |root, store| {
+        store
+            .dashboard(root, scope)
+            .map_err(|_| "项目统计不可用，请核对运行历史与节点日志。".into())
+    })
+    .await
+}

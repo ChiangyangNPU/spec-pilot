@@ -216,6 +216,11 @@ function installDesktop(config = {}) {
       case 'checkpoint':
         window.vote = args.vote
         return {version: 1, run: 1, stage: args.vote ? 'Design' : 'Requirements', revision: 'abc', material: '<b>内容</b>', action: '确认', issues: args.vote ? ['缺少设计'] : []}
+      case 'dashboard':
+        window.dashRequest = args
+        if (window.dashFail) throw '统计失败，请刷新。'
+        if (window.dashPending) return new Promise(resolve => {window.resolveDash=resolve})
+        return config.stats ?? {runs:0,delivered:0,active:0,paused:0,stopped:0,version:0,trend:[],timings:[],unknown:0,untimed:0}
       case 'node_logs':
         window.lastFilter = args
         if (window.logsFail) throw '项目正在操作，请稍后重试。'
@@ -2019,4 +2024,56 @@ test('knowledge picker cancellation keeps current edit',async function cancelDoc
   await page.click('#decision button[value=accept]')
   await page.waitForFunction(() => document.getElementById('knowledge-status').textContent.includes('已取消选择'))
   assert.equal(await page.inputValue('#knowledge-text'),'保留输入')
+})
+
+/** 仪表盘按项目加载，筛选不写运行，柱形和审批入口均无提交副作用。 */
+test('dashboard shows observations, progress and read-only review links',async function dashboard(t) {
+  const stats = {version:43,runs:6,delivered:3,active:1,stopped:2,paused:0,
+    current:{run:40,stage:'Implementation',status:'Active',completed:2,review:{Check:{action:'请先处理阻塞项',issues:2}}},
+    trend:[{run:12,event:18,failed:3,total:7},{run:12,event:21,failed:1,total:7},{run:12,event:23,failed:0,total:7}],
+    timings:[{kind:'根验证',count:2,total_ms:3000,max_ms:2200},{kind:'代码检查',count:1,total_ms:0,max_ms:0}],
+    unknown:1,untimed:2}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),stats})
+  await page.click('#home-open')
+  await page.click('#dashboard summary')
+  await page.waitForSelector('#dash-content')
+  assert.equal(await page.locator('#dash-progress').getAttribute('value'),'2')
+  assert.match(await page.textContent('#dash-review'),/2 项阻塞/)
+  assert.match(await page.textContent('#dash-sample'),/失败 0 \/ 7/)
+  await page.click('#dash-chart button:first-child')
+  assert.match(await page.textContent('#dash-sample'),/事件 #18.*3 \/ 7/)
+  assert.match(await page.textContent('#dash-rows'),/1.5 s/)
+  assert.match(await page.textContent('#dash-note'),/未结算 1 项.*未计时 2 项/)
+  await page.selectOption('#dash-scope','All')
+  assert.equal(await page.evaluate(() => window.dashRequest.scope),'All')
+  await page.setViewportSize({width:640,height:680})
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.click('#dash-check')
+  await page.waitForSelector('#review-body')
+  assert.equal(await page.evaluate(() => window.vote),null)
+  assert.deepEqual(await page.evaluate(() => window.controls),[])
+  await page.click('a[href="#home"]')
+  await page.click('#dashboard [data-panel=logs]')
+  await page.waitForSelector('#logs[open]')
+})
+
+/** 空项目不伪造趋势，读取失败可重试，清除项目后迟到的成功响应不可复活统计。 */
+test('dashboard handles empty projects, retries and stale responses',async function dashboardRecovery(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.evaluate(() => {window.dashFail=true})
+  await page.click('#dashboard summary')
+  await page.waitForFunction(() => document.getElementById('dash-status').textContent.includes('统计失败'))
+  await page.evaluate(() => {window.dashFail=false})
+  await page.click('#dash-refresh')
+  assert.equal(await page.locator('#dash-chart button').count(),0)
+  assert.match(await page.textContent('#dash-status'),/尚未创建/)
+  await page.evaluate(() => {window.dashPending=true})
+  await page.click('#dash-refresh')
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  await page.waitForSelector('#project-report',{state:'hidden'})
+  await page.evaluate(() => window.resolveDash({version:99}))
+  assert.equal(await page.textContent('#dash-version'),'')
+  assert.equal(await page.textContent('#dash-counts'),'')
 })

@@ -57,6 +57,7 @@ fn main() {
             project::sessions,
             project::choose_project,
             project::project_runs,
+            project::dashboard,
             project::workflow,
             project::node_logs,
             project::profiles,

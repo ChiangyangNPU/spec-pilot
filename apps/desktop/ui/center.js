@@ -19,6 +19,7 @@ function initializeCenter(bridge, openTrace) {
   const policies = {Automatic: '自动流', StageReview: '逐阶段审批', SingleStep: '手动单步'}
   const stages = {Requirements: '需求', Design: '设计', Implementation: '编码', Test: '测试'}
   const labels = {Active: '待处理', Paused: '已暂停', Stopped: '已停止', Delivered: '已验收'}
+  const dashboard = initializeDashboard(bridge)
   const selectAgent = initializeAgent(bridge, update)
   const replay = initializeReplay(bridge, describe)
   const logs = initializeNodeLogs(bridge)
@@ -54,6 +55,7 @@ function initializeCenter(bridge, openTrace) {
       replay.reset(session.selection)
       session.group = null
       session.snapshot = snapshot
+      dashboard.ready(session.selection)
       selectAgent(session.selection, snapshot)
       events.replaceChildren()
       const active = ['Active', 'Paused'].includes(flow?.status)
@@ -172,6 +174,7 @@ function initializeCenter(bridge, openTrace) {
     replay.reset(selection)
     selectAgent(selection, null)
     session = selection == null ? null : {selection}
+    dashboard.reset(selection)
     panel.hidden = !session
     document.querySelector('#center-empty').hidden = !!session
     for (const node of document.querySelectorAll('#home [aria-current]')) node.removeAttribute('aria-current')

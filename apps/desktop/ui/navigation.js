@@ -52,6 +52,7 @@ function initializeNavigator(links, locked) {
     {page:'center',title:'流水线编辑器',keywords:'流程模板 模板中心 编辑流程 编排 template recipe',panel:'recipe'},
     {page:'agent',title:'Agent 角色中心',keywords:'角色模板 执行器 配置 提示词 profile',panel:'profiles'},
     {page:'agent',title:'会话历史与上下文',keywords:'会话管理 会话整理 Agent 归档 保存 session',panel:'sessions'},
+    {page:'home',title:'研发仪表盘',keywords:'项目进度 运行统计 缺陷趋势 待审批 耗时 dashboard',panel:'dashboard'},
     {page:'home',title:'Git 工作区',keywords:'分支 提交 git',panel:'git-panel'},
     {page:'home',title:'最近项目',keywords:'recent',panel:'recents'}
   ]
