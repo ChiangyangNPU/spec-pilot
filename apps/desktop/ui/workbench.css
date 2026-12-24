@@ -2,7 +2,7 @@
 aside { overflow-y: auto; }
 nav .caption { margin-top: 25px; }
 nav a { padding-block: 8px; margin-bottom: 3px; }
-#context { display: block; margin: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#context { display: block; flex-shrink: 0; margin: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #quick-mode, .workspace select { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
 #notice { margin-bottom: 12px; }
 main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
@@ -14,7 +14,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 .hero svg { position: absolute; z-index: -1; right: 1%; top: 0; width: 35%; height: 100%; color: var(--accent); }
 .primary, .primary:hover { background: var(--accent); color: var(--bg); border-color: transparent; font-weight: 600; padding: 8px 16px; }
 .primary:hover { filter: brightness(1.1); }
-#home-open { margin-top: 22px; }
+#home-actions { margin-top: 22px; }
 #home-status:empty, .workspace [role=status]:empty { display: none; }
 .workspace [role=status] { margin: 12px 0; color: var(--accent); white-space: pre-wrap; }
 .columns { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 20px; }
@@ -196,3 +196,35 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #session-count { flex: 1; }
 #session-list button[aria-pressed=true] { background: var(--soft); color: var(--accent); border-color: var(--accent); }
 #session-content { max-height: 40vh; overflow: auto; }
+
+/* 侧栏只滚动目的地列表。任务反馈在短窗口中仍可直接访问。 */
+@media (min-width: 621px) {
+  aside nav { flex: 1; overflow-y: auto; min-height: 0; padding: 4px; margin: 0 -4px 10px; }
+  aside .local { border-top: 1px solid var(--line); padding-top: 10px; }
+  aside nav .caption:first-child { margin-top: 14px; }
+}
+#quick-open, #activity { width: 100%; justify-content: flex-start; gap: 7px; padding: 8px 10px; }
+#quick-open { background: var(--bg); color: var(--muted); }
+#quick-open:hover { color: var(--accent); border-color: var(--accent); }
+#quick-key { margin-left: auto; font: 11px/1.4 system-ui,sans-serif; color: var(--muted); }
+#activity { margin-top: 8px; font-weight: 600; background: var(--soft); color: var(--accent); border-color: transparent; }
+#activity::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+#home-actions:has(#home-continue:not([hidden])) #home-open { color: var(--text); background: var(--bg); border: 1px solid var(--line); }
+#home-next { margin-top: 8px; }
+#home-next:empty { display: none; }
+#quick-dialog { width: min(540px,90vw); max-width: none; max-height: 85vh; padding: 0; box-shadow: 0 24px 80px #0003; }
+#quick-dialog::backdrop { background: #0b162970; }
+.quick-bar, .quick-foot, #quick-options [role=option] { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.quick-bar { padding: 14px 18px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.quick-bar:focus-within { color: var(--accent); border-color: var(--accent); }
+#quick-query { flex: 1; min-width: 0; padding: 6px 0; font-size: 16px; background: transparent; border: none; color: var(--text); cursor: text; outline: none; }
+#quick-query::placeholder { color: var(--muted); }
+#quick-close { font-size: 12px; padding: 4px 8px; }
+#quick-options { max-height: min(390px,50vh); overflow: auto; padding: 7px; }
+#quick-options:empty { display: none; }
+#quick-options [role=option] { padding: 10px 12px; border-radius: 8px; cursor: pointer; }
+#quick-options [role=option]:hover { background: var(--track); }
+#quick-options [aria-selected=true] { background: var(--soft); color: var(--accent); font-weight: 600; }
+#quick-options span, .quick-foot { color: var(--muted); font-size: 12px; font-weight: 400; }
+#quick-dialog #quick-empty { margin: 0; padding: 26px 18px; color: var(--muted); }
+.quick-foot { border-top: 1px solid var(--line); background: var(--nav); padding: 10px 18px; }

@@ -6,6 +6,7 @@
  */
 function initializePipeline(bridge, published) {
   const canvas = initializeRunCanvas()
+  const activity = initializeActivity('pipeline', '流水线')
   const recovery = document.querySelector('#pipe-resume')
   const target = document.querySelector('#resume-target')
   const keep = document.querySelector('#resume-keep')
@@ -252,7 +253,16 @@ function initializePipeline(bridge, published) {
       if (view !== session) return
       const same = view.data?.run === data.run && view.data.stage === data.stage
       const selected = same ? data.names.indexOf(view.data.names[view.index]) : -1
+      // 仅跨页返回同一份已核对的材料时恢复手工输入，旧版本的勾选绝不能用于新任务。
+      const returning = !event && same && view.data.version === data.version && view.data.revision === data.revision
+      const draft = returning && {note:note.value, cause:cause.value,
+        checked:new Set([...tasks.querySelectorAll(':checked')].map(input => input.value))}
       show(data, selected >= 0 ? selected : undefined)
+      if (draft) {
+        note.value = draft.note
+        cause.value = draft.cause
+        for (const input of tasks.querySelectorAll('input')) input.checked = draft.checked.has(input.value)
+      }
       if (writing) {
         document.querySelector('#refresh-flow').click()
         if (change) published(data.names[change.index])
@@ -333,7 +343,8 @@ function initializePipeline(bridge, published) {
     view.attempt = attempt
     /** 仅使用本次运行编号，防止迟到的取消命令终止下一轮。 */
     onStarted.onmessage = function started(id) {
-      if (view.attempt !== attempt) return
+      if (session !== view || view.attempt !== attempt || attempt.id != null) return
+      activity.show('执行中')
       attempt.id = id
       stop.disabled = stop.hidden = false
       status.textContent = '执行中，可在下方查看节点进度和命令输出。取消将停止本次全部任务。'
@@ -372,6 +383,7 @@ function initializePipeline(bridge, published) {
       log.scrollTop = log.scrollHeight
     }
     lock(true)
+    activity.show('等待授权')
     log.hidden = false
     log.textContent = ''
     status.textContent = '请核对本次执行授权。'
@@ -396,6 +408,7 @@ function initializePipeline(bridge, published) {
         } catch { status.textContent += ' 请刷新。' }
       }
     } finally {
+      activity.clear()
       canvas.finish()
       view.attempt = null
       lock(false)
@@ -409,9 +422,14 @@ function initializePipeline(bridge, published) {
     if (request?.id == null) return
     stop.disabled = true
     try {
+      activity.show('正在取消')
       await bridge('cancel_pipeline', {id: request.id})
     } catch {
-      if (session?.attempt === request) stop.disabled = false
+      if (session?.attempt === request) {
+        activity.show('取消失败')
+        status.textContent = '取消失败，可重试。'
+        stop.disabled = false
+      }
     }
   }
 

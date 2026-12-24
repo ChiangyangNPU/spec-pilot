@@ -8,6 +8,8 @@ function initializeCenter(bridge, openTrace) {
   const panel = document.querySelector('#center-panel')
   const hint = document.querySelector('#center-status')
   const home = document.querySelector('#home-flow')
+  const resume = document.querySelector('#home-continue')
+  const homeNext = document.querySelector('#home-next')
   const start = document.querySelector('#new-flow')
   const toggle = document.querySelector('#toggle-flow')
   const stop = document.querySelector('#stop-flow')
@@ -25,6 +27,23 @@ function initializeCenter(bridge, openTrace) {
   /** 按服务端状态生成可复用的运行摘要，缺失时引导首次创建。 */
   function describe(flow) {
     return flow ? '运行 #' + flow.run + ' · ' + stages[flow.stage] + ' · ' + labels[flow.status] + ' · ' + policies[flow.strategy] + ' · 流程 v' + (flow.recipe?.version ?? 0) : '尚未创建研发运行'
+  }
+
+  /** 根据快照选择下一页。只设置跳转目标，不替用户恢复运行、请求审批或执行命令。 */
+  function suggest(flow) {
+    const destinations = {
+      Requirements:['editor','继续编辑需求'],
+      Design:['pipeline','准备设计与用例'],
+      Implementation:['pipeline','核对代码与任务'],
+      Test:Object.keys(flow?.proof?.results ?? {}).length ? ['review','查看验收材料'] : ['pipeline','核对测试范围']
+    }
+    const [page,label] = flow?.status === 'Active' ? destinations[flow.stage] :
+      flow?.status === 'Delivered' ? ['center','查看交付记录'] : ['center','前往运行中心']
+    resume.textContent = label+' →'
+    resume.dataset.page = page
+    resume.dataset.panel = flow?.status === 'Delivered' ? 'flow-history' : ''
+    resume.hidden = false
+    homeNext.textContent = document.querySelector('#flow-next').textContent
   }
 
   /** 渲染当前状态并追加历史，加载更早事件不能替换当前可操作版本。 */
@@ -53,6 +72,7 @@ function initializeCenter(bridge, openTrace) {
           Implementation: '在研发流水线核对代码与任务，执行编译和测试。',
           Test: '核对执行范围和报告，完成测试后进入阶段审批验收。'
         }[flow.stage]
+      suggest(flow)
       for (const node of document.querySelectorAll('#stage-line li')) {
         if (active && node.textContent === stages[flow.stage]) node.setAttribute('aria-current', 'step')
         else node.removeAttribute('aria-current')
@@ -136,6 +156,8 @@ function initializeCenter(bridge, openTrace) {
     } catch (error) {
       if (session !== view) return
       start.hidden = toggle.hidden = stop.hidden = more.hidden = true
+      resume.hidden = true
+      homeNext.textContent = ''
       home.textContent = hint.textContent = typeof error === 'string' ? error : '运行记录暂不可用，请刷新。'
     } finally {
       view.busy = false
@@ -153,6 +175,8 @@ function initializeCenter(bridge, openTrace) {
     panel.hidden = !session
     document.querySelector('#center-empty').hidden = !!session
     for (const node of document.querySelectorAll('#home [aria-current]')) node.removeAttribute('aria-current')
+    resume.hidden = true
+    homeNext.textContent = ''
     home.textContent = session ? '正在读取运行…' : ''
     document.querySelector('#flow-title').textContent = document.querySelector('#flow-next').textContent = ''
     events.replaceChildren()

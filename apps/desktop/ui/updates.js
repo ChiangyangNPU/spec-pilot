@@ -106,6 +106,7 @@ async function initializeUpdates(preferences) {
     busy = locked
     button.disabled = installButton.disabled = auto.disabled = locked
     link.closest('nav').inert = locked
+    document.querySelector('#shortcuts').inert = locked
   }
 
   /**

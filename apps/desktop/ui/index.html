@@ -31,6 +31,7 @@
   <script src="trace.js" defer></script>
   <script src="git.js" defer></script>
   <script src="project.js" defer></script>
+  <script src="navigation.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
 <!-- 偏好恢复完成后再启用输入，避免旧值覆盖用户操作。 -->
@@ -38,6 +39,12 @@
   <aside>
     <div class="brand"><img src="mark.svg" alt="">SpecPilot</div>
     <span id="context">尚未打开项目</span>
+    <div id="shortcuts">
+      <button type="button" id="quick-open" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>快速前往<kbd id="quick-key">Ctrl K</kbd>
+      </button>
+      <div aria-live="polite"><button type="button" id="activity" data-page="" hidden></button></div>
+    </div>
     <nav aria-label="工作台">
       <div class="caption">项目</div>
       <a href="#home"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3Z"/></svg>项目首页</a>
@@ -60,7 +67,7 @@
   </aside>
   <main>
     <header>
-      <h1 id="heading">项目首页</h1>
+      <h1 id="heading" tabindex="-1">项目首页</h1>
       <span id="saving" role="status"></span>
       <select id="quick-mode" aria-label="快速切换主题"><option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option></select>
       <button hidden id="reset" type="button"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 2 8"/></svg>恢复默认</button>
@@ -71,7 +78,10 @@
         <small>本机工作区</small>
         <h2 id="home-name"></h2>
         <p id="home-path"></p>
-        <button type="button" class="primary" id="home-open">打开项目</button>
+        <div id="home-actions" class="tools">
+          <button type="button" class="primary" id="home-continue" data-page="center" hidden></button>
+          <button type="button" class="primary" id="home-open">打开项目</button>
+        </div>
         <svg aria-hidden="true" viewBox="0 0 240 200">
           <path d="M-8 173C65 200 131 82 54 101S86 211 164 75" stroke-dasharray="5 6"/>
           <path d="M97 47 220 19 173 135 153 82Z" fill="var(--bg)" stroke-width="3"/>
@@ -121,7 +131,7 @@
           <button type="button" class="jump" data-page="project">查看项目预检 →</button>
         </div>
         <div>
-          <div id="home-current" class="panel" hidden><h2>研发运行</h2><p id="home-flow"></p><button type="button" class="jump" data-page="center">进入运行中心 →</button></div>
+          <div id="home-current" class="panel" hidden><h2>研发运行</h2><p id="home-flow"></p><p id="home-next"></p><button type="button" class="jump" data-page="center">进入运行中心 →</button></div>
           <div class="panel"><h2>开发环境</h2><p>检查 Git、构建工具和 Agent CLI 的可用性。</p><button type="button" class="jump" data-page="environment">检查环境 →</button></div>
           <div class="panel"><h2>运行策略</h2><p>选择阶段间的推进方式。需求确认与最终验收始终由你决定。</p><button type="button" class="jump" data-page="strategy">设置默认策略 →</button></div>
         </div>
@@ -220,7 +230,7 @@
           <div id="logs-list"></div>
           <button id="logs-more" hidden>加载更多日志</button>
         </details>
-        <div class="panel"><h2>运行时间线</h2>
+        <div class="panel" id="flow-history" tabindex="-1"><h2>运行时间线</h2>
           <p>按事件倒序排列。可从创建时回放，或展开事件定位到当时的状态。</p>
           <section id="replay" hidden aria-label="只读回放" tabindex="-1">
             <div class="tools"><strong id="replay-title"></strong><button id="replay-close">关闭回放</button></div>
@@ -375,7 +385,7 @@
         </div>
         <p>评审使用独立上下文，可能使用同一账号。只有作者候选可载入编辑器，仍需人工核对。</p>
       </div>
-      <div class="panel"><h2>实时输出</h2><p id="agent-status" role="status">等待提交任务</p>
+      <div class="panel"><h2>实时输出</h2><p id="agent-status" tabindex="-1" role="status">等待提交任务</p>
         <pre id="agent-output" tabindex="0" role="log" aria-label="Agent 输出"></pre>
         <p>回复仅保留在本窗口。切换运行或项目时清除。</p>
       </div>
@@ -419,7 +429,7 @@
         <button type="button" class="jump" data-page="review">阶段审批 →</button>
       </div>
       <p id="pipe-route"></p>
-      <p id="pipe-status" role="status">打开项目并创建运行后，可使用 Rust CLI 模板。</p>
+      <p id="pipe-status" tabindex="-1" role="status">打开项目并创建运行后，可使用 Rust CLI 模板。</p>
       <div id="pipe-resume" class="panel" hidden>
         <div class="tools">
           <b>断点恢复</b>
@@ -629,6 +639,16 @@
       </div>
     </section>
   </main>
+  <dialog id="quick-dialog" aria-label="快速前往">
+    <div class="quick-bar">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+      <input id="quick-query" role="combobox" aria-controls="quick-options" aria-expanded="true" aria-autocomplete="list" aria-label="查找页面或面板" placeholder="搜索页面或面板…" autocomplete="off" spellcheck="false" autofocus>
+      <button type="button" id="quick-close" aria-label="关闭快速前往">Esc</button>
+    </div>
+    <div id="quick-options" role="listbox" aria-label="可前往的位置"></div>
+    <p id="quick-empty" role="status" hidden>没有匹配的页面。试试“运行”或“主题”。</p>
+    <div class="quick-foot"><span>↑ ↓ 选择　↵ 前往</span><span id="quick-count"></span></div>
+  </dialog>
   <dialog id="decision" aria-labelledby="decision-title">
     <h2 id="decision-title">确认操作</h2><p id="decision-text"></p>
     <section id="changes" hidden>

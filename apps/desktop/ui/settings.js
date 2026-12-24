@@ -204,7 +204,7 @@ function resetSection() {
 function handleShortcut(event) {
   if ((event.metaKey || event.ctrlKey) && event.key === ',') {
     event.preventDefault()
-    if (navigationLocked()) return
+    if (navigationLocked() || document.querySelector('dialog[open]') || event.isComposing) return
     location.hash = 'appearance'
     navigation.querySelector('[href="#appearance"]').focus()
   }
@@ -224,16 +224,12 @@ async function initialize() {
     form.elements.mode.value = quickMode.value
     changePreference({target: form.querySelector('[name=mode]:checked')})
   }
-  /** 业务页快捷入口共用地址导航和安装锁。 */
-  function jump(event) {
-    if (!navigationLocked()) location.hash = event.currentTarget.dataset.page
-  }
-  for (const button of document.querySelectorAll('[data-page]')) button.addEventListener('click', jump)
   quickMode.addEventListener('change', switchMode)
   form.addEventListener('change', changePreference)
   reset.addEventListener('click', resetSection)
   window.addEventListener('hashchange', showSection)
   window.addEventListener('keydown', handleShortcut)
+  initializeNavigator(links, navigationLocked)
   document.body.inert = false
   preferences.dark.addEventListener('change', systemAppearanceChanged)
   syncWindow(true)

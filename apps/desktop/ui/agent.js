@@ -31,6 +31,7 @@ function initializeAgent(bridge, refresh) {
   let current
   let active
   const history = initializeSessions(bridge, capture, restore)
+  const activity = initializeActivity('agent', 'Agent')
 
   /** 选择明确的原任务或当前输入，草稿不隐式保存已勾选引用。 */
   function capture(completed) {
@@ -110,6 +111,7 @@ function initializeAgent(bridge, refresh) {
       if (active !== request || request.id !== null) return
       request.id = id
       stop.hidden = stop.disabled = false
+      activity.show('执行中')
       status.textContent = '任务执行中…'
     }
     /** 只追加当前任务可见文本，保留用户向上翻阅时的位置。 */
@@ -120,6 +122,7 @@ function initializeAgent(bridge, refresh) {
       if (follow) output.scrollTop = output.scrollHeight
     }
     lock(true)
+    activity.show('等待授权')
     output.dataset.completed = 'false'
     output.replaceChildren()
     status.textContent = '请在系统窗口核对发送内容。'
@@ -148,6 +151,7 @@ function initializeAgent(bridge, refresh) {
       if (active === request) status.textContent = typeof error === 'string' ? error : '任务中断，请检查运行时间线。'
     } finally {
       if (active === request) {
+        activity.clear()
         active = null
         lock(false)
         schedule.disabled = send.disabled = peer.disabled = revise.disabled = true
@@ -161,12 +165,14 @@ function initializeAgent(bridge, refresh) {
     const request = active
     if (request?.id == null || stop.disabled) return
     stop.disabled = true
+    activity.show('正在取消')
     status.textContent = '正在等待任务停止…'
     try {
       await bridge('cancel_codex', {id: request.id})
     } catch {
       if (active === request) {
         stop.disabled = false
+        activity.show('取消失败')
         status.textContent = '取消失败，可重试。'
       }
     }
