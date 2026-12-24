@@ -13,6 +13,7 @@ function initializeProject(invoke) {
   if (!invoke) return
   const open = document.querySelector('#home-open')
   const hint = document.querySelector('#home-status')
+  const refreshRecents = initializeRecents(invoke, choose)
   open.addEventListener('click', choose)
   let selected
   /** 发布成功后只更新已知的阶段文件条目，其他清单保持上次预检结果。 */
@@ -116,19 +117,24 @@ function initializeProject(invoke) {
    * 一次只打开一个系统选择器。取消保留上次结果，失败清除旧状态并允许重试。
    * @returns {Promise<void>} 对话框和本次预检均已结束。
    */
-  async function choose() {
+  async function choose(event) {
+    const recent = typeof event === 'number' ? event : null
     if (button.disabled || !(await recipe.discard()) || !(await editor.discard()) || !(await pipeline.discard()) || !(await knowledge.discard())) return
     open.disabled = button.disabled = remove.disabled = true
     hint.textContent = '正在等待选择…'
     const previous = status.textContent
     status.textContent = '正在等待目录选择或读取项目清单…'
     try {
-      const snapshot = await invoke('choose_project')
+      const snapshot = recent == null ? await invoke('choose_project') : await invoke('choose_project', {recent})
       hint.textContent = ''
-      if (snapshot) render(snapshot)
+      if (snapshot) {
+        render(snapshot)
+        if (snapshot.remembered === false) hint.textContent = '已打开，最近项目记录未能写入。'
+        refreshRecents()
+      }
       else status.textContent = previous
     } catch (error) {
-      clear()
+      if (recent == null) clear()
       hint.textContent = status.textContent = typeof error === 'string' ? error : '无法完成预检，请重新选择目录。'
     } finally {
       open.disabled = button.disabled = remove.disabled = false

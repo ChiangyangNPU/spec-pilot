@@ -1,0 +1,317 @@
+//! 只在用户显式选择时保存任务或已完成交接。历史读取不产生模型请求、审批或执行证据。
+use crate::{collaboration::Assignment, manuscript::digest, project::ProjectStore};
+use serde::{Deserialize, Serialize};
+use specpilot_core::flow::{Flow, Life};
+use specpilot_executor::Provider;
+
+/// 选择保存的内容，不包含已解析的知识原文。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    /// 与交接摘要一起核对，独立于模型提示中的字段。
+    provider: Provider,
+    /// 原任务的编辑器目标，仅作为页面匹配条件。
+    target: String,
+    /// 输入草稿或完整的作者交接。
+    job: Assignment,
+}
+
+/// 只允许保存新副本、选择历史或删除指定副本。
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum Request {
+    /// 新增，不覆盖历史。
+    Save {
+        /// 用户看到的最新研发事件。
+        expected: i64,
+        /// 完整保存范围。
+        context: Box<Context>,
+    },
+    /// 查看一份副本，实时计算可恢复性。
+    Read {
+        /// 项目内唯一副本号。
+        id: i64,
+    },
+    /// 删除本地副本，不改变审计事件。
+    Remove {
+        /// 未复用的副本号。
+        id: i64,
+    },
+}
+
+/// 列表仅展示时间、运行编号和标题。
+#[derive(Serialize)]
+pub struct Summary {
+    /// 选择用序号。
+    id: i64,
+    /// 所属运行。
+    run: i64,
+    /// 保存时刻，Unix 秒。
+    at: i64,
+    /// 用户已保存的原任务前 36 字符。
+    title: String,
+}
+
+/// 用户选中后才读取正文。旧候选可查阅，但不能作为新交接。
+#[derive(Serialize)]
+pub struct Preview {
+    /// 记录原文，不含凭证和已展开知识。
+    context: Context,
+    /// 当前运行可否接续已完成候选。
+    resume: bool,
+    /// 只有同一活动阶段允许保留目标。
+    same: bool,
+}
+
+/// 一次项目级查询结果，不隐式读取其他记录正文。
+#[derive(Serialize)]
+pub struct History {
+    /// 最近保存排在前面。
+    items: Vec<Summary>,
+    /// 最近三十次派发的开始事件，只有时间、事件号和宿主标签。
+    events: Vec<(i64, i64, String)>,
+    /// 选中时返回。
+    preview: Option<Preview>,
+}
+
+impl Context {
+    /// 检验正文上限和交接资格。用完即清除展开的知识，防止二次序列化落盘。
+    ///
+    /// # Errors
+    /// 非法输入、过期凭据或失效引用不能作为完整候选恢复。
+    fn validate(&mut self, store: &ProjectStore, flow: &Flow) -> Result<(), String> {
+        let job = &mut self.job;
+        job.provider = self.provider;
+        if self.target.len() > 1024
+            || self.target.chars().any(char::is_control)
+            || job.task.trim().is_empty()
+            || job.task.len() > 8192
+            || job.task.contains('\0')
+            || job.candidate.is_none() && (job.feedback.is_some() || !job.references.is_empty())
+            || [job.candidate.as_ref(), job.feedback.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|s| s.trim().is_empty() || s.len() > 65536 || s.contains('\0'))
+        {
+            return Err("任务、目标或候选无效，草稿不保存引用。".into());
+        }
+        let result = store
+            .resolve_knowledge(job)
+            .and_then(|_| job.validate(flow));
+        job.knowledge.clear();
+        result
+    }
+}
+
+impl ProjectStore {
+    /// 项目独占锁内保存或读取会话。展示与后续实际派发分别核对资格。
+    ///
+    /// # Errors
+    /// 拒绝过期运行、损坏内容、超量保存或不存在的记录，保留当前编辑。
+    pub fn sessions(&mut self, request: Option<Request>) -> Result<History, String> {
+        let (version, flow) = self.head().map_err(|_| "无法读取运行信息。")?;
+        let active = flow
+            .as_ref()
+            .filter(|f| f.status == Life::Active && f.pending.is_empty());
+        let mut preview = None;
+        let error = "无法读取或修改会话记录。";
+        match request {
+            None => {}
+            Some(Request::Save {
+                expected,
+                mut context,
+            }) => {
+                let flow = active
+                    .filter(|_| expected == version)
+                    .ok_or("请先刷新或恢复当前运行。")?;
+                context.validate(self, flow)?;
+                let title = context.job.task.trim().chars().take(36).collect::<String>();
+                let body = serde_json::to_string(&(flow.run, flow.stage, flow.knowledge, context))
+                    .map_err(|_| error)?;
+                let inserted = self
+                    .db
+                    .execute(
+                        "INSERT INTO sessions(run,at,title,body,checksum)
+                     SELECT ?,unixepoch(),?,?,? WHERE (SELECT count(*) FROM sessions)<100",
+                        rusqlite::params![flow.run, title, body, digest(&body)],
+                    )
+                    .map_err(|_| error)?;
+                if inserted != 1 {
+                    return Err("已有 100 条记录，请先移除不再需要的副本。".into());
+                }
+            }
+            Some(Request::Read { id }) => {
+                let (body, checksum): (String, String) = self
+                    .db
+                    .query_row("SELECT body,checksum FROM sessions WHERE id=?", [id], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })
+                    .map_err(|_| error)?;
+                if digest(&body) != checksum {
+                    return Err("记录校验失败。".into());
+                }
+                let (run, stage, knowledge, mut context): (
+                    i64,
+                    specpilot_core::Stage,
+                    i64,
+                    Context,
+                ) = serde_json::from_str(&body).map_err(|_| error)?;
+                let matched = active.filter(|f| f.run == run && f.stage == stage);
+                let same = matched.is_some();
+                let resume = context.job.candidate.is_some()
+                    && matched.is_some_and(|f| {
+                        f.knowledge == knowledge && context.validate(self, f).is_ok()
+                    });
+                preview = Some(Preview {
+                    context,
+                    resume,
+                    same,
+                });
+            }
+            Some(Request::Remove { id }) => {
+                let removed = self
+                    .db
+                    .execute("DELETE FROM sessions WHERE id=?", [id])
+                    .map_err(|_| error)?;
+                if removed != 1 {
+                    return Err("会话已移除，请刷新。".into());
+                }
+            }
+        }
+        let items = self
+            .db
+            .prepare("SELECT id,run,at,title FROM sessions ORDER BY id DESC LIMIT 100")
+            .map_err(|_| error)?
+            .query_map([], |r| {
+                Ok(Summary {
+                    id: r.get(0)?,
+                    run: r.get(1)?,
+                    at: r.get(2)?,
+                    title: r.get(3)?,
+                })
+            })
+            .map_err(|_| error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| error)?;
+        let events = self
+            .db
+            .prepare(
+                "SELECT seq,at_ms,detail FROM workflow WHERE detail LIKE '% · 开始'
+             AND json_extract(state,'$.pending')!='' AND json_extract(state,'$.pending')!='Rust CLI'
+             ORDER BY seq DESC LIMIT 30",
+            )
+            .map_err(|_| error)?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|_| error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| error)?;
+        Ok(History {
+            items,
+            events,
+            preview,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{operation::Ticket, workflow::Request as ControlRequest};
+    use specpilot_core::{flow::Control, Strategy};
+
+    /// 本地模拟回复不会执行模型，完整交接重启后可接续。换任务后只能取回原输入。
+    #[test]
+    fn restore_and_expire() {
+        let base = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let open = || ProjectStore::open(base.path(), project.path()).unwrap();
+        let mut db = open();
+        db.workflow(
+            Some(ControlRequest {
+                command: "new".into(),
+                control: Control::Create(Strategy::Automatic),
+                expected: 0,
+            }),
+            None,
+        )
+        .unwrap();
+        let mut job: Assignment = serde_json::from_value(
+            serde_json::json!({"provider":"Claude","role":"Developer","task":"实现示例"}),
+        )
+        .unwrap();
+        db.operation(
+            Ticket {
+                command: "job".into(),
+                expected: 1,
+            },
+            &job.label(),
+            |f| {
+                job.settle(f, "候选")?;
+                Ok("完成".into())
+            },
+        )
+        .unwrap();
+        let history = db.sessions(None).unwrap();
+        assert_eq!(history.events.len(), 1);
+        assert!(history.items.is_empty());
+        job.candidate = Some("候选".into());
+        let context = Box::new(Context {
+            provider: Provider::Claude,
+            target: "src/main.rs".into(),
+            job,
+        });
+        let id = db
+            .sessions(Some(Request::Save {
+                expected: 3,
+                context,
+            }))
+            .unwrap()
+            .items[0]
+            .id;
+        drop(db);
+        let mut db = open();
+        let entry = db
+            .sessions(Some(Request::Read { id }))
+            .unwrap()
+            .preview
+            .unwrap();
+        assert!(entry.resume && entry.same);
+        assert_eq!(entry.context.provider, Provider::Claude);
+        assert_eq!(db.head().unwrap().0, 3);
+        assert!(ProjectStore::open(base.path(), base.path())
+            .unwrap()
+            .sessions(Some(Request::Read { id }))
+            .is_err());
+        db.operation(
+            Ticket {
+                command: "next".into(),
+                expected: 3,
+            },
+            "测试",
+            |flow| {
+                flow.handoff = None;
+                Ok("已更换".into())
+            },
+        )
+        .unwrap();
+        let old = db
+            .sessions(Some(Request::Read { id }))
+            .unwrap()
+            .preview
+            .unwrap();
+        assert!(!old.resume);
+        assert!(db
+            .sessions(Some(Request::Save {
+                expected: 5,
+                context: Box::new(old.context)
+            }))
+            .is_err());
+        db.db.execute("UPDATE sessions SET body='bad'", []).unwrap();
+        assert!(db.sessions(Some(Request::Read { id })).is_err());
+        assert!(db
+            .sessions(Some(Request::Remove { id }))
+            .unwrap()
+            .items
+            .is_empty());
+    }
+}

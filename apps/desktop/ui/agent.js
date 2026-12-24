@@ -30,6 +30,29 @@ function initializeAgent(bridge, refresh) {
   let last
   let current
   let active
+  const history = initializeSessions(bridge, capture, restore)
+
+  /** 选择明确的原任务或当前输入，草稿不隐式保存已勾选引用。 */
+  function capture(completed) {
+    const data = completed ? last : {role:role.value, task:prompt.value, target:prompt.dataset.target, references:[]}
+    if (!data?.task.trim()) return null
+    const {task, candidate, feedback, references} = data
+    return {provider:provider.value, target:data.target ?? '', job:{role:data.role,task,candidate:candidate ?? null,feedback:feedback ?? null,references}}
+  }
+
+  /** 用户确认后只恢复可编辑材料。清空或恢复绝不发送请求。 */
+  function restore(preview) {
+    const context = preview?.context
+    const job = context?.job
+    library.reset()
+    provider.value = context?.provider ?? 'Codex'
+    provider.dispatchEvent(new Event('change'))
+    role.value = job?.role ?? 'General'
+    prompt.value = job?.task ?? ''
+    prompt.dataset.target = preview?.same ? context.target : ''
+    if (preview?.resume) present({...job, target:context.target, references:job.references ?? [], author:role.selectedOptions[0].textContent})
+    status.textContent = !job ? '当前上下文已清空。' : preview.resume ? '已恢复交接，下一轮仍需授权。' : '仅恢复原任务，请核对输入和引用后起草。'
+  }
 
   /**
    * 把作者结果和评审意见分别投影到纯文本区，空值清除上个阶段的交接。
@@ -37,6 +60,7 @@ function initializeAgent(bridge, refresh) {
    */
   function present(next) {
     last = next
+    document.querySelector('#session-save').disabled = !next
     handoff.hidden = !next
     draft.textContent = next?.candidate ?? ''
     draft.dataset.target = next?.target ?? ''
@@ -54,6 +78,7 @@ function initializeAgent(bridge, refresh) {
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#pipeline').inert = busy
     document.querySelector('#agent-library').inert = busy
+    history.lock(busy)
     prompt.disabled = provider.disabled = role.disabled = busy
     peer.disabled = revise.disabled = busy || current?.flow?.status !== 'Active'
     schedule.disabled = send.disabled = busy || current?.flow?.status !== 'Active'
@@ -163,6 +188,7 @@ function initializeAgent(bridge, refresh) {
     }
     if (current?.flow?.knowledge !== flow?.knowledge) present(null)
     current = {selection, flow, version: snapshot?.version}
+    history.select(current)
     schedule.disabled = send.disabled = peer.disabled = revise.disabled = !!active || flow?.status !== 'Active'
     title.textContent = flow?.status === 'Active' ? '当前运行 #' + flow.run : '请在运行中心创建或恢复运行。'
   }

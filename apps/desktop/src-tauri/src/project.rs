@@ -1,6 +1,7 @@
 //! 项目路径只来自系统选择器。后续命令携带本次选择编号，不能用显示路径重新授权。
 use serde::{Deserialize, Serialize};
 use specpilot_storage::project::{Node, ProjectStore, ResultKind, Snapshot};
+use specpilot_storage::recent::Recent;
 use specpilot_workspace::{inspect, ProjectReport};
 use std::{
     path::{Path, PathBuf},
@@ -10,13 +11,15 @@ use std::{
     },
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 /// 一次选择的界面投影。
 #[derive(Serialize)]
 pub(crate) struct Selection {
     /// 窗口代次，后续命令只认当前值。
     selection: u32,
+    /// 最近项目记账失败不应阻塞本次手动选择。
+    remembered: bool,
     /// 预检数据，界面展示路径仅供阅读。
     #[serde(flatten)]
     report: ProjectReport,
@@ -36,29 +39,63 @@ pub(crate) struct ProjectState {
 /// # Errors
 /// 拒绝特殊目录、失效路径与后台中断。
 #[tauri::command]
-pub(crate) async fn choose_project(window: WebviewWindow) -> Result<Option<Selection>, String> {
+pub(crate) async fn choose_project(
+    window: WebviewWindow,
+    recent: Option<i64>,
+) -> Result<Option<Selection>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let selected = window
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_title("选择项目根目录")
-            .blocking_pick_folder();
-        let Some(folder) = selected else {
-            return Ok(None);
+        let base = window.app_handle().path().app_local_data_dir().ok();
+        let root = if let Some(id) = recent {
+            let base = base.as_deref().ok_or("无法读取最近项目。")?;
+            let entry = Recent::list(base, None, None)
+                .map_err(|_| "最近项目不可用。")?
+                .into_iter()
+                .find(|r| r.id == id)
+                .ok_or("记录已变化，请刷新。")?;
+            if !window
+                .dialog()
+                .message(format!("重新打开此目录并读取项目清单？\n{}", entry.path))
+                .parent(&window)
+                .title("确认重新打开")
+                .buttons(MessageDialogButtons::OkCancel)
+                .blocking_show()
+            {
+                return Ok(None);
+            }
+            entry
+                .resolve(base)
+                .map_err(|_| "目录已变化或失效，请通过选择器重新打开。")?
+        } else {
+            let selected = window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("选择项目根目录")
+                .blocking_pick_folder();
+            let Some(folder) = selected else {
+                return Ok(None);
+            };
+            folder.into_path().map_err(|_| "请选择本机目录。")?
         };
         let state = window.state::<ProjectState>();
         let mut current = state
             .current
             .try_lock()
             .map_err(|_| "项目正在操作，请稍后重试。")?;
-        *current = None;
-        let root = folder.into_path().map_err(|_| "请选择本机目录。")?;
         let report =
             inspect(&root).map_err(|_| "无法读取该项目，请检查目录类型和访问权限后重新选择。")?;
         let selection = state.next.fetch_add(1, Ordering::Relaxed);
-        *current = Some((selection, root.canonicalize().map_err(|_| "目录已变化。")?));
-        Ok(Some(Selection { selection, report }))
+        let canonical = root.canonicalize().map_err(|_| "目录已变化。")?;
+        if recent.is_some() && canonical != root {
+            return Err("目录已变化，请重新选择。".into());
+        }
+        let remembered = base.is_some_and(|dir| Recent::list(&dir, Some(&canonical), None).is_ok());
+        *current = Some((selection, canonical));
+        Ok(Some(Selection {
+            selection,
+            report,
+            remembered,
+        }))
     })
     .await
     .map_err(|_| "项目预检未完成，请重新选择。".to_string())?
@@ -348,4 +385,37 @@ fn project_error(error: specpilot_storage::StoreError) -> String {
         }
         _ => "项目记录被占用、不可用或版本不兼容，请刷新。".into(),
     }
+}
+
+/// 读取或移除应用级最近项目。移除不会访问记录中的目录。
+///
+/// # Errors
+/// 未知数据库格式、并发移除和后台错误均提示刷新。
+#[tauri::command]
+pub(crate) async fn recent_projects(
+    app: AppHandle,
+    remove: Option<i64>,
+) -> Result<Vec<Recent>, String> {
+    let base = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "无法定位最近项目。")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Recent::list(&base, None, remove).map_err(|_| "最近项目不可用，请重新检查。".into())
+    })
+    .await
+    .map_err(|_| "最近项目读取中断。")?
+}
+
+/// 只在当前代次的项目库处理主动保存和历史读取，不自动建立 CLI 会话。
+///
+/// # Errors
+/// 无效选择、过期任务和不完整交接需由用户重新核对。
+#[tauri::command]
+pub(crate) async fn sessions(
+    app: AppHandle,
+    selection: u32,
+    request: Option<specpilot_storage::sessions::Request>,
+) -> Result<specpilot_storage::sessions::History, String> {
+    with_project(app, selection, move |_, store| store.sessions(request)).await
 }

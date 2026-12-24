@@ -21,6 +21,7 @@
   <script src="approval.js" defer></script>
   <script src="changes.js" defer></script>
   <script src="knowledge.js" defer></script>
+  <script src="sessions.js" defer></script>
   <script src="agent.js" defer></script>
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
@@ -75,6 +76,12 @@
         </svg>
       </div>
       <p id="home-status" role="status"></p>
+      <details class="panel" id="recents" hidden>
+        <summary>最近项目</summary>
+        <p>本机仅记录最近十个项目路径。重新打开需确认，移除不会删除项目。</p>
+        <div id="recent-list"></div><p id="recent-status" role="status"></p>
+        <button id="recent-refresh">刷新列表</button>
+      </details>
       <details class="panel" id="git-panel" hidden>
         <summary>Git 工作区 · 分支、变更与提交</summary>
         <div class="tools"><button id="git-refresh">检查工作区</button><b id="git-head"></b></div>
@@ -253,6 +260,19 @@
         </div>
       </div>
       <p>连续调度最多发送三次请求，每次均须确认。中途停止后可以从已完成的候选手动接续。</p>
+      <details id="sessions" class="panel" hidden>
+        <summary>会话历史与上下文</summary>
+        <p>保存到本机项目库的副本为明文。输入草稿不包含知识引用，已完成交接包含候选、意见和引用编号。请勿保存凭据。</p>
+        <div class="tools"><button id="session-draft">保存当前输入</button><button id="session-save" disabled>保存已完成交接</button>
+          <button id="session-clear">清空当前上下文</button><button id="session-refresh">刷新历史</button></div>
+        <p id="session-status" role="status"></p>
+        <div id="session-list"></div>
+        <div id="session-preview" hidden>
+          <pre id="session-content"></pre>
+          <div class="tools"><button id="session-restore" class="primary">恢复任务</button><button id="session-remove">移除此副本</button></div>
+        </div>
+        <details><summary>最近派发记录 · 不保存模型正文</summary><ol id="session-events"></ol></details>
+      </details>
       <div id="handoff" hidden>
         <div class="tools"><h2 id="agent-author"></h2>
           <button type="button" id="agent-peer">发起独立评审</button>

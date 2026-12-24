@@ -200,6 +200,19 @@ function installDesktop(config = {}) {
         const seq = args.action ? 4 : 2
         return {version: seq, repairs: args.guidance ? [] : config.repairs, events: [{seq, run: 1, node: 'inventory', attempt: seq / 2, kind: args.action ? 'finished' : 'interrupted', at: 1, detail: '<b>记录</b>'}]}
       }
+      case 'recent_projects':
+        window.recent ??= config.recent ?? []
+        window.recent = window.recent.filter(item => item.id !== args.remove)
+        return structuredClone(window.recent)
+      case 'sessions': {
+        window.saves ??= []
+        const req = args.request
+        if (req?.kind === 'Save') window.saves.push(structuredClone(req.context))
+        if (req?.kind === 'Remove') window.saves[req.id-1] = null
+        const items = window.saves.map((e,i) => e && {id:i+1,title:e.job.task,run:1,at:2}).filter(Boolean)
+        const context = window.saves[req?.id-1]
+        return {items,events:[],preview:req?.kind === 'Read' ? {context,same:true,resume:!!context.job.candidate} : null}
+      }
       case 'choose_project':
         window.projects.push(args)
         if (window.projects.length === 2) return null
@@ -1237,4 +1250,56 @@ test('git review pins snapshot and requires explicit commit', async function git
   assert.equal(await page.isVisible('#git-body'),false)
   assert.match(await page.textContent('#git-status'),/已改变/)
   assert.deepEqual(await page.evaluate(() => window.gitCalls[2]),{selection:0,token:2,action:{Commit:'修复'}})
+})
+
+/** 最近记录不可作为路径参数。重开取消时保留上次项目，移除不影响活动选择。 */
+test('recent entries use native ids without path replay', async function recent(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject(),recent:[{id:8,path:'/demo/<b>工程'}]})
+  await page.click('#recents summary')
+  assert.equal(await page.locator('#recent-list b').count(),0)
+  await page.click('#recent-list button:first-child')
+  await page.waitForSelector('#home-current')
+  await page.click('#recent-list button:first-child')
+  assert.deepEqual(await page.evaluate(() => window.projects),[{recent:8},{recent:8}])
+  await page.click('#recent-list button:last-child')
+  assert.equal(await page.isVisible('#recents'),false)
+  assert.equal(await page.isVisible('#home-current'),true)
+})
+
+/** 保存必须由用户主动触发，恢复候选与输入不能重放模型调用或隐式带入新引用。 */
+test('local session restore is explicit and never dispatches', async function sessions(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#agent"]')
+  await page.selectOption('#agent-provider','Claude')
+  await page.fill('#agent-input','检查示例')
+  await page.click('#agent-send')
+  await page.waitForSelector('#agent-cancel')
+  assert.equal(await page.evaluate(() => document.querySelector('#sessions').inert), true)
+  await page.evaluate(() => window.codexDone({status:'Completed',body:'<img>候选'}))
+  await page.waitForSelector('#agent-peer:enabled')
+  await page.click('#sessions > summary')
+  await page.click('#session-save')
+  await page.waitForSelector('#session-list button')
+  await page.click('#session-clear')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.querySelector('#agent-input').value === '')
+  await page.click('#session-list button')
+  assert.equal(await page.locator('#session-content img').count(),0)
+  await page.evaluate(() => { window.assignment = null })
+  await page.click('#session-restore')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.querySelector('#agent-draft').textContent === '<img>候选')
+  assert.equal(await page.inputValue('#agent-provider'),'Claude')
+  assert.equal(await page.textContent('#agent-draft'),'<img>候选')
+  assert.equal(await page.inputValue('#agent-input'),'检查示例')
+  assert.equal(await page.evaluate(() => window.assignment),null)
+  await page.click('#session-remove')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#session-list button',{state:'detached'})
+  await page.click('#session-draft')
+  await page.click('#session-list button')
+  assert.equal(await page.textContent('#session-restore'),'仅恢复原任务')
 })

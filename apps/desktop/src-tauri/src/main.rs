@@ -50,6 +50,8 @@ fn main() {
             probe::cancel_probe,
             probe::probe_history,
             git::git_workspace,
+            project::recent_projects,
+            project::sessions,
             project::choose_project,
             project::project_runs,
             project::workflow,
