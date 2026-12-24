@@ -166,6 +166,11 @@ impl ProjectStore {
         if inserted != 1 {
             return Err(StoreError::Busy);
         }
+        // 只有本次已完成的变更集才能消除恢复义务。事件提交失败时仍可取回原文。
+        tx.execute(
+            "DELETE FROM publication WHERE command=? AND fingerprint=? AND expected=?",
+            params![command, fingerprint, expected],
+        )?;
         if let Some(files) = archive {
             tx.execute(
                 "INSERT INTO deliveries(event,files) VALUES(?,?)",
@@ -243,7 +248,7 @@ mod tests {
         let store = open();
         store
             .db
-            .execute_batch("DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
+            .execute_batch("DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
             .unwrap();
         drop(store);
         let mut store = open();

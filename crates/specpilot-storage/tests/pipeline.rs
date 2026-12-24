@@ -269,3 +269,43 @@ fn cargo_module_delivery() {
     assert!(delivered.contains("tests/smoke.rs"));
     assert!(delivered.contains(manifest));
 }
+
+/// 重复编号、越权和漂移均在首份写出前拒绝，成功发布只占一个事件并可验收归档。
+#[test]
+fn batch_delivery() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let p = store.pipeline(root).unwrap();
+    let ticket = || Ticket {
+        command: "batch".into(),
+        expected: p.version,
+    };
+    let files = |index| {
+        [7, index]
+            .into_iter()
+            .map(|i| Publication {
+                index: i,
+                revision: p.revision.clone(),
+                body: format!("{}\n", p.files[i]),
+            })
+            .collect()
+    };
+    for index in [7, 6, 1] {
+        assert!(store.publish_set(root, ticket(), files(index)).is_err());
+    }
+    publish(root, 5, &p.files[5], "外部编辑").unwrap();
+    assert!(store.publish_set(root, ticket(), files(8)).is_err());
+    assert_eq!(artifact(root, 7).unwrap(), p.files[7]);
+    publish(root, 5, "外部编辑", &p.files[5]).unwrap();
+    for _ in 0..2 {
+        store.publish_set(root, ticket(), files(8)).unwrap()
+    }
+    assert_eq!(store.head().unwrap().0, p.version + 1);
+    verify(root, &mut store, false).unwrap();
+    approve(root, &mut store);
+    let delivery = store.delivery(store.head().unwrap().0).unwrap();
+    for i in [7, 8] {
+        assert!(delivery.contains(&format!("{}\n", p.files[i])))
+    }
+}

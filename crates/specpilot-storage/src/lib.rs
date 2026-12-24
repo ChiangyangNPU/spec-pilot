@@ -3,6 +3,7 @@
 
 #![deny(missing_docs)]
 pub mod approval;
+mod changes;
 pub mod collaboration;
 pub mod manuscript;
 pub mod operation;
@@ -32,6 +33,8 @@ const VERSION: i32 = 1;
 pub enum StoreError {
     /// 其他操作或实例仍持有运行锁。
     Busy,
+    /// 待恢复的变更集遇到外部修改或损坏记录，禁止继续写入。
+    Recovery,
     /// 文件系统或数据库操作失败。
     Unavailable,
     /// 文件来源、协议版本或记录内容无法识别。

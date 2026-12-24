@@ -6,7 +6,7 @@
 #![deny(missing_docs)]
 mod documents;
 mod source;
-pub use documents::{artifact, documents, publish, publish_requirement, requirement};
+pub use documents::{artifact, documents, publish, publish_requirement, requirement, restore};
 pub use source::Source;
 pub use specpilot_contracts::{CaseResult, Documents, Evidence, TraceRow, FILES};
 

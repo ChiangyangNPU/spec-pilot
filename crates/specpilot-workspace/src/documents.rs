@@ -135,6 +135,53 @@ pub fn publish(root: &Path, index: usize, previous: &str, body: &str) -> io::Res
 /// # Errors
 /// 链接、目录失效、内容变化或写盘失败均退出。
 pub(super) fn replace(root: &Path, name: &str, previous: &str, body: &str) -> io::Result<()> {
+    if body.trim().is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    install(root, name, previous, body)
+}
+
+/// 仅在已核对的普通文件上恢复旧内容，首次创建时撤销新增文件。
+///
+/// # Errors
+/// 恢复目标不在固定白名单、正文不符或文件系统失败时保留现场。
+pub fn restore(
+    root: &Path,
+    source: &crate::Source,
+    index: usize,
+    current: &str,
+    original: &str,
+) -> io::Result<()> {
+    let name = if index < 8 {
+        artifact_name(index)?
+    } else {
+        source.package().map_err(|_| io::ErrorKind::InvalidData)?;
+        source
+            .entries()
+            .get(index - 8)
+            .copied()
+            .filter(|(name, _)| name.ends_with(".rs"))
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .0
+    };
+    if original.is_empty() {
+        if index > 8
+            || (index == 8 && !matches!(source, crate::Source::Single(_)))
+            || current.is_empty()
+            || read(root, name)? != current
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        return fs::remove_file(root.join(name));
+    }
+    install(root, name, current, original)
+}
+
+/// 复核旧值并同步临时文件。允许恢复历史上只有空白字符的原文。
+///
+/// # Errors
+/// 目标异常、正文超限、外部漂移或持久化失败时拒绝替换。
+fn install(root: &Path, name: &str, previous: &str, body: &str) -> io::Result<()> {
     use std::io::Write;
     // 已有模块从快照取名，不允许重建丢失的父目录。
     let baseline = || -> io::Result<String> {
@@ -155,7 +202,7 @@ pub(super) fn replace(root: &Path, name: &str, previous: &str, body: &str) -> io
             read(root, name)
         }
     };
-    if body.trim().is_empty() || body.len() as u64 > LIMIT || baseline()? != previous {
+    if body.is_empty() || body.len() as u64 > LIMIT || baseline()? != previous {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let path = root.join(name);

@@ -11,6 +11,11 @@ function initializePipeline(bridge, published) {
   const status = document.querySelector('#pipe-status')
   const refresh = document.querySelector('#pipe-refresh')
   const save = document.querySelector('#pipe-publish')
+  const stage = document.querySelector('#pipe-stage')
+  const batch = document.querySelector('#pipe-batch')
+  const list = document.querySelector('#pipe-list')
+  const submit = document.querySelector('#pipe-submit')
+  const clear = document.querySelector('#pipe-clear')
   const compose = document.querySelector('#pipe-compose')
   const insert = document.querySelector('#pipe-insert')
   const start = document.querySelector('#pipe-start')
@@ -39,9 +44,12 @@ function initializePipeline(bridge, published) {
     session.dirty = false
     const data = session.data
     picker.value = String(index)
-    field.value = data.files[index]
+    field.value = session.staged.get(index) ?? data.files[index]
     field.readOnly = !data.editable.includes(index)
-    save.hidden = compose.hidden = insert.hidden = field.readOnly
+    stage.hidden = compose.hidden = insert.hidden = field.readOnly
+    save.hidden = field.readOnly || !!session.staged.size
+    stage.textContent = session.staged.has(index) ? '更新变更集' : '加入变更集'
+    renderSet()
     document.querySelector('#pipe-help').textContent = (data.names[index] === 'Cargo.toml' ? '项目清单只读。仅支持标准布局、无外部依赖的 CLI。' : hints[index] ?? '已纳入编译、审批和交付。src 下可用独立行注释 // specpilot: T1 标注实际任务。')
   }
 
@@ -55,6 +63,7 @@ function initializePipeline(bridge, published) {
       Implementation: '补齐源码、开发说明和 README，核对每项编码任务后执行。',
       Test: '检查行为报告与验证范围。证据齐备后前往阶段审批完成验收。'
     }
+    session.staged.clear()
     session.data = data
     panel.hidden = false
     document.querySelector('#pipe-title').textContent = '运行 #' + data.run + ' · ' + (data.package ? 'Cargo · ' + data.package : 'Rust CLI') + ' · ' + data.revision.slice(0, 12)
@@ -82,9 +91,67 @@ function initializePipeline(bridge, published) {
     note.value = cause.value = ''
   }
 
-  /** 确认丢弃未发布的单文件编辑，离开到其他导航页不会销毁内容。 */
-  async function discard() {
-    return !session || (!session.busy && (!session.dirty || await confirmAction('丢弃当前文件尚未发布的修改？')))
+  /**
+   * 切换文件只检查未暂存的输入，切换项目或刷新还需确认整个变更集。
+   * @param {boolean} fileOnly 是否保留已暂存列表。
+   * @returns {Promise<boolean>} 允许调用方丢弃所选范围的内容。
+   */
+  async function discard(fileOnly = false) {
+    const view = session
+    if (!view) return true
+    if (view.busy) return false
+    const all = !fileOnly && view.staged.size
+    return (!all && !view.dirty) || (await confirmAction(all ? '丢弃整个变更集和当前编辑？' : '丢弃当前文件尚未暂存的修改？') && view === session)
+  }
+
+  /** 复用宿主文件编号，列表只显示文件名，长路径作为文本节点处理。 */
+  function renderSet() {
+    list.replaceChildren()
+    batch.hidden = !session.staged.size
+    for (const index of session.staged.keys()) {
+      const open = document.createElement('button')
+      const remove = document.createElement('button')
+      open.type = remove.type = 'button'
+      open.textContent = session.data.names[index]
+      remove.textContent = '移除'
+      remove.setAttribute('aria-label', '移除 ' + open.textContent)
+      remove.dataset.index = index
+      remove.addEventListener('click', removeFiles)
+      /** 按当前选择规则载入候选，保留其他暂存文件。 */
+      open.onclick = function openFile() {
+        picker.value = String(index)
+        choose()
+      }
+      list.append(open, remove)
+    }
+  }
+
+  /** 将待审阅正文放入窗口内存，保留换行风格。对磁盘无副作用。 */
+  function stageFile() {
+    const {index, data, staged} = session
+    const body = publicationText(data.files[index], field.value)
+    if (!body.trim() || body === data.files[index] || (!staged.has(index) && staged.size >= 32)) {
+      status.textContent = '请检查正文是否有变化，每组最多 32 份。'
+      return
+    }
+    staged.set(index, body)
+    display(index)
+    status.textContent = '已暂存 ' + staged.size + ' 份，尚未写入项目。'
+  }
+
+  /** 删除暂存候选前单独确认。要求先处理未暂存编辑，避免编辑器被误重置。 */
+  async function removeFiles(event) {
+    const view = session
+    const index = event.currentTarget.dataset.index
+    if (view.dirty) {
+      status.textContent = '请先暂存当前修改或切换文件。'
+      return
+    }
+    if (!await confirmAction(index == null ? '清空整个变更集？' : '从变更集移除此文件的修改？') || session !== view) return
+    if (index == null) view.staged.clear()
+    else view.staged.delete(Number(index))
+    display(view.index)
+    status.textContent = '变更集剩余 ' + view.staged.size + ' 份，工作区未改变。'
   }
 
   /** 从最近一次读取的版本建立命令，禁止投递任意目标路径。 */
@@ -97,31 +164,36 @@ function initializePipeline(bridge, published) {
     const view = session
     if (!view || view.busy) return
     const target = event?.currentTarget
-    const writing = target === save || target === guide
+    const writing = target === save || target === guide || target === submit
     if (!writing && !(await discard())) return
     const change = target === save ? {revision: view.data.revision, index: view.index, body: publicationText(view.data.files[view.index], field.value)} : null
-    if (target === guide && view.dirty) {
-      status.textContent = '请先发布当前文件。'
+    const changes = target === submit ? Array.from(view.staged, ([index, body]) => ({revision: view.data.revision, index, body})) : null
+    if ((target === guide && (view.dirty || view.staged.size)) || (changes && (view.dirty || !changes.length)) || (change && view.staged.size)) {
+      status.textContent = '请先暂存当前修改，完成整组发布后再执行其他操作。'
       return
     }
     if (session !== view) return
     panel.inert = refresh.disabled = view.busy = true
     try {
-      if (change) {
+      if (change || changes) {
         // Agent 会话推进事件号。只在原运行、阶段和全部文件仍一致时接续版本。
         const latest = await bridge('pipeline', {selection: view.selection})
-        const index = change.index
-        const name = view.data.names[index]
+        const items = changes ?? [change]
         if (view !== session || latest.run !== view.data.run || latest.stage !== view.data.stage ||
-            latest.revision !== change.revision || latest.names[index] !== name || !latest.editable.includes(index)) {
+            items.some(item => latest.revision !== item.revision || latest.names[item.index] !== view.data.names[item.index] || !latest.editable.includes(item.index))) {
           status.textContent = '工作区已变化，未写入。请保留修改，重新读取并合并。'
           return
         }
         view.data = latest
-        const accepted = await reviewChange(name, latest.files[index], change.body, status, true)
-        if (!accepted || view !== session || publicationText(latest.files[index], field.value) !== change.body) return
+        for (const [position, item] of items.entries()) {
+          const name = (changes ? (position + 1) + '/' + items.length + ' · ' : '') + latest.names[item.index]
+          const accepted = await reviewChange(name, latest.files[item.index], item.body, status, changes ? 'batch' : true)
+          if (!accepted || view !== session) return
+        }
+        if (change && publicationText(latest.files[change.index], field.value) !== change.body) return
+        if (changes && (!await confirmAction('确认将已审阅的 ' + items.length + ' 份文件一起写入当前项目？已有执行证据将失效。') || session !== view)) return
       }
-      const data = await bridge('pipeline', {selection: view.selection, change, ticket: writing ? ticket() : null, guidance: target === guide ? note.value : null})
+      const data = await bridge('pipeline', {selection: view.selection, change, changes, ticket: writing ? ticket() : null, guidance: target === guide ? note.value : null})
       if (view !== session) return
       const same = view.data?.run === data.run && view.data.stage === data.stage
       const selected = same ? data.names.indexOf(view.data.names[view.index]) : -1
@@ -129,11 +201,12 @@ function initializePipeline(bridge, published) {
       if (writing) {
         document.querySelector('#refresh-flow').click()
         if (change) published(data.names[change.index])
+        if (changes) for (const item of changes) published(data.names[item.index])
       }
       status.textContent = writing ? '已保存并重新核对版本。' : '已加载当前工作区。'
     } catch (error) {
       if (view === session) {
-        if (!writing) panel.hidden = true
+        if (!writing && !view.staged.size && !view.dirty) panel.hidden = true
         status.textContent = typeof error === 'string' ? error : '无法核对运行，请刷新。'
       }
     } finally {
@@ -150,7 +223,7 @@ function initializePipeline(bridge, published) {
   /** 切换文件前保留用户拒绝丢弃的草稿。 */
   async function choose() {
     const index = Number(picker.value)
-    if (await discard()) display(index)
+    if (await discard(true)) display(index)
     else picker.value = session.index
   }
 
@@ -191,7 +264,7 @@ function initializePipeline(bridge, published) {
     const view = session
     if (!view || view.busy) return
     const completed = [...tasks.querySelectorAll(':checked')].map(input => input.value)
-    if (view.dirty || completed.length !== view.data.tasks.length || !note.value.trim()) {
+    if (view.dirty || view.staged.size || completed.length !== view.data.tasks.length || !note.value.trim()) {
       status.textContent = '请先发布文件、逐项核对任务并填写技术审阅意见。'
       return
     }
@@ -255,9 +328,11 @@ function initializePipeline(bridge, published) {
 
   /** 返回页面刷新阶段版本，未发布内容留在原编辑器。 */
   function enter() {
-    if (location.hash === '#pipeline' && !session?.dirty) load()
+    if (location.hash === '#pipeline' && !session?.dirty && !session?.staged.size) load()
   }
-  for (const button of [refresh, save, guide]) button.addEventListener('click', load)
+  for (const button of [refresh, save, guide, submit]) button.addEventListener('click', load)
+  stage.addEventListener('click', stageFile)
+  clear.addEventListener('click', removeFiles)
   picker.addEventListener('change', choose)
   field.addEventListener('input', changed)
   compose.addEventListener('click', prepare)
@@ -267,12 +342,13 @@ function initializePipeline(bridge, published) {
   window.addEventListener('hashchange', enter)
   /** 清空跨项目不能复用的文件、任务、诊断与审阅意见。 */
   function select(selection) {
-    session = selection == null ? null : {selection}
+    session = selection == null ? null : {selection, staged: new Map()}
     field.value = note.value = cause.value = log.textContent = ''
     for (const name of ['title', 'next', 'repair', 'help']) document.querySelector('#pipe-' + name).textContent = ''
     picker.replaceChildren()
     tasks.replaceChildren()
-    panel.hidden = log.hidden = true
+    list.replaceChildren()
+    panel.hidden = log.hidden = batch.hidden = true
     status.textContent = '请先打开项目并创建运行。'
     enter()
   }

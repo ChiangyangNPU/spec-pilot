@@ -184,8 +184,7 @@ pub(crate) async fn project_runs(
         if root.canonicalize().ok().as_ref() != Some(root) {
             return Err("目录已变化，请重新选择。".into());
         }
-        let mut store =
-            ProjectStore::open(&base, root).map_err(|_| "运行记录不可用或被占用，请稍后重试。")?;
+        let mut store = ProjectStore::open(&base, root).map_err(project_error)?;
         if let Some(g) = guidance {
             if action.is_some() || before.is_some() {
                 return Err("指引需单独提交。".into());
@@ -249,8 +248,7 @@ pub(crate) async fn with_project<T: Send + 'static>(
             .path()
             .app_local_data_dir()
             .map_err(|_| "无法定位应用数据目录。")?;
-        let mut store =
-            ProjectStore::open(&base, root).map_err(|_| "项目记录被占用或版本不兼容，请刷新。")?;
+        let mut store = ProjectStore::open(&base, root).map_err(project_error)?;
         operation(root, &mut store)
     })
     .await
@@ -340,4 +338,14 @@ pub(crate) async fn delivery(app: AppHandle, selection: u32, event: i64) -> Resu
             .map_err(|_| "交付副本缺失或摘要不符。".into())
     })
     .await
+}
+
+/// 将恢复冲突与普通占用区分开，防止用户误以为重试即可覆盖外部编辑。
+fn project_error(error: specpilot_storage::StoreError) -> String {
+    match error {
+        specpilot_storage::StoreError::Recovery => {
+            "存在未恢复的变更集。请先备份外部改动，核对冲突文件及写入权限后重新打开。".into()
+        }
+        _ => "项目记录被占用、不可用或版本不兼容，请刷新。".into(),
+    }
 }

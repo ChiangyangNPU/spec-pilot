@@ -233,12 +233,22 @@
           <h2 id="pipe-title"></h2><p id="pipe-next"></p>
           <p id="pipe-repair"></p>
           <div class="tools"><select id="pipe-file" aria-label="阶段文件"></select>
+            <button type="button" id="pipe-stage">加入变更集</button>
             <button type="button" id="pipe-publish">审阅并发布</button>
             <button type="button" id="pipe-compose">准备 Agent 任务</button>
             <button type="button" id="pipe-insert">载入回复</button>
           </div>
           <p id="pipe-help"></p>
           <textarea id="pipe-text" aria-label="阶段文件内容" rows="10" spellcheck="false"></textarea>
+        </div>
+        <div id="pipe-batch" class="panel" hidden>
+          <h2>待发布变更集</h2>
+          <p>仅保留在当前窗口，关闭应用会丢失。选择文件可继续编辑。</p>
+          <div id="pipe-list" class="tools"></div>
+          <div class="tools">
+            <button type="button" id="pipe-submit" class="primary">逐份审阅并发布</button>
+            <button type="button" id="pipe-clear">清空变更集</button>
+          </div>
         </div>
         <div id="pipe-checks" class="panel" hidden>
           <h2>本机执行 · Rust CLI</h2>

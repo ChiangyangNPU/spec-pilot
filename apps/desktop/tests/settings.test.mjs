@@ -92,6 +92,7 @@ function installDesktop(config = {}) {
         return {removed, added, spans: [{kind: 'Remove', length: removed}, {kind: 'Add', length: added}].filter(span => span.length)}
       }
       case 'pipeline':
+        if (args.changes) window.batch = args.changes
         if (args.change) window.change = args.change
         if (config.cargo) return config.cargo
         return {version: 4, run: 1, stage: 'Implementation', revision: window.change || window.drift ? 'second' : 'first',
@@ -1032,4 +1033,35 @@ test('agent schedule preserves a reviewed draft on refusal', async function sche
   assert.match(await page.textContent('#agent-status'), /2 \/ 3/)
   assert.equal(await page.evaluate(() => window.queued), 1)
   assert.equal(await page.evaluate(() => window.assignment), undefined)
+})
+
+/** 多份编辑跨文件保留，取消第二项时不写盘，全部审阅及整组确认后只送一次请求。 */
+test('review a staged batch before one publication', async function batchReview(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.fill('#pipe-text', 'fn main() {}')
+  await page.click('#pipe-stage')
+  await page.selectOption('#pipe-file', '7')
+  await page.fill('#pipe-text', '新指南')
+  await page.click('#pipe-stage')
+  await page.click('#pipe-list button:first-child')
+  assert.equal(await page.inputValue('#pipe-text'), 'fn main() {}')
+  await page.click('#pipe-start')
+  assert.match(await page.textContent('#pipe-status'), /请先发布文件/)
+  assert.equal(await page.evaluate(() => typeof window.cancelExecution), 'undefined')
+  const accept = '#decision button[value=accept]'
+  await page.click('#pipe-submit')
+  await page.click(accept)
+  await page.click('#decision button[value=cancel]')
+  assert.equal(await page.evaluate(() => window.batch), undefined)
+  await page.click('#pipe-submit')
+  await page.click(accept)
+  await page.click(accept)
+  assert.equal(await page.evaluate(() => window.batch), undefined)
+  await page.click(accept)
+  await page.waitForSelector('#pipe-batch', {state:'hidden'})
+  assert.deepEqual(await page.evaluate(() => window.batch), [
+    {index: 8, revision:'first', body:'fn main() {}'}, {index:7, revision:'first', body:'新指南'}
+  ])
 })

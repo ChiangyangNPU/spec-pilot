@@ -328,35 +328,7 @@ impl ProjectStore {
             .pending(&ticket.command, ticket.expected, &("publish", &change))
             .map_err(|_| "版本已变化。")?;
         let Some(key) = key else { return Ok(()) };
-        let p = self.pipeline(root)?;
-        if p.revision != change.revision || !p.editable.contains(&change.index) {
-            return Err("文件已变化或不属于当前阶段。".into());
-        }
-        let mut flow = self
-            .head()
-            .map_err(|_| "无法核对运行。")?
-            .1
-            .ok_or("运行不存在。")?;
-        flow.proof = None;
-        flow.observations = None;
-        if change.index >= 8 {
-            let (docs, source) = load(root)?;
-            if candidate(&docs, &source) != change.revision {
-                return Err("源码已变化，请重新核对。".into());
-            }
-            source.publish(root, change.index - 8, &change.body)?;
-        } else {
-            publish(root, change.index, &p.files[change.index], &change.body)
-                .map_err(|_| "未能发布，请检查文件和权限。")?;
-        }
-        self.record(
-            &ticket.command,
-            ticket.expected,
-            &key,
-            &flow,
-            &format!("发布 {} · {}", p.names[change.index], digest(&change.body)),
-        )
-        .map_err(|_| "文件已写出，记录失败，请重新核对。".into())
+        self.apply_set(root, ticket, key, vec![change])
     }
 
     /// 仅在熔断或提前暂停后记录新的非空人工指引。不得移除既有失败集合。

@@ -19,7 +19,7 @@ function publicationText(original, value) {
  * @param {string} before 基线。
  * @param {string} after 候选。
  * @param {HTMLElement} status 来源反馈区。
- * @param {boolean} publish 是否写入磁盘。
+ * @param {boolean|'batch'} publish 单文件发布、整组内审阅或仅载入候选。
  * @returns {Promise<boolean>} 本次对话框明确批准。
  */
 async function reviewChange(name, before, after, status, publish) {
@@ -100,9 +100,10 @@ async function reviewChange(name, before, after, status, publish) {
     document.querySelector('#changes-count').textContent = '+' + result.added + '  −' + result.removed +
       (result.coarse ? ' · 大范围修改按整段显示' : '')
     document.querySelector('#decision-title').textContent = name
-    accept.textContent = publish ? '确认写入' : '仅载入编辑区'
+    accept.textContent = publish === 'batch' ? '通过此份审阅' : publish ? '确认写入' : '仅载入编辑区'
     section.hidden = false
     paint()
+    if (publish === 'batch') return await confirmAction('本次只审阅这份差异。全部审阅后再确认整组写入。')
     return await confirmAction(publish ? '磁盘原文 → 待发布版本。确认后写入当前项目，已有审批需重新核对。' : '当前编辑内容 → 作者候选。载入会替换编辑区内容，磁盘文件保持不变。')
   } catch {
     status.textContent = '无法完整比较，请检查文件大小及桌面连接。'

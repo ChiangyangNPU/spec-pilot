@@ -23,6 +23,7 @@ pub(crate) struct ProbeResult {
 /// 将存储错误映射为可操作的提示，不向页面披露文件路径或底层 SQL。
 fn storage_message(error: StoreError) -> String {
     match error {
+        StoreError::Recovery => "请核对未完成的变更集。",
         StoreError::Busy => "其他窗口正在使用自检记录，请稍后重试。",
         StoreError::Unsupported => "自检记录格式不兼容，请保留原文件并核对应用版本。",
         StoreError::Unavailable => "无法访问自检记录，请检查本机存储和应用目录权限。",

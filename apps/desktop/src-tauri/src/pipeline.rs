@@ -11,7 +11,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 #[derive(Default)]
 pub(crate) struct PipelineState(ProbeState);
 
-/// 在相同锁内读取、发布单份产物或提交人工新指引。
+/// 在相同锁内读取、发布单份产物或变更集或提交人工新指引。
 ///
 /// # Errors
 /// 多项操作、无效编号、旧版本、不可写目标或无效指引均拒绝。
@@ -21,13 +21,15 @@ pub(crate) async fn pipeline(
     selection: u32,
     ticket: Option<Ticket>,
     change: Option<Publication>,
+    changes: Option<Vec<Publication>>,
     guidance: Option<String>,
 ) -> Result<Pipeline, String> {
     with_project(app, selection, move |root, store| {
-        match (ticket, change, guidance) {
-            (None, None, None) => {}
-            (Some(key), Some(file), None) => store.publish_artifact(root, key, file)?,
-            (Some(key), None, Some(note)) => store.guide_pipeline(key, note)?,
+        match (ticket, change, changes, guidance) {
+            (None, None, None, None) => {}
+            (Some(key), None, Some(files), None) => store.publish_set(root, key, files)?,
+            (Some(key), Some(file), None, None) => store.publish_artifact(root, key, file)?,
+            (Some(key), None, None, Some(note)) => store.guide_pipeline(key, note)?,
             _ => return Err("请单独提交一项有效操作。".into()),
         }
         store.pipeline(root)
