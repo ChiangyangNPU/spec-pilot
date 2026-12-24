@@ -36,6 +36,9 @@ pub struct Flow {
     pub run: i64,
     /// 创建时确定，设置变化只影响新运行。
     pub strategy: Strategy,
+    /// 创建时冻结的执行前检查图，旧运行按基础模板处理。
+    #[serde(default)]
+    pub recipe: crate::recipe::Recipe,
     /// 当前待处理阶段。
     pub stage: Stage,
     /// 暂停和结束状态。
@@ -83,6 +86,7 @@ impl Flow {
                 confirmed: String::new(),
                 frozen: String::new(),
                 pending: String::new(),
+                recipe: Default::default(),
                 knowledge: 0,
                 handoff: None,
                 observations: None,

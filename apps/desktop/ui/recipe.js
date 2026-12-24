@@ -1,0 +1,184 @@
+/** 仅编辑声明式节点和依赖，图形布局与宿主的实际调度分开。 */
+const stepNames = {Source:'源码入口', Docs:'说明与 README', Cases:'行为用例', Trace:'任务标注', Cargo:'Cargo 工程', Execute:'进入执行', Block:'阻断执行'}
+/** 空结果表示未触发。出口命中只代表额外条件，不表示测试已通过。 */
+function routeDescription(route) {
+  const results = route.outcomes.map(([kind, value]) => stepNames[kind] + ' ' +
+    (value == null ? '跳过' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
+  return (route.allowed ? '可继续核对' : '执行被阻断') + ' · ' + results.join(' / ')
+}
+
+/**
+ * 创建模板编辑会话，跨项目丢弃迟到响应，版本冲突时保留输入。
+ * @param {Function} bridge 仅接受图与选择编号的原生命令。
+ * @returns {object} 项目切换与草稿保护方法。
+ */
+function initializeRecipe(bridge) {
+  /** 取出当前编辑器固定控件。 */
+  function field(id) { return document.querySelector('#recipe' + (id ? '-' + id : '')) }
+  const panel = field()
+  const status = field('status')
+  const map = field('map')
+  const when = field('when')
+  const kind = field('kind')
+  const conditions = {Passed:'全部通过', Failed:'任一失败', Finished:'全部已执行'}
+  const ends = ['Execute','Block']
+  let view
+  for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
+
+  /** 依赖列向右排列。未完成或带环的图也允许点击和修正。 */
+  function draw() {
+    const steps = view.graph.steps
+    const columns = new Map()
+    const counts = new Map()
+    const points = new Map()
+    for (let i=0; i<steps.length; i++) {
+      for (const s of steps) {
+        if (!columns.has(s.kind) && s.needs.every(dep => columns.has(dep))) {
+          columns.set(s.kind, Math.max(-1,...s.needs.map(dep => columns.get(dep))) + 1)
+        }
+      }
+    }
+    const sizes = new Map()
+    for (const s of steps) {
+      const col = columns.get(s.kind) ?? 0
+      sizes.set(col, (sizes.get(col) ?? 0) + 1)
+    }
+    const height = Math.max(...sizes.values())
+    const board = document.createElement('div')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+    board.append(svg)
+    for (const step of steps) {
+      const col = columns.get(step.kind) ?? 0
+      const row = counts.get(col) ?? 0
+      counts.set(col, row+1)
+      const x = 8+col*284
+      const y = 8+row*78+(height-sizes.get(col))*39
+      points.set(step.kind,{x,y})
+      const button = document.createElement('button')
+      button.dataset.kind = step.kind
+      button.setAttribute('aria-pressed',String(view.focus === step.kind))
+      button.style.left = x+'px'
+      button.style.top = y+'px'
+      const hint = document.createElement('small')
+      hint.textContent = step.needs.length ? conditions[step.when] : '起点'
+      button.append(stepNames[step.kind],hint)
+      board.append(button)
+    }
+    board.style.width = (Math.max(0,...columns.values())*284 + 160)+'px'
+    board.style.height = (Math.max(...counts.values())*78 + 8)+'px'
+    for (const s of steps) {
+      const to = points.get(s.kind)
+      for (const dep of s.needs) {
+        const from = points.get(dep)
+        const edge = document.createElementNS(svg.namespaceURI,'path')
+        edge.setAttribute('d','M'+(from.x+144)+' '+(from.y+30)+' C'+(from.x+214)+' '+(from.y+30)+' '+(to.x-70)+' '+(to.y+30)+' '+to.x+' '+(to.y+30)+' m-6 -4 l6 4 -6 4')
+        if (s.when==='Failed') edge.setAttribute('stroke-dasharray','5 3')
+        svg.append(edge)
+      }
+    }
+    map.replaceChildren(board)
+    const active = steps.find(s => s.kind === view.focus)
+    field('edit').hidden = false
+    field('name').textContent = stepNames[active.kind]
+    field('remove').disabled = active.kind === 'Execute'
+    when.value = active.when
+    field('needs').replaceChildren('依赖')
+    for (const s of steps.filter(s => !ends.includes(s.kind) && s !== active)) {
+      const label = document.createElement('label')
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.checked = active.needs.includes(s.kind)
+      box.value = s.kind
+      label.append(box,stepNames[s.kind])
+      field('needs').append(label)
+    }
+    kind.replaceChildren()
+    for (const [key,name] of Object.entries(stepNames)) if (!points.has(key)) kind.add(new Option(name,key))
+    field('add').disabled = !kind.value
+  }
+
+  /** 保留草稿直到用户明确允许丢弃，提交过程中不允许切换。 */
+  async function discard() {
+    return !view || (!view.busy && (!view.dirty || await confirmAction('丢弃尚未保存的流水线修改？')))
+  }
+
+  /** 点击不同节点只改变焦点。 */
+  map.addEventListener('click', function focus(event) {
+    const button = event.target.closest('[data-kind]')
+    if (!button) return
+    view.focus = button.dataset.kind
+    draw()
+  })
+
+  /** 单一入口更新图模型，删除时同时断开所有引用。 */
+  function change(event) {
+    if (!view?.graph || view.busy) return
+    const graph = view.graph
+    const step = graph.steps.find(s => s.kind === view.focus)
+    switch (event.currentTarget.id) {
+      case 'recipe-use': {
+        const mode = field('template').value
+        const checks = mode==='basic' ? ['Source'] : mode==='cargo' ? ['Source','Cargo','Cases'] : ['Source','Docs','Trace','Cases']
+        graph.steps = checks.map(kind => ({kind,needs:[],when:'Passed'}))
+        graph.steps.push({kind:'Execute',needs:[...checks],when:'Passed'})
+        if (mode !== 'basic') graph.steps.push({kind:'Block',needs:[...checks],when:'Failed'})
+        view.focus = 'Execute'
+        break
+      }
+      case 'recipe-when': step.when = when.value; break
+      case 'recipe-needs': step.needs = Array.from(field('needs').querySelectorAll(':checked'), box => box.value); break
+      case 'recipe-remove':
+        graph.steps = graph.steps.filter(s => s !== step)
+        for (const s of graph.steps) s.needs = s.needs.filter(dep => dep !== step.kind)
+        view.focus = 'Execute'
+        break
+      case 'recipe-add':
+        view.focus = kind.value
+        graph.steps.push({kind:view.focus,needs:[],when:view.focus==='Block' ? 'Failed' : 'Passed'})
+        break
+    }
+    view.dirty = true
+    status.textContent = '基于 v' + graph.version + ' · 尚未保存'
+    draw()
+  }
+
+  /** 序列化读取、预演、保存。预演成功仍需显式保存。 */
+  async function request(event) {
+    const current = view
+    if (!current || current.busy) return
+    const save = event?.currentTarget === field('save')
+    const read = !event || event.currentTarget === field('reload')
+    if (read && !(await discard()) || view !== current || current.busy) return
+    if (!read && !current.graph) return
+    panel.inert = current.busy = true
+    try {
+      const [graph,route] = await bridge('recipe',{selection:current.selection,draft:read ? null : current.graph,save})
+      if (view !== current) return
+      current.graph = graph
+      current.focus = read ? 'Execute' : current.focus
+      if (!route) current.dirty = false
+      status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+routeDescription(route) : '下次新建运行时生效')
+      draw()
+    } catch (error) {
+      if (view === current) status.textContent = typeof error === 'string' ? error : '模板暂不可用，请重新加载。'
+    } finally {
+      if (view === current) panel.inert = current.busy = false
+    }
+  }
+  for (const key of ['add','remove','use']) field(key).addEventListener('click',change)
+  for (const key of ['when','needs']) field(key).addEventListener('change',change)
+  for (const key of ['save','preview','reload']) field(key).addEventListener('click',request)
+  /** 按需读取，避免和项目首页的自动查询争用项目锁。 */
+  panel.addEventListener('toggle', function open() { if (panel.open && !view?.graph) request() })
+
+  /** 清除旧图和输入，不为未选择项目开放模板操作。 */
+  function select(selection) {
+    view = selection == null ? null : {selection}
+    panel.hidden = !view
+    panel.inert = panel.open = false
+    field('edit').hidden = true
+    map.replaceChildren()
+    status.textContent = ''
+  }
+  return {select,discard}
+}

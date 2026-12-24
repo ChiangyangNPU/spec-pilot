@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 pub mod diff;
 pub mod flow;
+pub mod recipe;
 pub mod repair;
 
 /// 通过门禁后，设计和编码两个中间阶段的推进方式。

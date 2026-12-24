@@ -17,6 +17,10 @@ use std::{
 /// 项目中的Rust 模板。报告只由宿主生成。
 #[derive(Serialize)]
 pub struct Pipeline {
+    /// 当前运行冻结的流程修订。
+    pub template: i64,
+    /// 仅预览，不授予启动权限。
+    pub route: specpilot_core::recipe::Route,
     /// 当前研发版本。
     pub version: i64,
     /// 活动运行号。
@@ -288,6 +292,7 @@ impl ProjectStore {
         };
         let tasks = docs.coding_tasks();
         let revision = candidate(&docs, &source);
+        let route = crate::recipe::evaluate(&flow.recipe, &docs, &source)?;
         let mut files = Vec::from(docs.0);
         let mut names = Vec::from(FILES.map(str::to_owned));
         let package = source.package()?;
@@ -299,6 +304,8 @@ impl ProjectStore {
             files.push(body.to_owned());
         }
         Ok(Pipeline {
+            route,
+            template: flow.recipe.version,
             version,
             run: flow.run,
             stage: flow.stage,
@@ -373,7 +380,7 @@ pub fn execute(
     attempt: i64,
     review: Review,
     cancel: &AtomicBool,
-    log: impl FnMut(&str),
+    mut log: impl FnMut(&str),
 ) -> Result<String, String> {
     let (mut docs, source) = load(root)?;
     let e = evidence(flow, &docs);
@@ -421,13 +428,19 @@ pub fn execute(
     }
     let behavior = flow.stage == Stage::Test || flow.strategy == Strategy::Automatic;
     let plan = cases(&docs)?;
+    let route = crate::recipe::evaluate(&flow.recipe, &docs, &source)?;
+    let route_summary = format!("流程 v{} · {:?}", flow.recipe.version, route.outcomes);
+    log(&route_summary);
+    if !route.allowed {
+        return Err(format!("流程检查阻断执行，{route_summary}"));
+    }
     let result = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log)?;
     if cancel.load(Ordering::Acquire) || load(root)? != (docs.clone(), source.clone()) {
         return Err("执行已取消或材料发生变化，结果未采用。".into());
     }
     let id = format!("run-{}-attempt-{attempt}", flow.run);
     let mut summary = format!(
-        "{id} · 编译和单测退出码 {:?}\n审阅意见 · {}",
+        "{route_summary}\n{id} · 编译和单测退出码 {:?}\n审阅意见 · {}",
         result.commands,
         review.note.trim()
     );

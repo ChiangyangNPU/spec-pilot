@@ -22,7 +22,7 @@ function initializeCenter(bridge, openTrace) {
 
   /** 按服务端状态生成可复用的运行摘要，缺失时引导首次创建。 */
   function describe(flow) {
-    return flow ? '运行 #' + flow.run + ' · ' + stages[flow.stage] + ' · ' + labels[flow.status] + ' · ' + policies[flow.strategy] : '尚未创建研发运行'
+    return flow ? '运行 #' + flow.run + ' · ' + stages[flow.stage] + ' · ' + labels[flow.status] + ' · ' + policies[flow.strategy] + ' · 流程 v' + (flow.recipe?.version ?? 0) : '尚未创建研发运行'
   }
 
   /** 渲染当前状态并追加历史，加载更早事件不能替换当前可操作版本。 */

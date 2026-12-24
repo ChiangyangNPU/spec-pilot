@@ -91,6 +91,11 @@ function installDesktop(config = {}) {
         const added = args.after.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0
         return {removed, added, spans: [{kind: 'Remove', length: removed}, {kind: 'Add', length: added}].filter(span => span.length)}
       }
+      case 'recipe': {
+        window.graph ??= {version:0,steps:[{kind:'Source',needs:[],when:'Passed'},{kind:'Execute',needs:['Source'],when:'Passed'}]}
+        if (args.save) window.graph = {...args.draft,version:window.graph.version+1}
+        return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? {allowed:false,outcomes:[['Cargo',false]]} : null])
+      }
       case 'pipeline':
         if (args.changes) window.batch = args.changes
         if (args.change) window.change = args.change
@@ -1183,4 +1188,25 @@ test('provider is pinned to each handoff', async function switchProvider(t) {
   assert.equal(await page.textContent('#agent-draft'),'')
   assert.match(await page.textContent('#agent-key'), /GEMINI_API_KEY/)
   assert.equal(await page.isVisible('#agent-peer'),false)
+})
+
+/** 修改分支后用真实 DOM 核对箭头、依赖、预演与显式保存边界。 */
+test('recipe editor keeps previews separate from saved versions', async function recipe(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe summary')
+  await page.waitForSelector('#recipe-map button')
+  await page.selectOption('#recipe-template','cargo')
+  await page.click('#recipe-use')
+  assert.equal(await page.locator('#recipe-map path').count(),6)
+  await page.click('#recipe-map [data-kind=Block]')
+  assert.equal(await page.inputValue('#recipe-when'),'Failed')
+  await page.uncheck('#recipe-needs input[value=Cases]')
+  await page.click('#recipe-preview')
+  await page.waitForFunction(() => document.querySelector('#recipe-status').textContent.includes('执行被阻断'))
+  assert.equal(await page.evaluate(() => window.graph.version),0)
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.version===1)
+  assert.deepEqual(await page.evaluate(() => window.graph.steps.at(-1).needs),['Source','Cargo'])
 })

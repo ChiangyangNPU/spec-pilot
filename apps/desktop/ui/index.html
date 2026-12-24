@@ -15,6 +15,7 @@
   <script src="repair.js" defer></script>
   <script src="runs.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="recipe.js" defer></script>
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="approval.js" defer></script>
@@ -100,6 +101,23 @@
     </section>
     <section id="center" class="workspace" hidden>
       <p id="center-empty">从项目首页打开本机目录，即可查看研发运行。</p>
+      <details class="panel" id="recipe" hidden>
+        <summary>流水线编辑器 · 新运行模板</summary>
+        <p>调整编译前的附加检查。点击图中节点配置前置依赖与分支。保存只影响新建运行，审批和测试仍须通过。</p>
+        <div class="tools">
+          <select id="recipe-template" aria-label="流程模板"><option value="basic">基础</option><option value="strict">严格追踪</option><option value="cargo">仅 Cargo</option></select>
+          <button id="recipe-use">套用模板</button><button id="recipe-reload">重新加载</button>
+          <button id="recipe-preview">只读预演</button><button id="recipe-save" class="primary">保存为新版本</button>
+        </div>
+        <p id="recipe-status" role="status"></p>
+        <div id="recipe-map"></div>
+        <div id="recipe-edit" hidden>
+          <div class="tools"><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
+            <button id="recipe-remove">移除节点</button></div>
+          <div id="recipe-needs" class="tools"></div>
+          <div class="tools"><select id="recipe-kind" aria-label="添加检查"></select><button id="recipe-add">添加节点</button></div>
+        </div>
+      </details>
       <div id="center-panel" hidden>
         <div class="tools">
           <button type="button" id="new-flow" class="primary">新建运行</button>
@@ -273,6 +291,7 @@
         <button type="button" class="jump" data-page="editor">需求编辑 →</button>
         <button type="button" class="jump" data-page="review">阶段审批 →</button>
       </div>
+      <p id="pipe-route"></p>
       <p id="pipe-status" role="status">打开项目并创建运行后，可使用 Rust CLI 模板。</p>
       <div id="pipe-body" hidden>
         <div class="panel">

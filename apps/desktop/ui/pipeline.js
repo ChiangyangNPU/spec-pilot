@@ -84,6 +84,8 @@ function initializePipeline(bridge, published) {
       label.append(input, ' 已核对 ' + id)
       tasks.append(label)
     }
+    document.querySelector('#pipe-route').textContent = data.route ? '冻结流程 v' + data.template + ' · ' + routeDescription(data.route) : ''
+    start.disabled = data.route?.allowed === false
     start.hidden = data.ready || paused || phase === 'Closed'
     start.textContent = data.behavior ? '编译并执行全部测试' : '编译并执行单测'
     guide.hidden = !paused
@@ -344,7 +346,7 @@ function initializePipeline(bridge, published) {
   function select(selection) {
     session = selection == null ? null : {selection, staged: new Map()}
     field.value = note.value = cause.value = log.textContent = ''
-    for (const name of ['title', 'next', 'repair', 'help']) document.querySelector('#pipe-' + name).textContent = ''
+    for (const name of ['title', 'next', 'repair', 'help', 'route']) document.querySelector('#pipe-' + name).textContent = ''
     picker.replaceChildren()
     tasks.replaceChildren()
     list.replaceChildren()

@@ -1,0 +1,83 @@
+//! 项目模板的版本写入、只读预演和执行前复核，三者使用同一个领域图。
+use crate::{
+    pipeline::{cases, load},
+    project::ProjectStore,
+    StoreError,
+};
+use rusqlite::OptionalExtension;
+use specpilot_core::recipe::{Kind, Recipe, Route};
+use specpilot_workspace::{Documents, Source};
+use std::path::Path;
+
+/// 使用与正式执行相同的文件集合、用例解析和源码标注约束。
+///
+/// # Errors
+/// 损坏图不能用于预演或真实执行。
+pub(crate) fn evaluate(
+    recipe: &Recipe,
+    docs: &Documents,
+    source: &Source,
+) -> Result<Route, String> {
+    let entries = source.entries();
+    recipe.evaluate(|kind| match kind {
+        Kind::Source => entries
+            .first()
+            .is_some_and(|(_, body)| !body.trim().is_empty()),
+        Kind::Cases => cases(docs).is_ok(),
+        Kind::Docs => [5, 7].iter().all(|i| !docs.0[*i].trim().is_empty()),
+        Kind::Cargo => matches!(source, Source::Cargo { .. }),
+        Kind::Trace => docs.trace_complete(&entries),
+        Kind::Execute | Kind::Block => false,
+    })
+}
+
+impl ProjectStore {
+    /// 从仅追加的模板表取当前有效版本，空表兼容旧项目。
+    ///
+    /// # Errors
+    /// 版本断档、损坏或图无效时阻止新运行。
+    pub(crate) fn latest_recipe(&self) -> Result<Recipe, StoreError> {
+        let row:Option<(i64,String,i64)>=self.db.query_row("SELECT version,body,(SELECT count(*) FROM recipes) FROM recipes ORDER BY version DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let Some((v, text, count)) = row else {
+            return Ok(Recipe::default());
+        };
+        let graph: Recipe = serde_json::from_str(&text).map_err(|_| StoreError::Unsupported)?;
+        if v != count || graph.version != v || graph.validate().is_err() {
+            return Err(StoreError::Unsupported);
+        }
+        Ok(graph)
+    }
+    /// 在同一项目锁内读取、预演草稿或保存新版本。保存不需要项目已经完成。
+    ///
+    /// # Errors
+    /// 拒绝过期保存、无效图、异常文件和存储故障，预演绝不写入。
+    pub fn recipe(
+        &mut self,
+        root: &Path,
+        draft: Option<Recipe>,
+        save: bool,
+    ) -> Result<(Recipe, Option<Route>), String> {
+        let old = self.latest_recipe().map_err(|_| "模板版本损坏。")?;
+        let Some(mut graph) = draft else {
+            return Ok((old, None));
+        };
+        graph.validate()?;
+        if !save {
+            let (docs, source) = load(root)?;
+            let route = evaluate(&graph, &docs, &source)?;
+            return Ok((graph, Some(route)));
+        }
+        if old.version != graph.version {
+            return Err("模板已在其他窗口修改，请重新加载。".into());
+        }
+        graph.version += 1;
+        let body = serde_json::to_string(&graph).map_err(|_| "无法编码模板。")?;
+        self.db
+            .execute(
+                "INSERT INTO recipes(version,body) VALUES(?,?)",
+                rusqlite::params![graph.version, body],
+            )
+            .map_err(|_| "模板保存失败。")?;
+        Ok((graph, None))
+    }
+}

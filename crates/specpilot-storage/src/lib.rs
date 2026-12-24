@@ -10,6 +10,7 @@ pub mod manuscript;
 pub mod operation;
 pub mod pipeline;
 pub mod project;
+pub mod recipe;
 pub mod repairs;
 pub mod schedule;
 pub mod trace;

@@ -58,6 +58,7 @@ pub(crate) async fn run_pipeline(
     let notice=with_project(app.clone(),selection,move|root,store|{
         let p=store.pipeline(root)?;
         if p.version!=expected||p.revision!=revision{return Err("输入已变化，请刷新。".into())}
+        if !p.route.allowed{return Err("流程分支阻断执行，请刷新查看检查结果。".into())}
         let compiler=specpilot_executor::rust_runner::compiler()?;
         let mode=if let Some(name)=p.package{format!("Cargo 包 {name} · 入口 {} · {} 份清单及源码 · 离线构建并执行全部成员测试",p.names[8],p.names.len()-8)}else{"单文件 src/main.rs · 编译和单测".into()};
         let scope=if p.behavior{"执行冻结用例并创建或替换 docs/06-test-report.md。"}else{"本次只编译和运行单元测试。"};
@@ -113,4 +114,27 @@ pub(crate) async fn trace_matrix(
     event: Option<i64>,
 ) -> Result<specpilot_storage::trace::Trace, String> {
     with_project(app, selection, move |root, store| store.trace(root, event)).await
+}
+
+/// 处理项目流程模板，预演只读取固定材料，不运行程序。
+///
+/// # Errors
+/// 项目变化、冲突或无效图返回可展示原因。
+#[tauri::command]
+pub(crate) async fn recipe(
+    app: AppHandle,
+    selection: u32,
+    draft: Option<specpilot_core::recipe::Recipe>,
+    save: bool,
+) -> Result<
+    (
+        specpilot_core::recipe::Recipe,
+        Option<specpilot_core::recipe::Route>,
+    ),
+    String,
+> {
+    with_project(app, selection, move |root, store| {
+        store.recipe(root, draft, save)
+    })
+    .await
 }

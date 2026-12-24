@@ -396,3 +396,62 @@ fn workspace_delivery() {
     assert!(trace.rows[0].code.iter().any(|line| line.contains(library)));
     assert!(!root.join("target").exists() && !root.join("Cargo.lock").exists());
 }
+
+/// 在真实样例上保存 Cargo 限制。旧运行不受影响，新运行重启后仍阻断单文件编译。
+#[test]
+fn frozen_recipe() {
+    use specpilot_core::recipe::{Kind, Recipe};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let mut graph = Recipe::default();
+    graph.steps[0].kind = Kind::Cargo;
+    graph.steps[1].needs = vec![Kind::Cargo];
+    assert!(
+        !store
+            .recipe(root, Some(graph.clone()), false)
+            .unwrap()
+            .1
+            .unwrap()
+            .allowed
+    );
+    let (saved, _) = store.recipe(root, Some(graph.clone()), true).unwrap();
+    assert!(store.recipe(root, Some(graph), true).is_err());
+    assert!(store.pipeline(root).unwrap().route.allowed);
+    for (id, control) in [
+        ("stop", Control::Stop),
+        ("again", Control::Create(Strategy::Automatic)),
+    ] {
+        store
+            .workflow(
+                Some(Request {
+                    command: id.into(),
+                    expected: store.head().unwrap().0,
+                    control,
+                }),
+                None,
+            )
+            .unwrap();
+    }
+    approve(root, &mut store);
+    approve(root, &mut store);
+    store
+        .recipe(
+            root,
+            Some(Recipe {
+                version: saved.version,
+                ..Default::default()
+            }),
+            true,
+        )
+        .unwrap();
+    drop(store);
+    let mut store = ProjectStore::open(root, root).unwrap();
+    let p = store.pipeline(root).unwrap();
+    assert_eq!(p.template, 1);
+    assert!(!p.route.allowed);
+    assert!(verify(root, &mut store, false)
+        .unwrap_err()
+        .contains("流程检查阻断"));
+    assert!(store.head().unwrap().1.unwrap().proof.is_none());
+}

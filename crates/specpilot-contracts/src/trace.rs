@@ -95,6 +95,12 @@ fn markers(files: &[(&str, &str)]) -> Result<BTreeMap<String, Vec<String>>, Stri
 }
 
 impl Documents {
+    /// 使用与追踪矩阵相同的源码位置规则，空任务或异常标注不予通过。
+    pub fn trace_complete(&self, files: &[(&str, &str)]) -> bool {
+        let tasks = self.coding_tasks();
+        !tasks.is_empty()
+            && markers(files).is_ok_and(|map| tasks.iter().all(|k| map.contains_key(k)))
+    }
     /// 按源需求定义顺序建立关系。调用者只可传入同一版本的用例观测。
     ///
     /// # Errors

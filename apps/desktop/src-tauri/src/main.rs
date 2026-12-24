@@ -55,6 +55,7 @@ fn main() {
             project::checkpoint,
             project::delivery,
             pipeline::trace_matrix,
+            pipeline::recipe,
             pipeline::pipeline,
             pipeline::run_pipeline,
             pipeline::cancel_pipeline,
