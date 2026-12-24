@@ -440,7 +440,7 @@ mod tests {
         let store = ProjectStore::open(dir.path(), dir.path()).unwrap();
         store
             .db
-            .execute_batch("DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; PRAGMA user_version=6;")
+            .execute_batch("DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; PRAGMA user_version=6;")
             .unwrap();
         drop(store);
         let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();

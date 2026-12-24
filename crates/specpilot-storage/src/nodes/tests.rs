@@ -145,12 +145,24 @@ fn authorizations_join_and_cancel() {
             details: Mutex::default(),
         };
         let mut audit = String::new();
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = crate::project::ProjectStore::open(dir.path(), dir.path()).unwrap();
+        db.workflow(
+            Some(crate::workflow::Request {
+                command: "new".into(),
+                expected: 0,
+                control: specpilot_core::flow::Control::Create(specpilot_core::Strategy::Automatic),
+            }),
+            None,
+        )
+        .unwrap();
+        let mut journal = Journal::begin(&db, 1, 1, &graph()).unwrap();
         let result = dispatch(
             &graph(),
             &Documents::default(),
             &cancel,
             &host,
-            &mut audit,
+            (&mut audit, &mut journal),
             None,
             (
                 std::path::Path::new("."),

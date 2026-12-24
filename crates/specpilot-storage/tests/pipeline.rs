@@ -6,7 +6,8 @@ use specpilot_core::{
 };
 use specpilot_storage::{
     approval::Vote,
-    nodes::{Invocation, NodeHost},
+    node_logs::Filter,
+    nodes::{Invocation, NodeHost, NodeState},
     operation::Ticket,
     pipeline::{execute, Publication, Review, RunContext},
     project::ProjectStore,
@@ -592,6 +593,21 @@ fn agent_nodes() {
     assert_eq!(sent.len(), 2);
     assert!(sent[0].contains("需求分析师") && sent[0].contains("FR-1"));
     assert!(sent[1].contains("本轮私有答复") && !sent[1].contains("FR-1"));
+    let logs = store.node_logs(Filter::default()).unwrap();
+    assert_eq!(logs.items.len(), 9);
+    assert_eq!(logs.items[0].record.path, "Agent(1)");
+    assert_eq!(logs.items[1].record.batch, 2);
+    assert_eq!(logs.items[2].record.path, "Execute");
+    assert_eq!(logs.items[2].record.state, Some(NodeState::Succeeded));
+    assert_eq!(logs.items[2].record.codes.len(), 5);
+    let payload = serde_json::to_string(&logs).unwrap();
+    assert!(
+        !payload.contains("本轮私有答复")
+            && !payload.contains("FR-1")
+            && !payload.contains("列出边界")
+    );
+    assert!(payload.contains("Authorization"));
+    assert!(logs.items.iter().take(3).all(|row| row.record.ms.is_some()));
     assert!(result.contains("Claude Code") && result.contains("Gemini CLI"));
     let history = store.workflow(None, None).unwrap();
     assert!(history
@@ -957,7 +973,7 @@ fn recover_after_host_exit() {
         .path();
     rusqlite::Connection::open(project.join("runs.sqlite3"))
         .unwrap()
-        .execute_batch("DROP TABLE resume; PRAGMA user_version=9;")
+        .execute_batch("DROP TABLE node_logs; DROP TABLE resume; PRAGMA user_version=9;")
         .unwrap();
     let mut store = prepare(root, Strategy::Automatic);
     assert!(std::fs::read_dir(&project)
@@ -1027,6 +1043,12 @@ fn controlled_commands_and_approval() {
         };
         let err = verify_with(root, &mut store, false, &reject).unwrap_err();
         assert!(err.contains("拒绝审批") && !err.contains("兼容性"), "{err}");
+        let audit = store.node_logs(Filter::default()).unwrap();
+        assert_eq!(audit.items.len(), 5);
+        assert_eq!(audit.items[0].record.codes, [("check".to_owned(), 0)]);
+        assert_eq!(audit.items[1].record.state, Some(NodeState::Failed));
+        assert_eq!(audit.items[4].record.state, Some(NodeState::Blocked));
+        assert!(!serde_json::to_string(&audit).unwrap().contains("兼容性"));
         assert_eq!(
             *reject.actions.lock().unwrap(),
             ["Command(1)", "Approval(1)"]
@@ -1090,6 +1112,15 @@ fn controlled_command_failures() {
     .unwrap();
     let reason = verify_with(root, &mut store, false, &host).unwrap_err();
     assert!(reason.contains("退出码"), "{reason}");
+    let audit = store
+        .node_logs(Filter {
+            path: "command".into(),
+            state: "Failed".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(audit.items[0].record.path, "Command(1)");
+    assert_ne!(audit.items[0].record.codes[0].1, 0);
     assert_eq!(*host.actions.lock().unwrap(), ["Command(1)"]);
     assert!(store.head().unwrap().1.unwrap().proof.is_none());
 }

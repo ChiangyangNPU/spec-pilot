@@ -224,6 +224,7 @@ fn cargo_targets(
     cancel: &AtomicBool,
     log: &mut impl FnMut(&str),
     result: &mut Verification,
+    codes: &mut Vec<(String, i32)>,
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let package = source.package()?.ok_or("缺少 Cargo 清单。")?;
     let cargo = compiler.with_file_name(format!("cargo{}", env::consts::EXE_SUFFIX));
@@ -263,6 +264,7 @@ fn cargo_targets(
                 log(line)
             }
         })?;
+        codes.push((step.into(), reading.code));
         if reading.code != 0 {
             return Err(format!("cargo {action} 失败，退出码 {}", reading.code));
         }
@@ -356,10 +358,24 @@ impl RustRunner {
         source: &Source,
         mode: CommandMode,
         cancel: &AtomicBool,
+        log: impl FnMut(&str),
+    ) -> Result<BTreeMap<String, i32>, String> {
+        Self::preflight_observed(source, mode, cancel, log, &mut Vec::new())
+    }
+
+    /// 预检时将进程返回的真实退出码依次追加到 codes，失败时也保留已观测的值。
+    ///
+    /// # Errors
+    /// 沿用预检的失败条件，未正常退出的命令不会补造退出码。
+    pub fn preflight_observed(
+        source: &Source,
+        mode: CommandMode,
+        cancel: &AtomicBool,
         mut log: impl FnMut(&str),
+        codes: &mut Vec<(String, i32)>,
     ) -> Result<BTreeMap<String, i32>, String> {
         if matches!(mode, CommandMode::Test) {
-            return Ok(Self::verify(source, &[], cancel, log)?.commands);
+            return Ok(Self::verify_observed(source, &[], cancel, log, codes)?.commands);
         }
         let check = matches!(mode, CommandMode::Check);
         let action = if check { "check" } else { "build" };
@@ -394,6 +410,7 @@ impl RustRunner {
             }
         };
         let reading = observe(&mut cmd, cancel, 60, &mut log)?;
+        codes.push((action.into(), reading.code));
         if reading.code != 0 {
             return Err(format!("{action} 失败，退出码 {}", reading.code));
         }
@@ -408,7 +425,21 @@ impl RustRunner {
         source: &Source,
         cases: &[Case],
         cancel: &AtomicBool,
+        log: impl FnMut(&str),
+    ) -> Result<Verification, String> {
+        Self::verify_observed(source, cases, cancel, log, &mut Vec::new())
+    }
+
+    /// 逐项记录构建、测试与行为程序的真实退出码。行为用例只写序号，避免泄漏参数。
+    ///
+    /// # Errors
+    /// 验证失败保留此前完整观测，诊断文本不参与退出码计算。
+    pub fn verify_observed(
+        source: &Source,
+        cases: &[Case],
+        cancel: &AtomicBool,
         mut log: impl FnMut(&str),
+        codes: &mut Vec<(String, i32)>,
     ) -> Result<Verification, String> {
         let compiler = compiler()?;
         let work = compilation_dir()?;
@@ -425,6 +456,7 @@ impl RustRunner {
                         45,
                         &mut log,
                     )?;
+                    codes.push((name.into(), reading.code));
                     if reading.code != 0 {
                         return Err(format!("{name} 失败，退出码 {}", reading.code));
                     }
@@ -435,9 +467,15 @@ impl RustRunner {
                     vec![root.join(format!("unit{}", env::consts::EXE_SUFFIX))],
                 )
             }
-            Source::Cargo { .. } => {
-                cargo_targets(source, &work, &compiler, cancel, &mut log, &mut result)?
-            }
+            Source::Cargo { .. } => cargo_targets(
+                source,
+                &work,
+                &compiler,
+                cancel,
+                &mut log,
+                &mut result,
+                codes,
+            )?,
         };
         let mut tested = false;
         for (index, path) in units.iter().enumerate() {
@@ -445,6 +483,7 @@ impl RustRunner {
             let mut cmd = Command::new(path);
             work.configure(&mut cmd);
             let tests = observe(&mut cmd, cancel, 20, &mut log)?;
+            codes.push((format!("unit-{}", index + 1), tests.code));
             let output = String::from_utf8_lossy(&tests.output);
             let summary = output
                 .lines()
@@ -464,11 +503,12 @@ impl RustRunner {
             return Err("至少需要一条已通过的测试。".into());
         }
 
-        for case in cases {
+        for (index, case) in cases.iter().enumerate() {
             log(&case.id);
             let mut cmd = Command::new(&program);
             work.configure(&mut cmd);
             let r = observe(cmd.args(&case.args), cancel, 10, &mut log)?;
+            codes.push((format!("case-{}", index + 1), r.code));
             let expected = &case.expected;
             let passed = r.code == expected.exit
                 && r.output == expected.stdout.as_bytes()

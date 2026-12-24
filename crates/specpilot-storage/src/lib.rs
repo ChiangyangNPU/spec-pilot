@@ -7,6 +7,7 @@ mod changes;
 pub mod collaboration;
 pub mod knowledge;
 pub mod manuscript;
+pub mod node_logs;
 pub mod nodes;
 pub mod operation;
 pub mod pipeline;

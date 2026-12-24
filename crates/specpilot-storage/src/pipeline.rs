@@ -468,27 +468,49 @@ pub fn execute(
     if let Some(target) = &review.resume {
         route_summary.push_str(&format!("\n断点恢复 · {target}"));
     }
-    crate::nodes::dispatch(
+    use crate::{
+        node_logs::{Issue, Journal},
+        nodes::NodeState,
+    };
+    let mut journal = Journal::begin(store, flow.run, attempt, &route)?;
+    let dispatched = crate::nodes::dispatch(
         &route,
         &docs,
         cancel,
         host,
-        &mut route_summary,
+        (&mut route_summary, &mut journal),
         resume.as_mut(),
         (root, &source),
-    )
-    .map_err(|reason| format!("{route_summary} · 中止 · {reason}"))?;
+    );
+    if let Err(reason) = dispatched {
+        journal.finish("Execute", NodeState::Blocked)?;
+        return Err(format!("{route_summary} · 中止 · {reason}"));
+    }
     // 派发之后的所有失败都随本次节点摘要记账，工作区损坏也不丢失模型调用记录。
     let reload = || load(root).map_err(|reason| format!("{route_summary} · {reason}"));
-    if !route.jobs.is_empty() && reload()? != (docs.clone(), source.clone()) {
+    if !route.jobs.is_empty() && reload().as_ref().ok() != Some(&(docs.clone(), source.clone())) {
+        journal.finish("Execute", NodeState::Blocked)?;
         return Err(format!("{route_summary} · 材料已变化，未编译。"));
     }
-    use crate::nodes::NodeState;
     if !host.state("Execute", NodeState::Running) {
+        journal.finish("Execute", NodeState::Cancelled)?;
         return Err(format!("{route_summary} · 窗口已关闭。"));
     }
     let started = std::time::Instant::now();
-    let verified = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log);
+    let row = journal.entry("Execute")?;
+    let verified = RustRunner::verify_observed(
+        &source,
+        if behavior { &plan } else { &[] },
+        cancel,
+        log,
+        &mut row.codes,
+    );
+    row.ms = Some(started.elapsed().as_millis() as u64);
+    row.issue = Some(if verified.is_err() {
+        Issue::Execution
+    } else {
+        Issue::Assertions
+    });
     // 根节点只报告真实执行器结果，发布报告与阶段推进仍由后面的复核决定。
     let (status, diagnostic) = match &verified {
         _ if cancel.load(Ordering::Acquire) => (NodeState::Cancelled, "已取消".into()),
@@ -513,6 +535,7 @@ pub fn execute(
             }
         }
     };
+    journal.finish("Execute", status)?;
     if !host.detail("Execute", Some(started.elapsed()), &diagnostic)
         || !host.state("Execute", status)
     {

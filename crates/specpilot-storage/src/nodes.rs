@@ -1,4 +1,5 @@
 //! 冻结图中的并行角色、独占命令和原生审批。只有明确授权的断点可保留完整回复，时间线只接收摘要。
+use crate::node_logs::{Issue, Journal};
 use crate::{collaboration::Assignment, manuscript::digest};
 use specpilot_core::node::{Action, Batch, Job, Material, Provider, Task};
 use specpilot_core::recipe::Route;
@@ -23,7 +24,7 @@ pub struct Invocation {
 }
 
 /// 当前尝试的节点进度，仅由宿主推送。模型正文无法改变状态。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NodeState {
     /// 等待上游或本批授权。
     Pending,
@@ -195,17 +196,18 @@ fn wait_all<H: NodeHost>(
     host: &H,
     calls: Vec<(Invocation, H::Permit)>,
     cancel: &AtomicBool,
-) -> Vec<Result<String, String>> {
+) -> Vec<(Result<String, String>, Option<Duration>)> {
     let flags = Vec::from_iter((0..calls.len()).map(|_| AtomicBool::new(false)));
     // 使用作用域线程保证所有执行器已结束才交还项目锁。仅协调线程负责广播整组取消。
     thread::scope(|scope| {
         let mut handles = Vec::new();
         for ((call, permit), stop) in calls.into_iter().zip(&flags) {
             propagate(cancel, &flags);
-            handles.push(
-                thread::Builder::new()
-                    .spawn_scoped(scope, move || worker(host, permit, call, stop)),
-            );
+            handles.push(thread::Builder::new().spawn_scoped(scope, move || {
+                // 在工作线程内独立计时，排除其他并发节点的等待。
+                let start = std::time::Instant::now();
+                (worker(host, permit, call, stop), Some(start.elapsed()))
+            }));
         }
         while handles.iter().flatten().any(|h| !h.is_finished()) {
             propagate(cancel, &flags);
@@ -217,8 +219,8 @@ fn wait_all<H: NodeHost>(
             let value = match handle {
                 Ok(h) => h
                     .join()
-                    .unwrap_or_else(|_| Err("执行器线程意外中断。".into())),
-                Err(_) => Err("无法启动执行器线程。".into()),
+                    .unwrap_or_else(|_| (Err("执行器线程意外中断。".into()), None)),
+                Err(_) => (Err("无法启动执行器线程。".into()), None),
             };
             results.push(value)
         }
@@ -242,25 +244,42 @@ struct Dispatch<'a, 'db, H> {
     replies: BTreeMap<String, String>,
     /// 未收到终态的任务，失败时全部标记阻断。
     pending: BTreeSet<String>,
+    /// 逐节点登记，仅由协调线程写入。
+    journal: &'a mut Journal<'db>,
     /// 最终随 operation 一起持久化的脱敏摘要。
     audit: &'a mut String,
 }
 
 impl<H: NodeHost> Dispatch<'_, '_, H> {
     /// 推送节点终态，同时撤销其待执行资格。失去监督时阻止下一步。
-    fn finish(&mut self, id: &str, state: NodeState) {
+    ///
+    /// # Errors
+    /// 日志未能结算时不再派发后继。
+    fn finish(&mut self, id: &str, state: NodeState) -> Result<(), String> {
+        self.journal.finish(id, state)?;
         self.pending.remove(id);
         if !self.host.state(id, state) {
             self.cancel.store(true, Ordering::Release)
         }
+        Ok(())
     }
 
     /// 将脱敏错误附到具体节点，避免并行失败时只能定位到第一项。
-    fn failed(&mut self, id: &str, reason: &str) {
+    ///
+    /// # Errors
+    /// 缺少计划或节点写入失败时停止记账。
+    fn failed(&mut self, id: &str, reason: &str) -> Result<(), String> {
         if !self.host.detail(id, None, reason) {
             self.cancel.store(true, Ordering::Release);
         }
-        self.finish(id, NodeState::Failed);
+        self.finish(
+            id,
+            if self.cancel.load(Ordering::Acquire) {
+                NodeState::Cancelled
+            } else {
+                NodeState::Failed
+            },
+        )
     }
 
     /// 记录输入摘要后核对并取得本轮许可，取消时不继续显示新的授权框。
@@ -268,7 +287,11 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
     /// # Errors
     /// 缺少材料、取消、用户拒绝或程序不可用时不返回执行资格。
     fn authorize(&mut self, job: &Job) -> Result<(Invocation, H::Permit), String> {
+        let row = self.journal.entry(&job.id)?;
+        row.issue = Some(Issue::Preparation);
         let call = prepare(job, self.docs, &self.replies)?;
+        row.input = Some(digest(&call.prompt));
+        row.issue = Some(Issue::Authorization);
         self.audit
             .push_str(&format!(" · 输入 {}", digest(&call.prompt)));
         active(self.cancel)?;
@@ -309,9 +332,13 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
         }
         let start = std::time::Instant::now();
         // 计时包含本机确认等待。诊断只通过监督通道送往当前窗口。
+        let mut issue = Issue::Changed;
+        let mut codes = Vec::new();
         let perform = || -> Result<String, String> {
             self.unchanged()?;
+            issue = Issue::Authorization;
             self.host.decide(id, action)?;
+            issue = Issue::Changed;
             self.unchanged()?;
             let Some(mode) = mode else {
                 return Ok("人工同意".into());
@@ -321,11 +348,23 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
                     self.cancel.store(true, Ordering::Release)
                 }
             };
-            let codes = RustRunner::preflight(self.local.1, mode, self.cancel, output)?;
+            issue = Issue::Execution;
+            let result = RustRunner::preflight_observed(
+                self.local.1,
+                mode,
+                self.cancel,
+                output,
+                &mut codes,
+            )?;
+            issue = Issue::Changed;
             self.unchanged()?;
-            Ok(format!("退出码 {codes:?}"))
+            Ok(format!("退出码 {result:?}"))
         };
         let result = perform();
+        let row = self.journal.entry(id)?;
+        row.ms = Some(start.elapsed().as_millis() as u64);
+        row.codes = codes;
+        row.issue = Some(issue);
         let detail = match &result {
             Ok(text) | Err(text) => text,
         };
@@ -340,7 +379,7 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
         } else {
             NodeState::Failed
         };
-        self.finish(id, state);
+        self.finish(id, state)?;
         active(self.cancel)?;
         result
             .map(|_| ())
@@ -375,7 +414,8 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
                 self.audit
                     .push_str(&format!(" · 已复用 · 输出 {}", digest(text)));
                 self.replies.insert(id.clone(), text.into());
-                self.finish(id, NodeState::Reused);
+                self.journal.entry(id)?.output = Some(digest(text));
+                self.finish(id, NodeState::Reused)?;
                 continue;
             }
             match self.authorize(job) {
@@ -384,7 +424,7 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
                     calls.push((call, permit));
                 }
                 Err(reason) => {
-                    self.failed(id, &reason);
+                    self.failed(id, &reason)?;
                     return Err(format!("{id} · {reason}"));
                 }
             }
@@ -392,10 +432,13 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
         active(self.cancel)?;
         let results = wait_all(self.host, calls, self.cancel);
         let mut failure = None;
-        for ((id, input), result) in sent.into_iter().zip(results) {
+        for ((id, input), (result, elapsed)) in sent.into_iter().zip(results) {
+            let row = self.journal.entry(id)?;
+            row.ms = elapsed.map(|d| d.as_millis() as u64);
+            row.issue = Some(Issue::Execution);
             self.audit.push_str(&format!("\n{id}"));
             if self.cancel.load(Ordering::Acquire) {
-                self.finish(id, NodeState::Cancelled);
+                self.finish(id, NodeState::Cancelled)?;
                 self.audit.push_str(" · 已取消");
                 continue;
             }
@@ -403,19 +446,21 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
                 Ok(text) => {
                     self.audit
                         .push_str(&format!(" · 完成 · 输出 {}", digest(&text)));
+                    row.output = Some(digest(&text));
+                    row.issue = Some(Issue::Checkpoint);
                     if let Some(cache) = &mut self.resume {
                         if let Err(reason) = cache.save(id, input, &text) {
-                            self.failed(id, &reason);
+                            self.failed(id, &reason)?;
                             failure.get_or_insert(reason);
                             continue;
                         }
                     }
-                    self.finish(id, NodeState::Succeeded);
+                    self.finish(id, NodeState::Succeeded)?;
                     self.replies.insert(id.clone(), text);
                 }
                 Err(reason) => {
                     self.audit.push_str(&format!(" · 失败 · {reason}"));
-                    self.failed(id, &reason);
+                    self.failed(id, &reason)?;
                     failure.get_or_insert(format!("{id} · {reason}"));
                 }
             }
@@ -432,13 +477,13 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
 ///
 /// # Errors
 /// 预演被阻断、授权失败、取消或无完整结果时返回脱敏原因，仅授权断点可保留先前成功的正文。
-pub(crate) fn dispatch(
+pub(crate) fn dispatch<'db>(
     route: &Route,
     docs: &Documents,
     cancel: &AtomicBool,
     host: &impl NodeHost,
-    audit: &mut String,
-    resume: Option<&mut crate::resume::Resume<'_>>,
+    (audit, journal): (&mut String, &mut Journal<'db>),
+    resume: Option<&mut crate::resume::Resume<'db>>,
     local: (&std::path::Path, &specpilot_workspace::Source),
 ) -> Result<(), String> {
     if !route.allowed {
@@ -451,6 +496,7 @@ pub(crate) fn dispatch(
         cancel,
         docs,
         audit,
+        journal,
         pending: BTreeSet::new(),
         replies: BTreeMap::new(),
     };
@@ -469,7 +515,7 @@ pub(crate) fn dispatch(
         if let Err(reason) = state.batch(batch, &route.jobs) {
             for id in std::mem::take(&mut state.pending) {
                 state.audit.push_str(&format!("\n{id} · 未启动"));
-                state.finish(&id, NodeState::Blocked);
+                state.finish(&id, NodeState::Blocked)?;
             }
             return Err(reason);
         }

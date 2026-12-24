@@ -204,6 +204,10 @@ function installDesktop(config = {}) {
       case 'checkpoint':
         window.vote = args.vote
         return {version: 1, run: 1, stage: args.vote ? 'Design' : 'Requirements', revision: 'abc', material: '<b>内容</b>', action: '确认', issues: args.vote ? ['缺少设计'] : []}
+      case 'node_logs':
+        window.lastFilter = args
+        if (window.logsFail) throw '项目正在操作，请稍后重试。'
+        return args.filter.before ? config.logsTail : config.logs
       case 'workflow': {
         const timeline = window.timeline
         if (args.request) {
@@ -1586,7 +1590,7 @@ test('replay follows a fixed run across pages without issuing controls', async f
   await page.click('a[href="#center"]')
   await page.click('#flow-more')
   assert.equal(await page.locator('.run-group').count(),2)
-  await page.locator('.run-group button').last().click()
+  await page.getByRole('button',{name:'从头回放'}).last().click()
   await page.waitForSelector('#replay-map > div',{state:'attached'})
   assert.match(await page.textContent('#replay-detail'),/事件 1\n.*<b>摘要<\/b>[\s\S]*build = 0/)
   assert.equal(await page.locator('#replay-detail b').count(),0)
@@ -1622,4 +1626,40 @@ test('replay refuses mismatched frames and clears on deselection', async functio
   await page.click('a[href="#project"]')
   await page.click('#clear-project')
   assert.equal(await page.textContent('#replay-detail'),'')
+})
+
+/** 日志页只查询当前选择，筛选不沿用旧游标，错误可重试且切换项目后清除。 */
+test('node logs isolate filters, pages and project selection', async function nodeLogs(t) {
+  const record = {path:'Subflow(1)/Command(1)',kind:'代码检查',batch:1,state:'Failed',issue:'Execution',codes:[['check',1]],ms:14}
+  const row = {run:1,attempt:3,at:15,record}
+  const logs = {items:[row],before:4}
+  const logsTail = {items:[{...row,record:{...record,path:'<b>未知</b>',state:null}}],before:null}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),logs,logsTail})
+  await page.setViewportSize({width:640,height:540})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.getByRole('button',{name:'节点日志',exact:true}).click()
+  await page.click('#logs-list summary')
+  assert.match(await page.textContent('#logs-list'),/失败 · 14 ms[\s\S]*退出码 1/)
+  assert.equal(await page.evaluate(() => window.lastFilter.filter.run),1)
+  await page.click('#logs-more')
+  assert.equal(await page.evaluate(() => window.lastFilter.filter.before),4)
+  assert.match(await page.textContent('#logs-list'),/结果未知/)
+  assert.equal(await page.locator('#logs-list b').count(),0)
+  await page.fill('#logs-attempt','3')
+  await page.selectOption('#logs-state','Failed')
+  await page.fill('#logs-path','Command')
+  await page.press('#logs-path','Enter')
+  assert.deepEqual(await page.evaluate(() => window.lastFilter),{selection:0,filter:{run:1,attempt:3,state:'Failed',path:'Command',before:null}})
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.evaluate(() => { window.logsFail = true })
+  await page.click('#logs-reset')
+  assert.match(await page.textContent('#logs-status'),/稍后重试/)
+  await page.evaluate(() => { window.logsFail = false })
+  await page.click('#logs-search')
+  await page.waitForSelector('#logs-list summary')
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  assert.equal(await page.textContent('#logs-list'),'')
 })

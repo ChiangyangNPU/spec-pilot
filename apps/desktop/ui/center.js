@@ -19,6 +19,7 @@ function initializeCenter(bridge, openTrace) {
   const labels = {Active: '待处理', Paused: '已暂停', Stopped: '已停止', Delivered: '已验收'}
   const selectAgent = initializeAgent(bridge, update)
   const replay = initializeReplay(bridge, describe)
+  const logs = initializeNodeLogs(bridge)
   let session
 
   /** 按服务端状态生成可复用的运行摘要，缺失时引导首次创建。 */
@@ -30,6 +31,7 @@ function initializeCenter(bridge, openTrace) {
   function render(snapshot, append) {
     const flow = snapshot.current
     if (!append) {
+      logs.reset(session.selection)
       replay.reset(session.selection)
       session.group = null
       session.snapshot = snapshot
@@ -62,7 +64,7 @@ function initializeCenter(bridge, openTrace) {
         session.group = {run, end: entry.seq}
         const group = document.createElement('div')
         group.className = 'tools run-group'
-        group.append('运行 #' + run, replay.button(session.group, run, '从头回放'))
+        group.append('运行 #' + run, replay.button(session.group, run, '从头回放'), logs.button(run))
         events.append(group)
       }
       const detail = document.createElement('details')
@@ -144,6 +146,7 @@ function initializeCenter(bridge, openTrace) {
 
   /** 重置页面与分页游标。选择号 0 也合法，不能用真假值判断。 */
   return function select(selection) {
+    logs.reset(selection)
     replay.reset(selection)
     selectAgent(selection, null)
     session = selection == null ? null : {selection}

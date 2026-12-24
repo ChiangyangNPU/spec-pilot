@@ -419,3 +419,21 @@ pub(crate) async fn sessions(
 ) -> Result<specpilot_storage::sessions::History, String> {
     with_project(app, selection, move |_, store| store.sessions(request)).await
 }
+
+/// 仅查询当前选择的本地节点日志。查询和执行共用项目锁，不接受路径。
+///
+/// # Errors
+/// 选择已过期、执行尚未结束或数据损坏时保留重试入口。
+#[tauri::command]
+pub(crate) async fn node_logs(
+    app: AppHandle,
+    selection: u32,
+    filter: specpilot_storage::node_logs::Filter,
+) -> Result<specpilot_storage::node_logs::Page, String> {
+    with_project(app, selection, move |_, store| {
+        store
+            .node_logs(filter)
+            .map_err(|_| "节点日志不可用，请刷新重试。".into())
+    })
+    .await
+}

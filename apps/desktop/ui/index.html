@@ -17,6 +17,7 @@
   <script src="home.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="recipe.js" defer></script>
+  <script src="node-logs.js" defer></script>
   <script src="replay.js" defer></script>
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
@@ -205,6 +206,20 @@
           <button type="button" class="jump" data-page="trace">追踪矩阵 →</button>
           <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
         </div>
+        <details class="panel" id="logs">
+          <summary>节点执行日志</summary>
+          <p>按尝试倒序、同次按计划顺序显示。仅保留执行摘要，节点完成不代表阶段已通过。</p>
+          <div class="tools" id="logs-filters">
+            <input type="number" id="logs-run" min="1" placeholder="运行号" aria-label="运行号">
+            <input type="number" id="logs-attempt" min="1" placeholder="尝试号" aria-label="尝试号">
+            <input type="search" id="logs-path" maxlength="64" placeholder="节点路径，如 Agent(1)" aria-label="节点路径">
+            <select id="logs-state" aria-label="节点状态"><option value="">所有状态</option></select>
+            <button id="logs-search" class="primary">查询</button><button id="logs-reset">清空筛选</button>
+          </div>
+          <p id="logs-status" role="status"></p>
+          <div id="logs-list"></div>
+          <button id="logs-more" hidden>加载更多日志</button>
+        </details>
         <div class="panel"><h2>运行时间线</h2>
           <p>按事件倒序排列。可从创建时回放，或展开事件定位到当时的状态。</p>
           <section id="replay" hidden aria-label="只读回放" tabindex="-1">
