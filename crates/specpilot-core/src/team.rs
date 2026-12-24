@@ -76,6 +76,30 @@ pub enum Intent {
         /// 用户逐次确认的明文。
         note: Note,
     },
+    /// 引用回复或管理阻塞问题，身份和发布时间由服务端锁定。
+    Discuss {
+        /// 空间事件号。
+        expected: i64,
+        /// 当前正式文件的摘要。
+        revision: String,
+        /// 已读动态编号。
+        seen: i64,
+        /// 用户确认的操作。
+        change: Change,
+    },
+    /// 返修后原子发布并再次指派。
+    Resubmit {
+        /// 退回事件号。
+        expected: i64,
+        /// 已读动态编号。
+        seen: i64,
+        /// 新的正式需求摘要。
+        revision: String,
+        /// 按原来的关联策略核对。
+        commit: Option<String>,
+        /// 原评审人，须仍然有效。
+        reviewer: String,
+    },
     /// 针对已存在的修订指派或决定。
     Review {
         /// 所见最新事件号。
@@ -158,10 +182,64 @@ impl Note {
     }
 }
 
+/// 用户对当前讨论的意图。状态变更不允许携带自定义文本。
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum Change {
+    /// 当前评审人提出阻塞问题。
+    Issue {
+        /// 含可选需求编号的意见。
+        note: Note,
+    },
+    /// 引用根评论，沿用其需求条目。
+    Reply {
+        /// 原始评论编号。
+        parent: i64,
+        /// 单行明文。
+        note: Note,
+    },
+    /// 当前评审人变更问题状态。
+    Resolve {
+        /// 原问题编号。
+        parent: i64,
+        /// 真表示解决，假表示重开。
+        resolved: bool,
+    },
+}
+
+/// 普通意见不阻止审批，问题只允许评审人处置。
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Copy, Clone)]
+pub enum CommentKind {
+    /// 普通意见。
+    Note,
+    /// 阻塞问题。
+    Issue,
+    /// 引用根评论。
+    Reply,
+    /// 已解决。
+    Resolved,
+    /// 再次打开。
+    Reopened,
+}
+
+/// 当前发布的问题及最后一次有效处置。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Issue {
+    /// 首次提出问题的记录。
+    pub root: Comment,
+    /// 缺少状态事件时为未解决。
+    pub resolved: bool,
+}
+
 /// 发布事件号区分再次采用相同摘要的两次讨论。
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Comment {
+    /// 由服务器派生的动态类型。
+    pub kind: CommentKind,
+    /// 引用根，只有普通意见与新问题为空。
+    pub parent: Option<i64>,
     /// 空间内的连续评论序号。
     pub id: i64,
     /// 本轮发布事件号。
@@ -241,6 +319,8 @@ pub struct Workspace {
     pub publication: i64,
     /// 按独立序号降序的最近二十条讨论。
     pub comments: Vec<Comment>,
+    /// 未解决优先的阻塞问题，与最近动态窗口独立。
+    pub issues: Vec<Issue>,
     /// 按版本降序，至多二十项。
     pub entries: Vec<Entry>,
 }
@@ -282,6 +362,26 @@ impl Workspace {
     pub fn discussion_valid(&self) -> bool {
         let seen = self.seen();
         let top = self.version();
+        let mut ids = std::collections::BTreeSet::new();
+        if self.issues.len() > 12
+            || self.issues.iter().any(|issue| {
+                let c = &issue.root;
+                c.kind != CommentKind::Issue
+                    || c.parent.is_some()
+                    || !ids.insert(c.id)
+                    || !(1..=seen).contains(&c.id)
+                    || c.at <= 0
+                    || !member_name(&c.member)
+                    || !c.note.valid()
+                    || c.publication != self.publication
+                    || self
+                        .entries
+                        .first()
+                        .is_none_or(|e| e.revision != c.revision)
+            })
+        {
+            return false;
+        }
         let recent = self.entries.iter().find(|e| e.kind == Kind::Published);
         (if top == 0 {
             self.publication == 0
@@ -294,6 +394,10 @@ impl Workspace {
             && self.comments.len() == seen.min(20) as usize
             && self.comments.iter().enumerate().all(|(i, c)| {
                 c.id == seen - i as i64
+                    && match c.kind {
+                        CommentKind::Note | CommentKind::Issue => c.parent.is_none(),
+                        _ => c.parent.is_some_and(|id| (1..c.id).contains(&id)),
+                    }
                     && c.at > 0
                     && c.note.valid()
                     && member_name(&c.member)

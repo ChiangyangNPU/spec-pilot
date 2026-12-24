@@ -40,6 +40,13 @@ function initializeTeam(invoke,changed) {
   const position = document.querySelector('#team-target')
   const bytes = document.querySelector('#team-bytes')
   const send = document.querySelector('#team-send')
+  const issue = document.querySelector('#team-issue')
+  const issues = document.querySelector('#team-issues')
+  const blocked = document.querySelector('#team-blocked')
+  const reset = document.querySelector('#team-reset')
+  const context = document.querySelector('#team-context')
+  const resubmit = document.querySelector('#team-resubmit')
+  let citation
   const labels = {Published:'待指派',Assigned:'待评审',Approved:'已通过',Rejected:'已退回',Revoked:'撤权失效'}
   let current
 
@@ -113,7 +120,45 @@ function initializeTeam(invoke,changed) {
   function countBytes() {
     const size = new TextEncoder().encode(note.value.trim()).length
     bytes.textContent = size+' / 480 字节'
-    send.disabled = size === 0 || size > 480
+    issue.disabled = send.disabled = size === 0 || size > 480
+  }
+
+  /** 引用锁定目标，取消后允许改选条目。所有标签均作为纯文本呈现。 */
+  function quote(item) {
+    citation = item
+    position.disabled = !!item
+    reset.hidden = !item
+    issue.hidden = !!item || current?.data?.workspace.role !== 'Reviewer'
+    send.textContent = item ? '发送回复' : '发送评论'
+    context.textContent = item ? '回复 #'+item.id+' · '+item.member+' · '+item.note.text : ''
+    if (item) position.value = item.note.target ?? ''
+  }
+
+  /** 保留已输入的文字，取消引用只释放位置绑定。 */
+  function cancelQuote() {
+    quote(null)
+    note.focus()
+  }
+  reset.addEventListener('click',cancelQuote)
+
+  /** 只对当前发布的根意见提供操作，解决权归当前评审人。 */
+  function threadActions(row,item,workspace,resolved) {
+    if (compose.hidden || item.parent || item.publication !== workspace.publication) return
+    const reply = document.createElement('button')
+    reply.textContent = '回复'
+    /** 编辑器指向被引用的原文，发送仍需原生确认。 */
+    reply.onclick = function selectRoot() {
+      quote(item)
+      note.focus()
+    }
+    row.append(reply)
+    if (resolved == null || workspace.role !== 'Reviewer') return
+    const toggle = document.createElement('button')
+    toggle.textContent = resolved ? '重开问题' : '标记解决'
+    toggle.dataset.resolve = item.id
+    toggle.dataset.resolved = String(!resolved)
+    toggle.onclick = request
+    row.append(toggle)
   }
 
   /** 保留同一次指派中尚未发出的意见。换项目、退出或更换任务时销毁。 */
@@ -121,7 +166,12 @@ function initializeTeam(invoke,changed) {
     const workspace = data?.workspace
     const head = workspace?.entries[0]
     const items = workspace?.comments ?? []
-    discussion.hidden = !items.length && !data?.targets
+    const roots = workspace?.issues ?? []
+    const count = roots.filter(item => !item.resolved).length
+    issues.replaceChildren()
+    blocked.textContent = count ? count+' 个阻塞问题待解决，解决后才能通过。' : ''
+    approve.disabled = count > 0
+    discussion.hidden = !items.length && !roots.length && !data?.targets
     compose.hidden = !data?.targets
     position.replaceChildren(new Option('整份需求',''))
     note.value = ''
@@ -134,14 +184,23 @@ function initializeTeam(invoke,changed) {
         position.value = current.draft.target
       }
     }
+    quote(data?.targets ? current.draft?.citation : null)
     countBytes()
+    for (const {root,resolved} of roots) {
+      const row = document.createElement('li')
+      row.textContent = (resolved ? '已解决' : '待解决')+' #'+root.id+' · '+root.member+' · '+(root.note.target || '整份需求')+' · '+root.note.text+' '
+      threadActions(row,root,workspace,resolved)
+      issues.append(row)
+    }
     for (const item of items) {
       const row = document.createElement('li')
       const meta = document.createElement('small')
       const message = document.createElement('p')
       meta.textContent = (item.publication === workspace.publication ? '当前' : '历史')+'发布 #'+item.publication+' · '+(item.note.target || '整份需求')+' · '+item.member+' · '+new Date(item.at*1000).toLocaleString()
+      meta.textContent += ' · #'+item.id+(item.parent ? ' → #'+item.parent : '')+(item.kind === 'Issue' ? ' · 阻塞问题' : '')
       message.textContent = item.note.text
       row.append(meta,message)
+      if (item.kind !== 'Issue') threadActions(row,item,workspace)
       comments.append(row)
     }
   }
@@ -159,7 +218,8 @@ function initializeTeam(invoke,changed) {
     commit.hidden = true
     history.replaceChildren()
     task.textContent = reviewer.value = material.textContent = ''
-    decision.hidden = assignment.hidden = true
+    resubmit.hidden = decision.hidden = assignment.hidden = true
+    resubmit.textContent = '提交返修'
     renderShelf()
     renderDirectory(data?.workspace)
     renderDiscussion(data)
@@ -178,6 +238,8 @@ function initializeTeam(invoke,changed) {
       commit.textContent = '关联提交 '+head.commit+'\n指派或评审前将在本机核验。请先通过 Git 取得该提交。'
     }
     if (head) {
+      resubmit.hidden = !author || !data.local || matches || head.kind !== 'Rejected' || head.author !== workspace.member
+      if (!resubmit.hidden) resubmit.textContent = (head.commit ? '关联 Git 并' : '')+'提交返修给 '+head.reviewer
       task.textContent = '上次核对 · '+labels[head.kind]+' · 作者 '+head.author+(head.reviewer ? ' · 评审人 '+head.reviewer : '')
       assignment.hidden = !author || !matches || head.author !== workspace.member || !['Published','Assigned','Revoked'].includes(head.kind)
       decision.hidden = author || !matches || !data.material || head.kind !== 'Assigned' || head.reviewer !== workspace.member
@@ -203,14 +265,28 @@ function initializeTeam(invoke,changed) {
       action.id = Number(target.dataset.bookmark)
     }
     if (!compose.hidden && owner.data) {
-      owner.draft = {version:owner.data.workspace.entries[0].version,text:note.value,target:position.value}
+      owner.draft = {version:owner.data.workspace.entries[0].version,text:note.value,target:position.value,citation}
     }
-    if ([publish,publishGit,assign,approve,reject,send].includes(target)) {
+    if (target.dataset.resolve || [publish,publishGit,resubmit,assign,approve,reject,send,issue].includes(target)) {
       if (!owner.data?.local) return
       action.kind = target === publishGit ? 'PublishGit' : target === publish ? 'Publish' : 'Review'
-      if (target === send) {
-        action.kind = 'Comment'
-        action.note = {target:position.value || null,text:note.value.trim()}
+      if (target === resubmit) {
+        action.kind = 'Resubmit'
+        action.reviewer = owner.data.workspace.entries[0].reviewer
+      }
+      if (target === send || target === issue) {
+        const draft = {target:position.value || null,text:note.value.trim()}
+        if (citation || target === issue) {
+          action.kind = 'Discuss'
+          action.change = citation ? {kind:'Reply',parent:citation.id,note:draft} : {kind:'Issue',note:draft}
+        } else {
+          action.kind = 'Comment'
+          action.note = draft
+        }
+      }
+      if (target.dataset.resolve) {
+        action.kind = 'Discuss'
+        action.change = {kind:'Resolve',parent:Number(target.dataset.resolve),resolved:target.dataset.resolved === 'true'}
       }
       if (target === assign) action.decision = {kind:'Assign',reviewer:reviewer.value.trim()}
       if (target === approve || target === reject) action.decision = {kind:target === approve ? 'Approve' : 'Reject'}
@@ -223,7 +299,7 @@ function initializeTeam(invoke,changed) {
     try {
       const data = await invoke('team_sync',{selection:owner.selection,action})
       if (owner !== current) return
-      if (!data || target === send) owner.draft = null
+      if (!data || target === send || target === issue) owner.draft = null
       owner.data = data
       owner.connected = !!data
       status.textContent = ''
@@ -250,6 +326,6 @@ function initializeTeam(invoke,changed) {
     status.textContent = ''
     render()
   }
-  for (const button of [connect,refresh,publish,publishGit,leave,assign,approve,reject,send]) button.addEventListener('click',request)
+  for (const button of [connect,refresh,publish,publishGit,leave,assign,approve,reject,send,issue,resubmit]) button.addEventListener('click',request)
   return {select,busy}
 }

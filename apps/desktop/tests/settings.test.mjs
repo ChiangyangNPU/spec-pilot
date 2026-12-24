@@ -2807,3 +2807,41 @@ test('team bookmarks are local and reconnect by id', async function teamBookmark
   assert.deepEqual(await page.evaluate(() => window.bookmarkRequest.action),{kind:'Remove',id:7})
   assert.equal(await page.evaluate(() => window.teamCalls.length),2)
 })
+/** 引用沿用原始位置，当前评审人可处置，未解决时禁止通过。 */
+test('team issues lock approval and preserve reply target', async function teamIssues(t) {
+  const revision = 'a'.repeat(64)
+  const root = {id:2,publication:1,member:'bob',kind:'Issue',note:{target:'FR-1',text:'<em>遗漏</em>'}}
+  const team = {origin:'https://example.org',local:revision,targets:['FR-1'],material:'验收',workspace:{
+    member:'bob',role:'Reviewer',space:'c'.repeat(32),publication:1,issues:[{root,resolved:false}],
+    entries:[{author:'alice',member:'alice',reviewer:'bob',kind:'Assigned',version:2,revision,at:123}],comments:[]}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.click('#home-open')
+  await page.click('#team-panel > summary')
+  await page.click('#team-connect')
+  assert.ok(await page.isDisabled('#team-approve'))
+  assert.equal(await page.locator('#team-issues em').count(),0)
+  await page.click('#team-issues button:first-of-type')
+  assert.ok(await page.isDisabled('#team-target'))
+  await page.fill('#team-note','已核对')
+  await page.click('#team-send')
+  assert.deepEqual(await page.evaluate(() => window.teamCalls.at(-1).action.change),{kind:'Reply',parent:2,note:{target:'FR-1',text:'已核对'}})
+  await page.click('#team-issues button[data-resolve]')
+  assert.deepEqual(await page.evaluate(() => window.teamCalls.at(-1).action.change),{kind:'Resolve',parent:2,resolved:true})
+  await page.fill('#team-note','缺少验收条件')
+  await page.click('#team-issue')
+  assert.equal(await page.evaluate(() => window.teamCalls.at(-1).action.change.kind),'Issue')
+})
+
+/** 退回后只让原作者送审新摘要，提交号留给原生宿主读取。 */
+test('team resubmission uses the original reviewer', async function resubmission(t) {
+  const team = {origin:'https://example.org',local:'b'.repeat(64),workspace:{
+    member:'alice',role:'Publisher',space:'c'.repeat(32),publication:1,
+    entries:[{author:'alice',member:'bob',reviewer:'bob',kind:'Rejected',version:3,revision:'a'.repeat(64),commit:'c'.repeat(40),at:123}]}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.click('#home-open')
+  await page.click('#team-panel > summary')
+  await page.click('#team-connect')
+  assert.match(await page.textContent('#team-resubmit'),/Git.*bob/)
+  await page.click('#team-resubmit')
+  assert.deepEqual(await page.evaluate(() => window.teamCalls.at(-1).action),{kind:'Resubmit',reviewer:'bob',expected:3,revision:team.local})
+})

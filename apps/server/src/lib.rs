@@ -95,11 +95,12 @@ impl Service {
         tx.execute_batch(review::GIT)?;
         tx.execute_batch(comments::UPGRADE)?;
         tx.execute_batch(directory::UPGRADE)?;
+        tx.execute_batch(comments::THREADS)?;
         tx.commit()?;
         Self::open(path)
     }
 
-    /// 管理员停服备份后显式升级 v1 至 v4 空间，不更改已有凭据或事件序号。
+    /// 管理员停服备份后显式升级 v1 至 v5 空间，不更改已有凭据或事件序号。
     ///
     /// # Errors
     /// 错误来源、不支持的版本 或结构不兼容时拒绝升级。
@@ -109,7 +110,7 @@ impl Service {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let app: i32 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if app != APP || !matches!(version, 1..=4) {
+        if app != APP || !matches!(version, 1..=5) {
             return Err(Error::Storage);
         }
         let space: String = tx.query_row(
@@ -129,7 +130,10 @@ impl Service {
         if version < 4 {
             tx.execute_batch(comments::UPGRADE)?;
         }
-        tx.execute_batch(directory::UPGRADE)?;
+        if version < 5 {
+            tx.execute_batch(directory::UPGRADE)?;
+        }
+        tx.execute_batch(comments::THREADS)?;
         review::history(&tx)?;
         tx.commit()?;
         Ok(())
@@ -154,7 +158,7 @@ impl Service {
         db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
         let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (app, version) != (APP, 5) {
+        if (app, version) != (APP, 6) {
             return Err(Error::Storage);
         }
         let space: String = db.query_row(
@@ -257,6 +261,7 @@ impl Service {
             entries,
             publication: comments::publication(&tx)?,
             comments: comments::history(&tx)?,
+            issues: comments::issues(&tx)?,
         };
         if !workspace.directory.valid(&workspace.member, role) || !workspace.discussion_valid() {
             return Err(Error::Storage);

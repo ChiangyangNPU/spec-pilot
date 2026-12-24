@@ -88,6 +88,58 @@ pub(super) fn apply(
             }
             (revision, member, None, "Published", commit)
         }
+        Intent::Discuss {
+            expected,
+            revision,
+            seen,
+            change,
+        } => {
+            comments::check(tx, seen)?;
+            let entry = latest
+                .filter(|e| e.version == expected && e.revision == revision)
+                .ok_or(Error::Conflict)?;
+            return comments::discuss(tx, entry, member, role, change);
+        }
+        Intent::Resubmit {
+            expected,
+            revision,
+            seen,
+            commit,
+            reviewer,
+        } => {
+            comments::check(tx, seen)?;
+            let old = latest
+                .filter(|e| e.kind == Kind::Rejected && e.version == expected)
+                .ok_or(Error::Conflict)?;
+            if old.author != member
+                || old.reviewer.as_ref() != Some(&reviewer)
+                || old.commit.is_some() != commit.is_some()
+            {
+                return Err(Error::Denied);
+            }
+            // 两次追加共享调用事务。复用发布和指派规则，第二次失败也不会留下孤立发布。
+            apply(
+                tx,
+                member,
+                role,
+                Intent::Publish {
+                    expected,
+                    revision: revision.clone(),
+                    commit,
+                },
+            )?;
+            return apply(
+                tx,
+                member,
+                role,
+                Intent::Review {
+                    expected: tx.last_insert_rowid(),
+                    revision,
+                    seen,
+                    decision: Decision::Assign { reviewer },
+                },
+            );
+        }
         Intent::Comment {
             expected,
             revision,
@@ -120,6 +172,9 @@ pub(super) fn apply(
                         return Err(Error::Denied);
                     }
                     (reviewer, "Assigned")
+                }
+                Decision::Approve if comments::issues(tx)?.iter().any(|i| !i.resolved) => {
+                    return Err(Error::Conflict)
                 }
                 Decision::Approve => (member.to_owned(), "Approved"),
                 Decision::Reject => (member.to_owned(), "Rejected"),

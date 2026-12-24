@@ -1,7 +1,7 @@
 //! 指派中的双方共享明文意见。与审批事件分表排序，使用同一写事务检查两个版本。
 use crate::Error;
 use rusqlite::{params, Connection};
-use specpilot_core::team::{Comment, Entry, Note, Role};
+use specpilot_core::team::{Change, Comment, CommentKind, Entry, Issue, Note, Role};
 
 /// v4 从发布事件回查摘要，评论表无可修改的状态位。
 pub(super) const UPGRADE: &str = "
@@ -15,6 +15,14 @@ CREATE TABLE comments(
   at INTEGER NOT NULL
 );
 PRAGMA user_version=4;";
+
+/// v6 旧意见保持普通根评论。状态也按评论序号比较，不能通过并发覆盖。
+pub(super) const THREADS:&str="
+ALTER TABLE comments ADD COLUMN kind TEXT NOT NULL DEFAULT 'Note' CHECK(kind IN ('Note','Issue','Reply','Resolved','Reopened'));
+ALTER TABLE comments ADD COLUMN parent INTEGER REFERENCES comments(id);
+CREATE INDEX discussion ON comments(publication,kind,id);
+CREATE INDEX replies ON comments(parent,id);
+PRAGMA user_version=6;";
 
 /// 定位活动发布，不依赖最近二十条事件内仍包含该发布。
 ///
@@ -71,24 +79,118 @@ pub(super) fn append(
 /// 结构损坏或字段类型不符时拒绝生成快照。
 pub(super) fn history(db: &Connection) -> Result<Vec<Comment>, Error> {
     let mut stmt = db.prepare(
-        "SELECT c.id,c.publication,e.revision,c.member,c.target,c.body,c.at
+        "SELECT c.id,c.publication,e.revision,c.member,c.target,c.body,c.at,c.kind,c.parent
         FROM comments c JOIN events e ON e.version=c.publication AND e.kind='Published'
         ORDER BY c.id DESC LIMIT 20",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok(Comment {
-            id: row.get(0)?,
-            publication: row.get(1)?,
-            revision: row.get(2)?,
-            member: row.get(3)?,
-            note: Note {
-                target: row.get(4)?,
-                text: row.get(5)?,
-            },
-            at: row.get(6)?,
+    let rows = stmt.query_map([], decode)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// 两个窗口使用相同字段顺序，遇到未知动态类别时拒绝投影。
+///
+/// # Errors
+/// 表结构异常、字段类型不符或类别损坏时中止整个请求。
+fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comment> {
+    let kind = match row.get::<_, String>(7)?.as_str() {
+        "Note" => CommentKind::Note,
+        "Issue" => CommentKind::Issue,
+        "Reply" => CommentKind::Reply,
+        "Resolved" => CommentKind::Resolved,
+        "Reopened" => CommentKind::Reopened,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    Ok(Comment {
+        kind,
+        parent: row.get(8)?,
+        id: row.get(0)?,
+        publication: row.get(1)?,
+        revision: row.get(2)?,
+        member: row.get(3)?,
+        note: Note {
+            target: row.get(4)?,
+            text: row.get(5)?,
+        },
+        at: row.get(6)?,
+    })
+}
+
+/// 获取当前发布全部未解决问题和最近解决的问题。窗口不依赖动态列表中的回复数量。
+///
+/// # Errors
+/// 任何根记录或投影损坏均中止请求。
+pub(super) fn issues(db: &Connection) -> Result<Vec<Issue>, Error> {
+    let mut stmt=db.prepare("SELECT c.id,c.publication,e.revision,c.member,c.target,c.body,c.at,c.kind,c.parent,
+       coalesce((SELECT kind='Resolved' FROM comments WHERE parent=c.id AND kind IN ('Resolved','Reopened') ORDER BY id DESC LIMIT 1),0) AS resolved
+       FROM comments c JOIN events e ON e.version=c.publication
+       WHERE c.publication=? AND c.kind='Issue' ORDER BY resolved ASC,c.id DESC LIMIT 12")?;
+    let rows = stmt.query_map([publication(db)?], |r| {
+        Ok(Issue {
+            root: decode(r)?,
+            resolved: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// 只允许当前双方引用本轮根记录。解决和重开必须由当前评审人操作。
+///
+/// # Errors
+/// 旧版、回复套回复、目标条目不同、未授权或超过未解决上限均不写入。
+pub(super) fn discuss(
+    db: &Connection,
+    entry: &Entry,
+    member: &str,
+    role: Role,
+    change: Change,
+) -> Result<(), Error> {
+    if !entry.may_comment(member, role)
+        || (role != Role::Reviewer && !matches!(change, Change::Reply { .. }))
+    {
+        return Err(Error::Denied);
+    }
+    let version = publication(db)?;
+    let (kind, parent, note) = match change {
+        Change::Issue { note } => ("Issue", None, note),
+        Change::Reply { parent, note } => ("Reply", Some(parent), note),
+        Change::Resolve { parent, resolved } => {
+            let list = issues(db)?;
+            let item = list
+                .iter()
+                .find(|i| i.root.id == parent && i.resolved != resolved)
+                .ok_or(Error::Conflict)?;
+            let (kind, text) = if resolved {
+                ("Resolved", "已解决")
+            } else {
+                ("Reopened", "已重开")
+            };
+            (
+                kind,
+                Some(parent),
+                Note {
+                    target: item.root.note.target.clone(),
+                    text: text.into(),
+                },
+            )
+        }
+    };
+    if !note.valid() {
+        return Err(Error::Invalid);
+    }
+    if let Some(id) = parent {
+        let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM comments WHERE id=? AND publication=? AND parent IS NULL AND target IS ?)",params![id,version,note.target],|r|r.get(0))?;
+        if !valid {
+            return Err(Error::Conflict);
+        }
+    }
+    if matches!(kind, "Issue" | "Reopened")
+        && issues(db)?.iter().filter(|i| !i.resolved).count() >= 12
+    {
+        return Err(Error::Conflict);
+    }
+    db.execute("INSERT INTO comments(publication,member,target,body,at,kind,parent) VALUES(?,?,?,?,unixepoch(),?,?)",
+      params![version,member,note.target,note.text,kind,parent])?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -181,5 +283,171 @@ mod tests {
         assert!(result.comments.iter().all(|c| c.publication == 1));
         assert!(serde_json::to_vec(&result).unwrap().len() < 49152);
         assert!(result.matches(&a));
+    }
+}
+#[cfg(test)]
+mod threads {
+    use super::*;
+    use crate::Service;
+    use specpilot_core::team::{Decision, Intent, Kind, Link, Request};
+
+    /// 从带普通意见的 v5 库升级，跨越动态窗口后仍阻止审批。返修重新生成发布与指派两项事实。
+    #[test]
+    fn migrated_review_cycle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("team");
+        let service = Service::init(&path).unwrap();
+        // 分别签发两种角色，服务端只保存凭证摘要。
+        let issue = |name: &str, role| {
+            let file = tmp.path().join(name);
+            service
+                .grant(name, "https://example.org", &file, role)
+                .unwrap();
+            serde_json::from_slice::<Link>(&std::fs::read(file).unwrap()).unwrap()
+        };
+        let author = issue("author", Role::Publisher);
+        let reviewer = issue("reviewer", Role::Reviewer);
+        // 所有请求使用真实事务及各自的令牌，避免直接改写审批结果。
+        let send = |link: &Link, intent| {
+            service.exchange(
+                &link.token,
+                Request {
+                    space: link.space.clone(),
+                    intent,
+                },
+            )
+        };
+        let revision = "a".repeat(64);
+        send(
+            &author,
+            Intent::Publish {
+                expected: 0,
+                revision: revision.clone(),
+                commit: None,
+            },
+        )
+        .unwrap();
+        send(
+            &author,
+            Intent::Review {
+                expected: 1,
+                revision: revision.clone(),
+                seen: 0,
+                decision: Decision::Assign {
+                    reviewer: "reviewer".into(),
+                },
+            },
+        )
+        .unwrap();
+        let (db, _) = service.connection().unwrap();
+        db.execute_batch("DROP INDEX replies; DROP INDEX discussion; ALTER TABLE comments DROP COLUMN parent; ALTER TABLE comments DROP COLUMN kind;
+        INSERT INTO comments(publication,member,target,body,at) VALUES (1,'author',NULL,'旧意见',unixepoch()); PRAGMA user_version=5;").unwrap();
+        Service::upgrade(&path).unwrap();
+        assert_eq!(
+            send(&author, Intent::Read).unwrap().comments[0].kind,
+            CommentKind::Note
+        );
+        // 固定在一个真实条目，回复必须保持同一目标。
+        let note = || Note {
+            target: Some("FR-1".into()),
+            text: "核对".into(),
+        };
+        let discuss = |seen, change| Intent::Discuss {
+            expected: 2,
+            revision: revision.clone(),
+            seen,
+            change,
+        };
+        let resolve = |seen, resolved| {
+            discuss(
+                seen,
+                Change::Resolve {
+                    parent: 2,
+                    resolved,
+                },
+            )
+        };
+        let decision = |seen, decision| Intent::Review {
+            expected: 2,
+            revision: revision.clone(),
+            seen,
+            decision,
+        };
+        assert!(send(&author, discuss(1, Change::Issue { note: note() })).is_err());
+        send(&reviewer, discuss(1, Change::Issue { note: note() })).unwrap();
+        assert!(send(&author, resolve(2, true)).is_err());
+        assert!(send(
+            &author,
+            discuss(
+                2,
+                Change::Reply {
+                    parent: 1,
+                    note: note()
+                }
+            )
+        )
+        .is_err());
+        for seen in 2..23 {
+            send(
+                &author,
+                discuss(
+                    seen,
+                    Change::Reply {
+                        parent: 2,
+                        note: note(),
+                    },
+                ),
+            )
+            .unwrap();
+        }
+        let view = send(&reviewer, Intent::Read).unwrap();
+        assert!(view.comments.iter().all(|c| c.parent == Some(2)));
+        assert_eq!(view.issues[0].root.id, 2);
+        assert!(view.matches(&reviewer));
+        assert!(send(&reviewer, decision(23, Decision::Approve)).is_err());
+        assert!(send(&reviewer, resolve(22, true)).is_err());
+        assert!(send(&reviewer, resolve(23, true)).unwrap().issues[0].resolved);
+        assert!(send(&reviewer, resolve(24, true)).is_err());
+        send(&reviewer, resolve(24, false)).unwrap();
+        send(&reviewer, decision(25, Decision::Reject)).unwrap();
+        // 同摘要、错误评审人和过期版本均不能产生部分发布。
+        let resubmit = |revision: String, name: &str| Intent::Resubmit {
+            expected: 3,
+            revision,
+            seen: 25,
+            commit: None,
+            reviewer: name.into(),
+        };
+        assert!(send(&author, resubmit(revision.clone(), "reviewer")).is_err());
+        assert!(send(&author, resubmit("b".repeat(64), "other")).is_err());
+        let next = send(&author, resubmit("b".repeat(64), "reviewer")).unwrap();
+        assert_eq!(next.entries[0].kind, Kind::Assigned);
+        assert_eq!(next.publication, 4);
+        assert!(next.issues.is_empty());
+        assert!(send(&reviewer, decision(25, Decision::Approve)).is_err());
+        assert!(send(
+            &author,
+            Intent::Discuss {
+                expected: 5,
+                revision: "b".repeat(64),
+                seen: 25,
+                change: Change::Reply {
+                    parent: 2,
+                    note: note()
+                }
+            }
+        )
+        .is_err());
+        let approved = send(
+            &reviewer,
+            Intent::Review {
+                expected: 5,
+                revision: "b".repeat(64),
+                seen: 25,
+                decision: Decision::Approve,
+            },
+        )
+        .unwrap();
+        assert_eq!(approved.entries[0].kind, Kind::Approved);
     }
 }

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::valid_hex,
     team::{
-        allowed_origin, member_name, Assignment, Decision, Intent, Link, Note, Request, Task,
-        Workspace,
+        allowed_origin, member_name, Assignment, Change, Decision, Intent, Link, Note, Request,
+        Task, Workspace,
     },
 };
 use specpilot_executor::git::Repository;
@@ -84,6 +84,24 @@ pub(crate) enum Action {
         revision: String,
         /// 明确撰写的内容和条目。
         note: Note,
+    },
+    /// 针对当前发布发起问题、引用回复或处置。
+    Discuss {
+        /// 最新核对的任务号。
+        expected: i64,
+        /// 当前正式需求摘要。
+        revision: String,
+        /// 用户拟提交的变更。
+        change: Change,
+    },
+    /// 返修后向原评审人重新送审，关联策略由会话决定。
+    Resubmit {
+        /// 所见退回版本。
+        expected: i64,
+        /// 新需求摘要。
+        revision: String,
+        /// 确认框与服务端均需核对的原评审人。
+        reviewer: String,
     },
     /// 对当前任务指派或提交具名决定。
     Review {
@@ -195,10 +213,10 @@ fn exchange(link: &Link, intent: Intent) -> Result<Workspace, String> {
     }
     let mut bytes = Vec::new();
     response
-        .take(49153)
+        .take(98305)
         .read_to_end(&mut bytes)
         .map_err(|_| offline)?;
-    if bytes.len() > 49152 {
+    if bytes.len() > 98304 {
         return Err(invalid.into());
     }
     let workspace: Workspace = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
@@ -256,11 +274,21 @@ impl Session {
         self.assignment = None;
         let version = self.version.take();
         let previous = self.commit.take();
-        let git = matches!(action, Action::PublishGit { .. });
+        let resubmit = match &action {
+            Action::Resubmit { reviewer, .. } if member_name(reviewer) => Some(reviewer.clone()),
+            Action::Resubmit { .. } => return Err("原评审人账号无效。".into()),
+            _ => None,
+        };
+        let git =
+            matches!(action, Action::PublishGit { .. }) || resubmit.is_some() && previous.is_some();
         let current = local(root)?;
         let intent = match action {
             Action::Refresh => Intent::Read,
-            Action::Publish { expected, revision } | Action::PublishGit { expected, revision } => {
+            Action::Publish { expected, revision }
+            | Action::PublishGit { expected, revision }
+            | Action::Resubmit {
+                expected, revision, ..
+            } => {
                 if version != Some(expected) || current.as_ref() != Some(&revision) {
                     return Err("项目或空间已变化，请重新核对。".into());
                 }
@@ -289,7 +317,13 @@ impl Session {
                 );
                 if !confirm(
                     &self.link,
-                    &format!("{label}至版本 #{expected} 之后？\n{revision}"),
+                    &format!(
+                        "{label}至版本 #{expected} 之后{}？\n{revision}",
+                        resubmit
+                            .as_ref()
+                            .map(|r| format!("并重新指派给 {r}"))
+                            .unwrap_or_default()
+                    ),
                 ) {
                     return Err("已取消分享。".into());
                 }
@@ -303,10 +337,70 @@ impl Session {
                         return Err("确认期间 Git 提交或需求已变化，请重新核对。".into());
                     }
                 }
-                Intent::Publish {
+                if let Some(reviewer) = resubmit {
+                    Intent::Resubmit {
+                        expected,
+                        revision,
+                        commit,
+                        reviewer,
+                        seen: self.seen,
+                    }
+                } else {
+                    Intent::Publish {
+                        expected,
+                        revision,
+                        commit,
+                    }
+                }
+            }
+            Action::Discuss {
+                expected,
+                revision,
+                change,
+            } => {
+                if version != Some(expected) || current.as_ref() != Some(&revision) {
+                    return Err("请重新核对需求与任务。".into());
+                }
+                let label = match &change {
+                    Change::Resolve { parent, resolved } => {
+                        format!("{}问题 #{parent}", if *resolved { "解决" } else { "重开" })
+                    }
+                    Change::Issue { note } | Change::Reply { note, .. } => {
+                        let body = material(root)?;
+                        if !note.valid()
+                            || specpilot_storage::manuscript::digest(&body) != revision
+                            || note.target.as_ref().is_some_and(|id| {
+                                !specpilot_workspace::Documents::requirement_ids(&body).contains(id)
+                            })
+                        {
+                            return Err("请重新检查评论目标、字节数和内容。".into());
+                        }
+                        let op = if let Change::Reply { parent, .. } = &change {
+                            format!("回复 #{parent}")
+                        } else {
+                            "提出阻塞问题".into()
+                        };
+                        format!(
+                            "{op} · {}\n明文开始\n{}\n明文结束",
+                            note.target.as_deref().unwrap_or("整份需求"),
+                            note.text
+                        )
+                    }
+                };
+                if !confirm(
+                    &self.link,
+                    &format!(
+                        "确认提交至空间？全体成员可见。\n事件 #{expected} · {revision}\n{label}"
+                    ),
+                ) || local(root)? != current
+                {
+                    return Err("已取消或需求发生变化。".into());
+                }
+                Intent::Discuss {
                     expected,
                     revision,
-                    commit,
+                    change,
+                    seen: self.seen,
                 }
             }
             Action::Comment {

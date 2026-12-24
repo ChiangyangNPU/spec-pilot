@@ -82,7 +82,7 @@ mod tests {
             .issue("alice", "https://example.org", &dir.path().join("alice"))
             .unwrap();
         let (db, _) = service.connection().unwrap();
-        db.execute_batch("ALTER TABLE space DROP COLUMN name; PRAGMA user_version=4;")
+        db.execute_batch("DROP INDEX replies; DROP INDEX discussion; ALTER TABLE comments DROP COLUMN parent; ALTER TABLE comments DROP COLUMN kind; ALTER TABLE space DROP COLUMN name; PRAGMA user_version=4;")
             .unwrap();
         Service::upgrade(&path).unwrap();
         assert!(service.directory().unwrap().members[0].active);

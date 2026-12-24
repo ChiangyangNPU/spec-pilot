@@ -181,6 +181,7 @@
             <div><h3>空间最新修订</h3><pre id="team-remote"></pre></div>
           </div>
           <div class="tools">
+            <button id="team-resubmit" class="primary" hidden>提交返修</button>
             <button type="button" id="team-publish" class="primary">分享本机需求摘要</button>
             <button type="button" id="team-publish-git">关联 Git 提交并分享</button>
           </div>
@@ -192,11 +193,14 @@
           </div>
           <section id="team-discussion" hidden aria-labelledby="team-comments-title">
             <h3 id="team-comments-title">评审评论</h3>
+            <p id="team-blocked" role="status"></p>
+            <ul id="team-issues"></ul>
             <div id="team-compose" hidden>
+              <div class="tools"><span id="team-context"></span><button id="team-reset" hidden>取消引用</button></div>
               <label>评论位置 <select id="team-target"></select></label>
               <label for="team-note">单行意见 · 最多 480 字节</label>
               <input id="team-note" maxlength="480" autocomplete="off" placeholder="空间成员可见，请勿填写敏感信息">
-              <div class="tools"><button id="team-send">发送评论</button><small id="team-bytes"></small></div>
+              <div class="tools"><button id="team-send">发送评论</button><button id="team-issue" hidden>提出阻塞问题</button><small id="team-bytes"></small></div>
             </div>
             <small>最近 20 条 · 标注原发布版本</small>
             <ol id="team-comments"></ol>
