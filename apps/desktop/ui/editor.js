@@ -64,11 +64,18 @@ function initializeEditor(bridge, published) {
       return
     }
     const write = target === publish || target === save
-    if (target === publish && !await confirmAction('将写入 docs/01-srs.md 并保存修订。已有审批需按新版本重新核对，确认发布？')) return
+    const body = write ? publicationText(current.data.text, text.value) : null
     panel.inert = current.busy = true
     status.textContent = '正在核对需求…'
     try {
       const selection = current.selection
+      if (target === publish) {
+        const accepted = await reviewChange('docs/01-srs.md', current.data.text, body, status, true)
+        if (!accepted || current !== view || publicationText(current.data.text, text.value) !== body) {
+          if (status.textContent === '正在核对需求…') status.textContent = '未发布，保留编辑内容。'
+          return
+        }
+      }
       if (target === history) {
         const id = Number(history.value)
         const value = id ? await bridge('requirement_revision', {selection, revision: id}) : current.data.text
@@ -79,7 +86,7 @@ function initializeEditor(bridge, published) {
         }
         return
       }
-      const edit = write ? {generation: current.data.generation, base: current.data.base, text: text.value, publish: target === publish} : null
+      const edit = write ? {generation: current.data.generation, base: current.data.base, text: body, publish: target === publish} : null
       const data = await bridge('requirement', {selection, edit})
       if (view !== current) return
       current.data = data
@@ -133,8 +140,9 @@ function initializeEditor(bridge, published) {
   }
   /** 载入只改变当前输入，用户可继续编辑和预览。 */
   async function insertReply() {
-    const reply = await agentCandidate(status, 'docs/01-srs.md')
-    if (!reply) return
+    const current = view
+    const reply = await agentCandidate(status, 'docs/01-srs.md', text)
+    if (!reply || view !== current) return
     text.value = reply
     changed()
   }

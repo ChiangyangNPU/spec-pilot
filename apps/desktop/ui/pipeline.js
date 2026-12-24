@@ -99,8 +99,7 @@ function initializePipeline(bridge, published) {
     const target = event?.currentTarget
     const writing = target === save || target === guide
     if (!writing && !(await discard())) return
-    if (target === save && !(await confirmAction('将创建或替换 ' + view.data.names[view.index] + '，确认写入工作区？'))) return
-    const change = target === save ? {revision: view.data.revision, index: view.index, body: field.value} : null
+    const change = target === save ? {revision: view.data.revision, index: view.index, body: publicationText(view.data.files[view.index], field.value)} : null
     if (target === guide && view.dirty) {
       status.textContent = '请先发布当前文件。'
       return
@@ -108,6 +107,20 @@ function initializePipeline(bridge, published) {
     if (session !== view) return
     panel.inert = refresh.disabled = view.busy = true
     try {
+      if (change) {
+        // Agent 会话推进事件号。只在原运行、阶段和全部文件仍一致时接续版本。
+        const latest = await bridge('pipeline', {selection: view.selection})
+        const index = change.index
+        const name = view.data.names[index]
+        if (view !== session || latest.run !== view.data.run || latest.stage !== view.data.stage ||
+            latest.revision !== change.revision || latest.names[index] !== name || !latest.editable.includes(index)) {
+          status.textContent = '工作区已变化，未写入。请保留修改，重新读取并合并。'
+          return
+        }
+        view.data = latest
+        const accepted = await reviewChange(name, latest.files[index], change.body, status, true)
+        if (!accepted || view !== session || publicationText(latest.files[index], field.value) !== change.body) return
+      }
       const data = await bridge('pipeline', {selection: view.selection, change, ticket: writing ? ticket() : null, guidance: target === guide ? note.value : null})
       if (view !== session) return
       const same = view.data?.run === data.run && view.data.stage === data.stage
@@ -155,8 +168,10 @@ function initializePipeline(bridge, published) {
 
   /** 结果只能作为未发布的草稿。失败或取消的任务不可直接载入。 */
   async function proposal() {
-    const value = await agentCandidate(status, session.data.names[session.index])
-    if (value) {
+    const view = session
+    const index = view.index
+    const value = await agentCandidate(status, view.data.names[index], field)
+    if (value && view === session && view.index === index) {
       field.value = value
       changed()
     }

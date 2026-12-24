@@ -32,6 +32,7 @@ fn main() {
         .manage(pipeline::PipelineState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
+            commands::compare_text,
             commands::load_settings,
             commands::save_settings,
             commands::set_appearance,

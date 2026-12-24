@@ -128,3 +128,17 @@ mod tests {
         assert!(serde_json::from_str::<StrategyChoice>(r#""unknown""#).is_err());
     }
 }
+
+/// 在后台生成两份内存文本的差异。无路径参数、磁盘写入或执行权限。
+///
+/// # Errors
+/// 文本超限或计算线程异常时不返回部分结果。
+#[tauri::command]
+pub(crate) async fn compare_text(
+    before: String,
+    after: String,
+) -> Result<specpilot_core::diff::Diff, String> {
+    tauri::async_runtime::spawn_blocking(move || specpilot_core::diff::compare(&before, &after))
+        .await
+        .map_err(|_| "差异计算中断。")?
+}

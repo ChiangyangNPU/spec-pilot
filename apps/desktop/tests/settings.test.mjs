@@ -81,10 +81,16 @@ function installDesktop(config = {}) {
         args.onStarted.onmessage(0)
         if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
         return new Promise(resolve => { window.codexDone = resolve })
+      case 'compare_text': {
+        window.comparison = args
+        const removed = args.before.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0
+        const added = args.after.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0
+        return {removed, added, spans: [{kind: 'Remove', length: removed}, {kind: 'Add', length: added}].filter(span => span.length)}
+      }
       case 'pipeline':
         if (args.change) window.change = args.change
         if (config.cargo) return config.cargo
-        return {version: 4, run: 1, stage: 'Implementation', revision: window.change ? 'second' : 'first',
+        return {version: 4, run: 1, stage: 'Implementation', revision: window.change || window.drift ? 'second' : 'first',
           names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs'],
           files: ['', '', '', '', '', '', '', '', window.change?.body ?? ''], editable: [5, 7, 8],
           tasks: ['T1'], repair: {phase: 'Empty', failed: []}, behavior: true}
@@ -931,4 +937,29 @@ test('role handoff keeps author and reviewer text separate', async function hand
   await page.click('#decision button[value=accept]')
   await page.waitForFunction(() => document.querySelector('#srs').value === '作者修订')
   assert.equal(await page.evaluate(() => window.edit), null)
+})
+
+/** 比较发生在写入前，拒绝或磁盘漂移不丢草稿，不把源码解释为网页。 */
+test('review pages preserve drafts and reject stale input', async function diff(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  const text = '<b>示例</b>\n'.repeat(130) + '末行'
+  await page.fill('#pipe-text', text)
+  await page.click('#pipe-publish')
+  await page.waitForSelector('#changes')
+  assert.equal(await page.locator('#changes-lines b').count(), 0)
+  assert.equal(await page.locator('#changes-lines > div').count(), 100)
+  assert.equal(await page.evaluate(() => window.change), undefined)
+  await page.click('#changes-next')
+  assert.match(await page.textContent('#changes-lines'), /末行无换行/)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#decision', {state: 'hidden'})
+  assert.equal(await page.inputValue('#pipe-text'), text)
+  await page.evaluate(() => { window.drift = true })
+  await page.click('#pipe-publish')
+  await page.waitForFunction(() => document.querySelector('#pipe-status').textContent.includes('已变化'))
+  assert.equal(await page.evaluate(() => window.change), undefined)
+  assert.equal(await page.evaluate(() => publicationText('a\r\n', 'a\nb\n')), 'a\r\nb\r\n')
 })

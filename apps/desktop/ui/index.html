@@ -18,6 +18,7 @@
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="approval.js" defer></script>
+  <script src="changes.js" defer></script>
   <script src="agent.js" defer></script>
   <script src="pipeline.js" defer></script>
   <script src="project.js" defer></script>
@@ -117,7 +118,7 @@
       <p id="editor-empty">请先在项目首页打开本机目录。</p>
       <div id="editor-panel" hidden>
         <div class="tools">
-          <button type="button" id="publish-srs" class="primary">发布需求</button>
+          <button type="button" id="publish-srs" class="primary">审阅并发布需求</button>
           <button type="button" id="save-draft">保存本机草稿</button>
           <button type="button" id="srs-compose">准备 Agent 任务</button>
           <button type="button" id="srs-insert">载入回复</button>
@@ -196,7 +197,7 @@
           <h2 id="pipe-title"></h2><p id="pipe-next"></p>
           <p id="pipe-repair"></p>
           <div class="tools"><select id="pipe-file" aria-label="阶段文件"></select>
-            <button type="button" id="pipe-publish">发布文件</button>
+            <button type="button" id="pipe-publish">审阅并发布</button>
             <button type="button" id="pipe-compose">准备 Agent 任务</button>
             <button type="button" id="pipe-insert">载入回复</button>
           </div>
@@ -377,6 +378,16 @@
   </main>
   <dialog id="decision" aria-labelledby="decision-title">
     <h2 id="decision-title">确认操作</h2><p id="decision-text"></p>
+    <section id="changes" hidden>
+      <div class="tools">
+        <b id="changes-count"></b>
+        <button type="button" id="changes-back">上一页</button>
+        <span id="changes-page"></span>
+        <button type="button" id="changes-next">下一页</button>
+        <button type="button" id="changes-jump">下一处变化</button>
+      </div>
+      <div id="changes-lines" tabindex="0" aria-label="差异明细"></div>
+    </section>
     <form method="dialog"><button value="cancel" autofocus>取消</button><button class="primary" value="accept">确认</button></form>
   </dialog>
   <dialog id="update-confirm" aria-labelledby="confirm-heading">

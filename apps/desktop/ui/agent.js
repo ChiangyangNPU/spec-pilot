@@ -168,9 +168,10 @@ async function prepareAgent(prompt, status, role, target) {
  * 取得本次运行的已完成文本。调用方只允许将返回值填入未发布编辑区。
  * @param {HTMLElement} status 来源页面的反馈区域。
  * @param {string} target 当前目标文件名。
+ * @param {HTMLTextAreaElement} editor 当前未发布输入，确认后仍需一致。
  * @returns {Promise<string|null>} 确认采用时返回原始回复。
  */
-async function agentCandidate(status, target) {
+async function agentCandidate(status, target, editor) {
   const output = document.querySelector('#agent-draft')
   if (output.dataset.target && output.dataset.target !== target) {
     status.textContent = '候选属于 ' + output.dataset.target + '，请返回对应文件。'
@@ -180,6 +181,13 @@ async function agentCandidate(status, target) {
     status.textContent = '请先完成一个 Agent 文本任务。'
     return null
   }
-  const value = output.textContent
-  return await confirmAction('载入同一运行最近的作者候选？请核对目标文件和正文后另行发布。') ? value : null
+  const before = editor.value
+  const value = output.textContent.replace(/\r\n?/g, '\n')
+  editor.disabled = true
+  try {
+    const accepted = await reviewChange(target, before, value, status, false)
+    return accepted && editor.value === before && output.textContent.replace(/\r\n?/g, '\n') === value ? value : null
+  } finally {
+    editor.disabled = false
+  }
 }
