@@ -55,10 +55,23 @@ function initializeRecipe(bridge) {
 
   const ends = ['Execute','Block']
   let view
+  /** 提供当前项目会话身份，模板中心据此丢弃过期异步响应。 */
+  function currentView() { return view }
+  /** 只在明确复制或确认导入成功时替换编辑器，复制仍需用户手工保存。 */
+  function applyTemplate(graph, dirty) {
+    view.graph = convertGraph(graph,nodeKey)
+    view.focus = 'Execute'
+    view.dirty = dirty
+    catalog.reset(true)
+    draw()
+    status.textContent = dirty ? '已复制为草稿，请核对名称及内容后保存。' : '已导入模板 v'+graph.version+' · 下次新建运行时生效'
+  }
+  const catalog = initializeCatalog(bridge,currentView,applyTemplate)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
 
   /** 依赖列向右排列。未完成或带环的图也允许点击和修正。 */
   function draw() {
+    field('title').value = view.graph.name ?? ''
     field('parallel').value = String(view.graph.parallel ?? 1)
     const steps = view.graph.steps
     const points = drawGraph(map,steps,view.focus)
@@ -155,14 +168,15 @@ function initializeRecipe(bridge) {
     const step = view.graph.steps.find(s => s.kind === view.focus)
     const key = event.currentTarget.id.slice(7)
     const value = event.currentTarget.value
-    if (key === 'mode' && step.kind.startsWith('Command')) step.action = value
+    if (key === 'title') view.graph.name = value.trim()
+    else if (key === 'mode' && step.kind.startsWith('Command')) step.action = value
     else if (key === 'approval' && step.kind.startsWith('Approval')) step.action = {Approval:value}
     else if (step.agent) step.agent[key] = value
     else return
     view.dirty = true
     status.textContent = '基于 v' + view.graph.version + ' · 尚未保存'
   }
-  for (const key of ['provider','role','material','task','mode','approval']) field(key).addEventListener('input',configure)
+  for (const key of ['provider','role','material','task','mode','approval','title']) field(key).addEventListener('input',configure)
 
   /** 只读查看选中的定义，不覆盖当前父图草稿。超出本项目历史时由宿主拒绝。 */
   async function inspect() {
@@ -176,18 +190,7 @@ function initializeRecipe(bridge) {
     try {
       const [graph] = await bridge('recipe',{selection:current.selection,version,draft:null,save:false})
       if (view !== current) return
-      const lines = ['项目模板 v'+graph.version+' · 并发上限 '+(graph.parallel ?? 1)]
-      for (const step of convertGraph(graph,nodeKey).steps) {
-        const before = step.needs.map(key => stepNames[key]).join('、')
-        const name = stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : '')
-        lines.push(name+' · '+(before ? before+' '+conditions[step.when] : '起点'))
-        if (step.action) lines.push('  '+actionName(step.action))
-        if (step.agent) {
-          const {provider,role,material,task} = step.agent
-          lines.push('  '+[provider,role,material,task].join(' · '))
-        }
-      }
-      output.textContent = lines.join('\n')
+      output.textContent = describeTemplate(graph)
     } catch (error) {
       if (view===current) output.textContent = typeof error==='string' ? error : '无法读取历史模板。'
     } finally {
@@ -210,7 +213,10 @@ function initializeRecipe(bridge) {
       if (view !== current) return
       current.graph = convertGraph(graph,nodeKey)
       current.focus = read ? 'Execute' : current.focus
-      if (!route) current.dirty = false
+      if (!route) {
+        current.dirty = false
+        catalog.reset(true)
+      }
       status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+routeDescription(route) : '下次新建运行时生效')
       draw()
     } catch (error) {
@@ -230,6 +236,8 @@ function initializeRecipe(bridge) {
     view = selection == null ? null : {selection}
     panel.hidden = !view
     panel.inert = panel.open = false
+    catalog.reset(false)
+    field('title').value = ''
     field('edit').hidden = true
     field('task').value = field('approval').value = ''
     field('history').textContent = ''

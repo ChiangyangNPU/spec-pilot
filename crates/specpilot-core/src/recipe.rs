@@ -73,6 +73,9 @@ fn serial() -> u8 {
 pub struct Recipe {
     /// 保存时是上版号，冻结时是实际版本。
     pub version: i64,
+    /// 用户可选的单行名称。身份只由版号决定，空名称保留旧记录的编码。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// 当前实例内同时运行的最大角色任务数，范围 1 至 4。
     #[serde(default = "serial")]
     pub parallel: u8,
@@ -103,6 +106,7 @@ impl Default for Recipe {
     fn default() -> Self {
         Self {
             version: 0,
+            name: String::new(),
             parallel: serial(),
             steps: vec![
                 Step {
@@ -132,6 +136,12 @@ impl Recipe {
     /// 拒绝重复节点、终点出边、孤立检查、环、悬空引用及无效出口。
     pub fn validate(&self) -> Result<Vec<&Step>, String> {
         use Kind::*;
+        if self.name.chars().count() > 80
+            || self.name.chars().any(char::is_control)
+            || self.name.trim() != self.name
+        {
+            return Err("模板名称须为单行，去除首尾空白后最多 80 个字符。".into());
+        }
         if !(1..=4).contains(&self.parallel) {
             return Err("Agent 并发上限须在 1 至 4 之间。".into());
         }

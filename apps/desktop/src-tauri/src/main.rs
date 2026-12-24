@@ -14,6 +14,7 @@ mod probe;
 mod project;
 mod repair;
 mod settings;
+mod templates;
 mod updater;
 
 /// 注册设置、预览与应用更新命令，并启动系统事件循环。
@@ -34,6 +35,7 @@ fn main() {
         .manage(std::sync::Mutex::new(git::GitState::default()))
         .manage(probe::ProbeState::default())
         .manage(pipeline::PipelineState::default())
+        .manage(templates::ImportState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             commands::compare_text,
@@ -62,6 +64,10 @@ fn main() {
             project::delivery,
             pipeline::trace_matrix,
             pipeline::recipe,
+            templates::template_page,
+            templates::export_template,
+            templates::preview_template,
+            templates::import_template,
             pipeline::pipeline,
             pipeline::clear_resume,
             pipeline::run_pipeline,

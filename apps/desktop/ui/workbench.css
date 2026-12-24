@@ -167,3 +167,9 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-command, #recipe-question { margin-block: 14px; }
 #recipe-approval { width: min(100%,480px); padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 #resume-target { max-width: 100%; }
+
+#templates { background: var(--nav); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+#templates-detail { max-height: 320px; overflow: auto; background: var(--bg); }
+#templates label { max-width: 100%; }
+#templates select { max-width: min(100%, 340px); }
+#recipe-title { max-width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px; }

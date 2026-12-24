@@ -17,6 +17,7 @@ pub mod repairs;
 pub mod resume;
 pub mod schedule;
 pub mod sessions;
+pub mod template;
 pub mod trace;
 pub mod workflow;
 

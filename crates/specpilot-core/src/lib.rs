@@ -9,6 +9,7 @@ pub mod flow;
 pub mod node;
 pub mod recipe;
 pub mod repair;
+pub mod template;
 
 /// 通过门禁后，设计和编码两个中间阶段的推进方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -99,6 +99,20 @@ function installDesktop(config = {}) {
         return {token:window.gitCalls.length,message:'已检查',snapshot:{branch:'main',head:'123456789abcdef',
           branches:['main','topic'],files:[[staged?'A ':'??','<b>文件']],worktrees:'worktree /demo',staged:staged?'+<img>':'',unstaged:''}}
       }
+      case 'template_page':
+        return structuredClone(Object.values(window.versions).reverse().filter(v => !args.before || v.version < args.before))
+      case 'export_template':
+        window.exported = args
+        return !config.cancelFile
+      case 'preview_template':
+        if (config.cancelFile) return null
+        return [0,[{...window.graph,name:'外部 <img>',version:args.expected+1}]]
+      case 'import_template':
+        window.imported = args
+        if (config.importConflict) throw '项目模板已变化，请重新加载并导入。'
+        window.graph = {...window.graph,name:'外部 <img>',version:window.graph.version+1}
+        window.versions[window.graph.version] = structuredClone(window.graph)
+        return structuredClone(window.graph)
       case 'recipe': {
         window.graph ??= {version:0,steps:[{kind:'Source',needs:[],when:'Passed'},{kind:'Execute',needs:['Source'],when:'Passed'}]}
         window.versions ??= {}
@@ -1492,4 +1506,64 @@ test('controlled commands and approval round trip',async function localActions(t
   await page.click('#recipe-map [data-kind=Approval1]')
   assert.equal(await page.inputValue('#recipe-approval'),'是否已核对 <img>？')
   assert.equal(await page.locator('#recipe img').count(),0)
+})
+
+/** 版本命名、复制、差异、导出和导入共享编辑会话，不接受客户端提交正文或路径。 */
+test('template catalog compares copies and imports reviewed graphs',async function templates(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.waitForSelector('#recipe-map button')
+  await page.fill('#recipe-title','接口核对')
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.version === 1)
+  await page.click('#templates summary')
+  await page.click('#templates-copy')
+  assert.equal(await page.inputValue('#recipe-title'),'接口核对 副本')
+  assert.equal(await page.evaluate(() => window.graph.version),1)
+  await page.selectOption('#recipe-parallel','2')
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.version === 2)
+  await page.click('#templates summary')
+  await page.click('#templates-diff')
+  await page.waitForSelector('#changes')
+  assert.match(await page.textContent('#changes-lines'),/并发上限 2/)
+  assert.match(await page.textContent('#changes-lines'),/并发上限 1/)
+  await page.click('#decision [value=accept]')
+  await page.selectOption('#templates-source','1')
+  await page.click('#templates-export')
+  await page.click('#decision [value=accept]')
+  await page.waitForFunction(() => !!window.exported)
+  assert.deepEqual(await page.evaluate(() => window.exported),{selection:0,version:1})
+  await page.click('#templates-pick')
+  await page.waitForSelector('#templates-apply')
+  assert.equal(await page.locator('#templates img').count(),0)
+  assert.match(await page.textContent('#templates-detail'),/外部 <img>/)
+  await page.click('#templates-apply')
+  await page.click('#decision [value=cancel]')
+  assert.equal(await page.evaluate(() => window.graph.version),2)
+  await page.click('#templates-apply')
+  await page.click('#decision [value=accept]')
+  await page.waitForFunction(() => window.graph.version === 3)
+  assert.deepEqual(await page.evaluate(() => window.imported),{selection:0,id:0})
+  assert.equal(await page.inputValue('#recipe-title'),'外部 <img>')
+})
+
+/** 导入冲突保留未保存的名称和当前图，不能使用过期的预览重复确认。 */
+test('template import conflict retains a dirty draft',async function importConflict(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),importConflict:true})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.waitForSelector('#recipe-map button')
+  await page.fill('#recipe-title','尚未保存')
+  await page.click('#templates summary')
+  await page.click('#templates-pick')
+  await page.click('#templates-apply')
+  await page.click('#decision [value=accept]')
+  await page.waitForFunction(() => document.querySelector('#templates-status').textContent.includes('已变化'))
+  assert.equal(await page.isVisible('#templates-apply'),false)
+  assert.equal(await page.inputValue('#recipe-title'),'尚未保存')
+  assert.equal(await page.evaluate(() => window.graph.version),0)
 })

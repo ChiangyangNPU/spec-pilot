@@ -15,6 +15,7 @@
   <script src="repair.js" defer></script>
   <script src="runs.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="templates.js" defer></script>
   <script src="recipe.js" defer></script>
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
@@ -129,7 +130,27 @@
       <details class="panel" id="recipe" hidden>
         <summary>流水线编辑器 · 新运行模板</summary>
         <p>调整编译前的附加检查。点击图中节点配置前置依赖与分支。保存只影响新建运行，审批和测试仍须通过。</p>
+        <details id="templates" hidden>
+          <summary>模板中心 · 历史版本与跨项目复用</summary>
+          <div class="tools">
+            <label>项目版本 <select id="templates-source"></select></label>
+            <button id="templates-more" hidden>更早版本</button>
+            <button id="templates-inspect">查看定义</button>
+            <button id="templates-copy">复制为草稿</button>
+            <button id="templates-export">导出 JSON</button>
+          </div>
+          <div class="tools">
+            <label>对比版本 <select id="templates-other"></select></label>
+            <button id="templates-diff">查看差异</button>
+            <button id="templates-pick">导入模板包</button>
+          </div>
+          <small>包内包含任务和审批问题，请在分享前核对。导入会先预览所有引用版本。</small>
+          <p id="templates-status" role="status"></p>
+          <pre id="templates-detail" hidden></pre>
+          <button id="templates-apply" class="primary" hidden>确认导入并设为新运行模板</button>
+        </details>
         <div class="tools">
+          <label>模板名称 <input id="recipe-title" type="text" maxlength="80" placeholder="可选，随版本保存"></label>
           <select id="recipe-template" aria-label="流程模板"><option value="basic">基础</option><option value="strict">严格追踪</option><option value="cargo">仅 Cargo</option></select>
           <button id="recipe-use">套用模板</button>
           <label>Agent 并发上限 <select id="recipe-parallel"><option value="1">1 · 串行</option><option>2</option><option>3</option><option>4</option></select></label>
