@@ -173,3 +173,12 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #templates label { max-width: 100%; }
 #templates select { max-width: min(100%, 340px); }
 #recipe-title { max-width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px; }
+
+/* 历史控件和当前运行控制分区，长摘要与宽图在面板内滚动。 */
+.run-group { margin-top: 20px; font-weight: 600; }
+#replay { border: 1px solid var(--accent); padding: 16px; border-radius: 12px; scroll-margin: 16px; }
+#replay-title { flex: 1; font-size: 14px; }
+#replay-position { margin: 16px 0; width: 100%; accent-color: var(--accent); }
+#replay-detail { max-height: 32vh; overflow: auto; }
+#replay-map { margin-top: 12px; max-height: 300px; }
+#replay-map button:disabled { opacity: 1; cursor: default; }

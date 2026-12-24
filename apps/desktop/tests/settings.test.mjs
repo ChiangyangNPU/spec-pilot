@@ -214,7 +214,8 @@ function installDesktop(config = {}) {
             {...timeline.current, status: control === 'pause' ? 'Paused' : control === 'stop' ? 'Stopped' : 'Active'}
           timeline.events.unshift({seq: timeline.version, flow: timeline.current, detail: '操作', at: 1})
         }
-        return structuredClone(timeline)
+        const events = timeline.events.filter(entry => args.before == null || entry.seq < args.before).slice(0,30)
+        return structuredClone({...timeline, events})
       }
       case 'project_runs': {
         window.runCalls.push(args)
@@ -829,7 +830,7 @@ test('run center pins policy and resets on project change', async function cente
   await page.waitForFunction(() => document.querySelector('#toggle-flow').textContent === '恢复')
   assert.match(await page.textContent('#home-flow'), /已暂停/)
   await page.click('#toggle-flow')
-  await page.waitForSelector('#flow-events details:nth-child(3)')
+  await page.waitForSelector('#flow-events details:nth-of-type(3)')
   assert.deepEqual(await page.evaluate(() => window.controls.map(req => req.expected)), [0, 1, 2])
   await page.click('a[href="#project"]')
   await page.click('#clear-project')
@@ -1566,4 +1567,59 @@ test('template import conflict retains a dirty draft',async function importConfl
   assert.equal(await page.isVisible('#templates-apply'),false)
   assert.equal(await page.inputValue('#recipe-title'),'尚未保存')
   assert.equal(await page.evaluate(() => window.graph.version),0)
+})
+
+/** 回放跨页与运行边界时不覆盖控制版本，历史内容按纯文本渲染。 */
+test('replay follows a fixed run across pages without issuing controls', async function replay(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  /** 构造两次运行，最新运行只有一条，上一轮跨越分页。 */
+  await page.evaluate(function prepareHistory() {
+    const events = []
+    for (let seq=1; seq<=33; seq++) {
+      const flow = {run:seq===33?33:1,strategy:'Automatic',status:seq===32?'Stopped':'Active',stage:'Requirements',
+        confirmed:'<b>摘要</b>',proof:{commands:{build:0}},recipe:{version:2,steps:[{kind:'Execute',needs:[]}]}}
+      events.unshift({seq,flow,at:seq,detail:'事件 '+seq})
+    }
+    window.timeline = {version:33,current:events[0].flow,events}
+  })
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#flow-more')
+  assert.equal(await page.locator('.run-group').count(),2)
+  await page.locator('.run-group button').last().click()
+  await page.waitForSelector('#replay-map > div',{state:'attached'})
+  assert.match(await page.textContent('#replay-detail'),/事件 1\n.*<b>摘要<\/b>[\s\S]*build = 0/)
+  assert.equal(await page.locator('#replay-detail b').count(),0)
+  await page.selectOption('#replay-speed','500')
+  await page.locator('#replay-position').press('End')
+  await page.click('#replay-prev')
+  await page.click('#replay-prev')
+  assert.equal(await page.inputValue('#replay-position'),'30')
+  await page.click('#replay-play')
+  await page.waitForSelector('#replay-play:disabled')
+  await page.waitForFunction(() => document.querySelector('#replay-status').textContent.includes('已停止'))
+  assert.match(await page.textContent('#flow-title'),/运行 #33/)
+  assert.deepEqual(await page.evaluate(() => window.controls),[])
+  await page.click('#toggle-flow')
+  await page.waitForSelector('#replay',{state:'hidden'})
+  assert.equal(await page.evaluate(() => window.controls[0].expected),33)
+})
+
+/** 回放不拼接其他运行的记录，重试与切项目分别保留和清空只读状态。 */
+test('replay refuses mismatched frames and clears on deselection', async function missingFrame(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('#flow-events summary')
+  await page.evaluate(() => { window.timeline.events[0].flow.run = 9 })
+  await page.click('#flow-events details button')
+  await page.getByRole('button',{name:'重试',exact:true}).waitFor()
+  assert.equal(await page.textContent('#replay-detail'),'')
+  await page.evaluate(() => { window.timeline.events[0].flow.run = 1 })
+  await page.click('#replay-play')
+  assert.match(await page.textContent('#replay-detail'),/操作/)
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  assert.equal(await page.textContent('#replay-detail'),'')
 })

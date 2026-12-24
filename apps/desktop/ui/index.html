@@ -17,6 +17,7 @@
   <script src="home.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="recipe.js" defer></script>
+  <script src="replay.js" defer></script>
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="approval.js" defer></script>
@@ -205,7 +206,19 @@
           <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
         </div>
         <div class="panel"><h2>运行时间线</h2>
-          <p>按时间倒序排列，可展开事件查看当时的阶段和策略。</p>
+          <p>按事件倒序排列。可从创建时回放，或展开事件定位到当时的状态。</p>
+          <section id="replay" hidden aria-label="只读回放" tabindex="-1">
+            <div class="tools"><strong id="replay-title"></strong><button id="replay-close">关闭回放</button></div>
+            <input type="range" id="replay-position" aria-label="历史事件" step="1">
+            <div class="tools">
+              <button id="replay-prev">上一帧</button><button id="replay-play" class="primary">播放</button>
+              <button id="replay-next">下一帧</button>
+              <select id="replay-speed" aria-label="播放速度"><option value="2000">慢速 · 2 秒</option><option value="1000" selected>正常 · 1 秒</option><option value="500">快速 · 0.5 秒</option></select>
+            </div>
+            <p id="replay-status" role="status"></p>
+            <pre id="replay-detail"></pre>
+            <details id="replay-graph"><summary>冻结的根流程 · 仅显示依赖关系</summary><div class="flow-map" id="replay-map"></div></details>
+          </section>
           <div id="flow-events"></div>
           <button type="button" id="flow-more" hidden>更早事件</button>
         </div>
