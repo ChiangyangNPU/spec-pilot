@@ -1146,6 +1146,24 @@ test('cargo template exposes reviewed modules and protects manifest', async func
   assert.equal(await page.isVisible('#pipe-publish'), true)
 })
 
+/** 锁文件与外部库均为只读，不能作为项目源码暂存或交给作者。 */
+test('vendored Cargo inputs are read only and clearly labelled', async function vendorView(t) {
+  const cargo = {version:1,run:1,stage:'Implementation',revision:'vendored',package:'echo',
+    names:['约束','需求','设计','任务','用例','说明','报告','README.md','src/main.rs','Cargo.lock','Cargo.toml','vendor/itoa/src/lib.rs'],
+    files:['','','','','','','','','fn main(){}','version = 4','[package]','pub fn run(){}'],
+    editable:[5,7,8],tasks:['T1'],repair:{phase:'Empty'},behavior:true}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),cargo})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  for (const index of ['9','11']) {
+    await page.selectOption('#pipe-file',index)
+    assert.match(await page.textContent('#pipe-help'),/第三方材料只读/)
+    assert.equal(await page.locator('#pipe-text').isEditable(),false)
+    assert.equal(await page.isVisible('#pipe-stage'),false)
+    assert.equal(await page.isVisible('#pipe-publish'),false)
+  }
+})
+
 /** 评审和修订使用原始任务，独立意见不得成为可写候选，取消不清空已完成作者结果。 */
 test('role handoff keeps author and reviewer text separate', async function handoff(t) {
   const page = await open(t, installDesktop, {home: true, project: sampleProject()})

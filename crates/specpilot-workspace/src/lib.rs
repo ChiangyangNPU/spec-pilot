@@ -7,6 +7,7 @@
 mod cargo;
 mod documents;
 mod source;
+mod vendor;
 pub use documents::{artifact, documents, publish, publish_requirement, requirement, restore};
 pub use source::Source;
 pub use specpilot_contracts::{CaseResult, Change, Documents, Evidence, TraceRow, FILES};

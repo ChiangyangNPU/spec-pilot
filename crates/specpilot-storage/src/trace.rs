@@ -98,7 +98,8 @@ impl ProjectStore {
         if candidate(&docs, &source) != revision {
             return Err("当前矩阵已过期，请刷新后比较。".into());
         }
-        let (changes, extra) = docs.changes(&source.entries(), &old, &original.entries())?;
+        let (changes, extra) =
+            docs.changes(&source.project_entries(), &old, &original.project_entries())?;
         let context = extra
             || (docs.0[1] != old.0[1] && changes.iter().all(|item| item.before == item.after));
         let mut files = Vec::new();
@@ -161,7 +162,7 @@ impl ProjectStore {
                 execution = Some(failed.execution.clone());
             }
         }
-        let rows = docs.trace(&source.entries(), &results)?;
+        let rows = docs.trace(&source.project_entries(), &results)?;
         let report = docs.evaluate(&facts);
         let issues = report
             .issues

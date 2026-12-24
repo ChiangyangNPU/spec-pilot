@@ -183,6 +183,8 @@ impl CargoLayout {
     /// # Errors
     /// 缺少清单、越界快照、重复包、依赖目标不符或主入口不唯一均拒绝。
     pub(super) fn verify(&self, files: &BTreeMap<String, String>) -> Result<String, String> {
+        let vendor = crate::vendor::Vendor::parse(files.get("Cargo.toml").ok_or("缺少清单。")?)?;
+        let dependencies = vendor.verify(files)?;
         let mut names = BTreeSet::new();
         let mut cli = None;
         let mut manifests = BTreeSet::from(["Cargo.toml".to_owned()]);
@@ -212,6 +214,9 @@ impl CargoLayout {
             for kind in ["dependencies", "dev-dependencies"] {
                 if let Some(values) = table.get(kind) {
                     for (dep, value) in values.as_table().ok_or("依赖表无效。")? {
+                        if kind == "dependencies" && dir.is_empty() && vendor.contains(dep) {
+                            continue;
+                        }
                         deps.push((dep.clone(), self.dependency(dir, value)?));
                     }
                 }
@@ -228,7 +233,7 @@ impl CargoLayout {
             {
                 return Err("快照文件重复、为空或超限。".into());
             }
-            if manifests.contains(path) {
+            if manifests.contains(path) || dependencies.contains(path) {
                 continue;
             }
             let (owner, src) = split_source(path).ok_or("无效源码路径。")?;

@@ -160,7 +160,7 @@ pub fn restore(
             .entries()
             .get(index - 8)
             .copied()
-            .filter(|(name, _)| name.ends_with(".rs"))
+            .filter(|(name, _)| source.editable(name))
             .ok_or(io::ErrorKind::InvalidInput)?
             .0
     };

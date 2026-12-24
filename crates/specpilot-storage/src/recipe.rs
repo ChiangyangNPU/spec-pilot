@@ -19,7 +19,7 @@ pub(crate) fn evaluate(
     docs: &Documents,
     source: &Source,
 ) -> Result<Route, String> {
-    let entries = source.entries();
+    let entries = source.project_entries();
     recipe.expand(library, |kind| match kind {
         Kind::Source => entries
             .first()

@@ -525,6 +525,12 @@ fn automatic_drafts_follow_contracts() {
     ];
     draft_and_publish(root, &mut store, &writes, false);
     approve(root, &mut store);
+    // 模拟 Windows 检出的文件，要求逐轮候选和归档统一保留正式文件的 CRLF。
+    let original = artifact(root, 8).unwrap();
+    let windows = original.replace("\r\n", "\n").replace('\n', "\r\n");
+    if windows != original {
+        publish(root, 8, &original, &windows).unwrap()
+    }
     let code = store.pipeline(root).unwrap();
     assert_eq!(code.drafts, [8, 5, 7]);
     let fixed = format!("{}\n// 本次开发入口\n", code.files[8]);
@@ -536,14 +542,19 @@ fn automatic_drafts_follow_contracts() {
     draft_and_publish(root, &mut store, &writes, false);
     verify(root, &mut store, false).unwrap();
     assert_eq!(store.pipeline(root).unwrap().repair.phase, Phase::Ready);
-    writes[0] = fixed.clone();
+    writes[0] = fixed;
     draft_and_publish(root, &mut store, &writes, true);
     verify(root, &mut store, false).unwrap();
     approve(root, &mut store);
     drop(store);
     let mut store = ProjectStore::open(root, root).unwrap();
     let timeline = store.workflow(None, None).unwrap();
-    assert!(store.delivery(timeline.version).unwrap().contains(&fixed));
+    let expected = format!("{windows}\r\n// 本次开发入口\r\n");
+    assert_eq!(artifact(root, 8).unwrap(), expected);
+    assert!(store
+        .delivery(timeline.version)
+        .unwrap()
+        .contains(&expected));
     assert_eq!(
         timeline
             .events
@@ -1686,4 +1697,93 @@ fn named_node_delivery() {
     assert!(store.head().unwrap().1.unwrap().proof.is_some());
     let logs = serde_json::to_string(&store.node_logs(Filter::default()).unwrap()).unwrap();
     assert!(!logs.contains("私有回复") && !logs.contains("找出 7 个风险"));
+}
+
+/// 复用工作区依赖缓存中的真实 itoa。准备阶段也强制离线，只在测试副本内生成锁文件和目录源。
+#[test]
+fn vendored_delivery_after_interruption() {
+    use specpilot_executor::rust_runner::{CommandMode, RustRunner};
+    use specpilot_workspace::Source;
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let config="[package]\nname='echo-tool'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nitoa='=1.0.18'\n";
+    fs::write(root.join("Cargo.toml"), config).unwrap();
+    let main = artifact(root, 8).unwrap();
+    fs::write(root.join("src/main.rs"),format!("{main}\n/// 验证外部库确实参与链接和运行。\n#[test] fn external_integer(){{assert_eq!(itoa::Buffer::new().format(123),\"123\");}}")).unwrap();
+    let version = store.head().unwrap().0;
+    assert!(store.pipeline(root).err().unwrap().contains("Cargo.lock"));
+    for args in [
+        vec!["generate-lockfile", "--offline"],
+        vec!["vendor", "--locked", "--offline", "vendor"],
+    ] {
+        let out = Command::new(env!("CARGO"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let lib = root.join("vendor/itoa/src/lib.rs");
+    let original = fs::read(&lib).unwrap();
+    #[cfg(unix)]
+    {
+        let saved = root.join("saved.rs");
+        fs::rename(&lib, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &lib).unwrap();
+        assert!(Source::load(root).is_err());
+        fs::remove_file(&lib).unwrap();
+        fs::rename(saved, &lib).unwrap();
+    }
+    fs::write(&lib, "更改").unwrap();
+    assert!(store.pipeline(root).err().unwrap().contains("摘要"));
+    fs::write(&lib, &original).unwrap();
+    assert_eq!(store.head().unwrap().0, version);
+    let source = Source::load(root).unwrap();
+    assert!(source.vendored());
+    let p = store.pipeline(root).unwrap();
+    let index = p
+        .names
+        .iter()
+        .position(|n| n == "vendor/itoa/src/lib.rs")
+        .unwrap();
+    assert!(!p.editable.contains(&index));
+    assert!(source.publish(root, index - 8, "覆盖依赖").is_err());
+    assert_eq!(source.project_entries().len(), 1);
+    assert!(verify(root, &mut store, true).is_err());
+    drop(store);
+    let mut store = ProjectStore::open(root, root).unwrap();
+    assert_eq!(store.pipeline(root).unwrap().revision, p.revision);
+    // 即使项目带有无效的 Cargo 配置也只能使用宿主在临时目录中生成的目录源。
+    fs::create_dir(root.join(".cargo")).unwrap();
+    fs::write(root.join(".cargo/config.toml"), "invalid =").unwrap();
+    for mode in [CommandMode::Check, CommandMode::Build] {
+        let observed =
+            RustRunner::preflight(&source, mode, &AtomicBool::new(false), |_| {}).unwrap();
+        assert!(observed.values().all(|code| *code == 0));
+    }
+    verify(root, &mut store, false).unwrap();
+    assert!(!root.join("target").exists());
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    fs::write(root.join("Cargo.lock"), format!("{lock}\n")).unwrap();
+    assert!(!store
+        .checkpoint(root, None)
+        .unwrap()
+        .unwrap()
+        .issues
+        .is_empty());
+    fs::write(root.join("Cargo.lock"), &lock).unwrap();
+    approve(root, &mut store);
+    fs::remove_dir_all(root.join("vendor")).unwrap();
+    let event = store.head().unwrap().0;
+    assert!(store
+        .delivery(event)
+        .unwrap()
+        .contains("vendor/itoa/src/lib.rs"));
+    assert!(store.trace(root, Some(event)).unwrap().execution.is_some());
 }

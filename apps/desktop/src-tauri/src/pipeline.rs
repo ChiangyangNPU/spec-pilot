@@ -238,8 +238,13 @@ fn execution_notice(
     };
     let compiler = specpilot_executor::rust_runner::compiler()?;
     let mode = if let Some(name) = p.package {
+        let vendor = if p.names.iter().any(|n| n == "Cargo.lock") {
+            "包含只读 vendor 依赖和锁文件，请核对第三方代码与授权。"
+        } else {
+            ""
+        };
         format!(
-            "Cargo 包 {name} · 入口 {} · {} 份清单及源码 · 离线构建并执行全部成员测试",
+            "Cargo 包 {name} · 入口 {} · {} 份输入 · 离线构建并执行全部成员测试。{vendor}",
             p.names[8],
             p.names.len() - 8
         )

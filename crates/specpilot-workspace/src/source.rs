@@ -118,6 +118,7 @@ impl Source {
         }
         let text = read(root, "Cargo.toml").map_err(|_| "无法安全读取 Cargo.toml。")?;
         let layout = CargoLayout::members(&text)?;
+        let vendor = crate::vendor::Vendor::parse(&text)?;
         let mut remaining = MAX_BYTES - text.len();
         let mut files = BTreeMap::from([("Cargo.toml".into(), text)]);
         let mut budget = 256;
@@ -151,6 +152,7 @@ impl Source {
                 }
             }
         }
+        vendor.load(root, &mut files, &mut remaining)?;
         let source = Self::Cargo { cargo_v1: files };
         source.package()?;
         Ok(source)
@@ -189,6 +191,24 @@ impl Source {
             .map(Some)
     }
 
+    /// 已校验的快照只有在锁定外部依赖时才携带根锁文件。旧工作区可以合法使用 vendor 作为成员目录。
+    pub fn vendored(&self) -> bool {
+        matches!(self,Self::Cargo{cargo_v1} if cargo_v1.contains_key("Cargo.lock"))
+    }
+
+    /// 可编辑集合只包括本工程源码，依赖库和锁文件即使通过编号访问也为只读。
+    pub fn editable(&self, name: &str) -> bool {
+        name.ends_with(".rs") && !(self.vendored() && name.starts_with("vendor/"))
+    }
+
+    /// 仅对自有代码解析任务标注，第三方文件仍参与字节级版本及归档。
+    pub fn project_entries(&self) -> Vec<(&str, &str)> {
+        self.entries()
+            .into_iter()
+            .filter(|(name, _)| self.editable(name))
+            .collect()
+    }
+
     /// 按编号替换已发现的模块，不信任界面传入的路径。
     ///
     /// # Errors
@@ -199,7 +219,7 @@ impl Source {
             .entries()
             .get(index)
             .copied()
-            .filter(|(name, _)| name.ends_with(".rs"))
+            .filter(|(name, _)| self.editable(name))
             .ok_or("当前项目文件不可编辑。")?;
         replace(root, name, old, body).map_err(|_| "源码写入失败，请重新核对。".into())
     }

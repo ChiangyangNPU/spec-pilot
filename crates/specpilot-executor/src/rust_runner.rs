@@ -248,6 +248,9 @@ fn cargo_targets(
                 "target",
             ]);
         if action == "build" {
+            if source.vendored() {
+                cmd.arg("--locked");
+            }
             cmd.args(["--package", &package, "--bin", &package]);
         } else {
             cmd.args(["--workspace", "--locked", "--no-run"]);
@@ -316,6 +319,13 @@ fn copy_cargo(source: &Source, work: &Workspace) -> Result<(), String> {
         fs::create_dir_all(file.parent().ok_or("缺少目录。")?)
             .and_then(|_| fs::write(file, body))
             .map_err(|_| "无法准备工程副本。")?;
+    }
+    // 仅固定的目录源能够替换 crates.io。绝不读取或复制项目自身的 .cargo 配置。
+    if source.vendored() {
+        let config = "[source.crates-io]\nreplace-with='specpilot'\n[source.specpilot]\ndirectory='vendor'\n";
+        fs::create_dir(root.join(".cargo"))
+            .and_then(|_| fs::write(root.join(".cargo/config.toml"), config))
+            .map_err(|_| "无法准备受控目录源。")?;
     }
     Ok(())
 }
@@ -403,6 +413,9 @@ impl RustRunner {
                     .env("RUSTC", &compiler)
                     .env("RUSTFLAGS", "-Dwarnings")
                     .args([action, "--offline", "--workspace", "--target-dir", "target"]);
+                if source.vendored() {
+                    cmd.arg("--locked");
+                }
                 if check {
                     cmd.arg("--all-targets");
                 }

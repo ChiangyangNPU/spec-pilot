@@ -313,7 +313,7 @@ impl ProjectStore {
         let mut names = Vec::from(FILES.map(str::to_owned));
         let package = source.package()?;
         for (name, body) in source.entries() {
-            if flow.stage == Stage::Implementation && names.len() > 8 && name.ends_with(".rs") {
+            if flow.stage == Stage::Implementation && names.len() > 8 && source.editable(name) {
                 editable.push(names.len());
             }
             names.push(name.to_owned());
