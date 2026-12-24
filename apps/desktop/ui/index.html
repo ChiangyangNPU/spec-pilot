@@ -306,16 +306,19 @@
         <p id="knowledge-version"></p>
         <div class="columns">
           <div class="panel">
-            <div class="tools"><h2>条目</h2><button type="button" id="knowledge-new">新建条目</button></div>
+            <div class="tools"><h2>条目</h2><button type="button" id="knowledge-new">新建条目</button><button id="knowledge-import">导入文档</button></div>
             <div class="tools">
-              <input type="search" id="knowledge-search" aria-label="搜索项目知识" placeholder="搜索标题和正文">
+              <input type="search" id="knowledge-search" aria-label="搜索项目知识" placeholder="全文搜索，空格分隔多个词">
+              <select id="knowledge-group" aria-label="按分类筛选"></select>
               <select id="knowledge-filter" aria-label="按适用角色筛选"><option value="">全部角色</option></select>
             </div>
+            <small id="knowledge-count"></small>
             <div id="knowledge-list"></div>
           </div>
           <div class="panel">
             <h2 id="knowledge-heading">新建条目</h2>
             <input type="text" id="knowledge-title" aria-label="知识标题" placeholder="例如，接口命名约定" maxlength="160">
+            <input type="text" id="knowledge-category" list="knowledge-categories" aria-label="分类" maxlength="48" placeholder="分类（可选，最多 48 字节）"><datalist id="knowledge-categories"></datalist>
             <textarea rows="7" id="knowledge-text" aria-label="知识正文" placeholder="记录约束、术语或决策依据。请勿填写密钥。" maxlength="4096"></textarea>
             <div class="tools">
               <select id="knowledge-role" aria-label="适用角色"><option value="">所有角色可用</option></select>
@@ -369,6 +372,10 @@
         <details id="agent-library">
           <summary>引用项目知识 · 默认不附加</summary>
           <p id="agent-library-status">创建运行后可选择已固定的知识。</p>
+          <div class="tools">
+            <input type="search" id="agent-find" aria-label="搜索可引用的知识" placeholder="搜索分类、标题和全文">
+            <button id="agent-clear-refs" disabled>清空引用</button>
+          </div>
           <div id="agent-choices"></div>
           <button type="button" class="jump" data-page="knowledge">管理项目知识 →</button>
         </details>

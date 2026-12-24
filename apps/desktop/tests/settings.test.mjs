@@ -141,12 +141,15 @@ function installDesktop(config = {}) {
       case 'cancel_pipeline':
         if (args.id === 0) window.cancelExecution('已取消')
         return true
+      case 'preview_knowledge':
+        if (config.documentError) throw '无法读取 UTF-8 文本。'
+        return config.document ?? null
       case 'knowledge_revision':
         return structuredClone(window.knowledgeRecords.find(e => e.seq === args.seq))
       case 'knowledge': {
         window.knowledgeRecords ??= []
         const {request} = args
-        if (request?.kind === 'Save') {
+        if (['Save','Import'].includes(request?.kind)) {
           const seq = window.knowledgeRecords.length + 1
           const item = window.knowledgeRecords.find(e => e.seq === request.previous)?.item ?? seq
           window.knowledgeRecords.push({seq, item, hash: 'hash' + seq, material: request.material, previous:request.previous})
@@ -1963,4 +1966,57 @@ test('profile conflicts retain instructions until discard',async function profil
   await page.click('#decision button[value=accept]')
   await page.waitForSelector('#project-report',{state:'hidden'})
   assert.equal(await page.inputValue('#profile-prompt'),'')
+})
+
+/** 文件在确认前保持为可编辑草稿，分类和中英文关键词可跨字段检索。 */
+test('knowledge imports reviewed documents and manages filtered references',async function importKnowledge(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),document:['协议 <img>','约定 REST 接口的返回格式']})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#knowledge"]')
+  await page.click('#knowledge-import')
+  await page.fill('#knowledge-category','服务端')
+  await page.click('#knowledge-save')
+  await page.click('#decision button[value=cancel]')
+  assert.equal(await page.evaluate(() => window.knowledgeRecords.length),0)
+  await page.fill('#knowledge-text','约定 REST 接口包含分页')
+  await page.click('#knowledge-save')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.getElementById('knowledge-status').textContent.includes('已导入'))
+  await page.click('#knowledge-new')
+  await page.fill('#knowledge-title','其他')
+  await page.fill('#knowledge-text','客户端')
+  await page.click('#knowledge-save')
+  await page.selectOption('#knowledge-group','服务端')
+  await page.fill('#knowledge-search','协议 rest 分页')
+  assert.equal(await page.locator('#knowledge-list button').count(),1)
+  assert.match(await page.textContent('#knowledge-list'),/包含分页/)
+  assert.equal(await page.locator('#knowledge img').count(),0)
+  await page.click('#knowledge-apply')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#knowledge-apply',{state:'hidden'})
+  await page.click('a[href="#agent"]')
+  await page.click('#agent-library summary')
+  await page.check('#agent-choices input[value="1"]')
+  await page.fill('#agent-find','客户端')
+  assert.equal(await page.isVisible('#agent-choices input[value="1"]'),false)
+  assert.match(await page.textContent('#agent-selected'),/协议/)
+  await page.click('#agent-selected button')
+  assert.equal(await page.isChecked('#agent-choices input[value="1"]'),false)
+  await page.check('#agent-choices input[value="2"]')
+  await page.click('#agent-clear-refs')
+  assert.equal(await page.textContent('#agent-selected'),'')
+})
+
+/** 取消系统文件选择后不丢失当前未保存的知识输入。 */
+test('knowledge picker cancellation keeps current edit',async function cancelDocument(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#knowledge"]')
+  await page.fill('#knowledge-text','保留输入')
+  await page.click('#knowledge-import')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.getElementById('knowledge-status').textContent.includes('已取消选择'))
+  assert.equal(await page.inputValue('#knowledge-text'),'保留输入')
 })

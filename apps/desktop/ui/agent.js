@@ -78,6 +78,7 @@ function initializeAgent(bridge, refresh) {
     for (const button of document.querySelectorAll('#choose-project,#home-open,#clear-project')) button.disabled = busy
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#pipeline').inert = busy
+    document.querySelector('#agent-selected').inert = busy
     document.querySelector('#agent-library').inert = busy
     document.querySelector('#profiles').inert = busy
     history.lock(busy)

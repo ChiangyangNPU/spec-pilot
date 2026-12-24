@@ -6,7 +6,7 @@ use crate::{
     project::ProjectStore,
     StoreError,
 };
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use specpilot_core::flow::Life;
 
@@ -14,6 +14,9 @@ use specpilot_core::flow::Life;
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    /// 可选的项目分类，空值保持旧版 JSON 与交接内容一致。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
     /// 标题供本地检索。
     pub title: String,
     /// 可为空格分段的纯文本，禁止空白条目和空字符。
@@ -79,6 +82,13 @@ pub enum Request {
         /// 新内容及角色。
         material: Material,
     },
+    /// 仅创建新条目，按用户核对后的文本一次性拆分并追加。
+    Import {
+        /// 对话框开启前见到的最新版本。
+        version: i64,
+        /// 已经人工核对的文档及分类。
+        material: Material,
+    },
     /// 主动接受已展示的知识库版本，仅影响后续任务。
     Apply {
         /// 用户核对过的知识库序号。
@@ -101,11 +111,83 @@ impl Material {
     fn valid(&self) -> bool {
         !self.title.trim().is_empty()
             && !self.body.trim().is_empty()
+            && self.category.len() <= 48
+            && !self.category.chars().any(char::is_control)
+            && self.category.trim() == self.category
             && self.title.len() <= 160
             && self.body.len() <= 4096
             && !self.title.chars().any(char::is_control)
             && !self.body.contains('\0')
     }
+
+    /// 以 UTF-8 边界切分正文，后半段有换行时优先保持整行，禁止无声截断。
+    ///
+    /// # Errors
+    /// 文档超限或分段后存在空白条目、非法元数据时返回错误。
+    fn parts(&self) -> Result<Vec<Material>, String> {
+        if self.title.trim().is_empty()
+            || self.title.len() > 140
+            || self.body.trim().is_empty()
+            || self.body.len() > 65536
+        {
+            return Err("导入需要非空标题和正文，分别最多 140 字节和 64 KiB。".into());
+        }
+        let mut rest = self.body.as_str();
+        let mut chunks = Vec::new();
+        while rest.len() > 4096 {
+            let mut end = 4096;
+            while !rest.is_char_boundary(end) {
+                end -= 1;
+            }
+            if let Some(pos) = rest[..end].rfind('\n').filter(|pos| *pos >= 2048) {
+                end = pos + 1;
+            }
+            chunks.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        chunks.push(rest);
+        let count = chunks.len();
+        let mut result = Vec::with_capacity(count);
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            let part = Material {
+                title: if count == 1 {
+                    self.title.clone()
+                } else {
+                    format!("{} · {}/{count}", self.title, index + 1)
+                },
+                body: chunk.into(),
+                category: self.category.clone(),
+                role: self.role,
+                enabled: self.enabled,
+            };
+            if !part.valid() {
+                return Err("请检查分类、标题和正文，移除空白分段或非法字符。".into());
+            }
+            result.push(part);
+        }
+        Ok(result)
+    }
+}
+
+/// 单条编辑与批量导入复用同一摘要格式，事务范围由调用者决定。
+///
+/// # Errors
+/// 编码失败或序号冲突时拒绝追加。
+fn append_material(
+    db: &Connection,
+    seq: i64,
+    item: i64,
+    previous: Option<i64>,
+    material: &Material,
+) -> Result<(), String> {
+    let text = serde_json::to_string(material).map_err(|_| "无法编码知识。")?;
+    let hash = fingerprint(item, seq, previous, &text);
+    db.execute(
+        "INSERT INTO knowledge(seq,item,previous,enabled,material,hash) VALUES(?,?,?,?,?,?)",
+        params![seq, item, previous, material.enabled, text, hash],
+    )
+    .map_err(|_| "无法保存知识版本。")?;
+    Ok(())
 }
 
 impl ProjectStore {
@@ -195,7 +277,7 @@ impl ProjectStore {
         material: Material,
     ) -> Result<(), String> {
         if !material.valid() {
-            return Err("请输入有效标题和正文，分别不超过 160 和 4096 字节。".into());
+            return Err("请检查标题、正文和分类，分别最多 160、4096 和 48 字节。".into());
         }
         let entries = self.revisions(version, false)?;
         let seq = version + 1;
@@ -214,11 +296,25 @@ impl ProjectStore {
             }
             seq
         };
-        let text = serde_json::to_string(&material).map_err(|_| "无法编码知识。")?;
-        let hash = fingerprint(item, seq, previous, &text);
-        self.db.execute("INSERT INTO knowledge(seq,item,previous,enabled,material,hash) VALUES(?,?,?,?,?,?)",
-            params![seq,item,previous,material.enabled,text,hash]).map_err(|_|"无法保存知识版本。")?;
-        Ok(())
+        append_material(&self.db, seq, item, previous, &material)
+    }
+
+    /// 先校验整个文档与可用容量，再在单一事务内创建连续的新条目。
+    ///
+    /// # Errors
+    /// 任意段失败时回滚，绝不留下部分条目。
+    fn import_document(&mut self, mut version: i64, material: Material) -> Result<i64, String> {
+        let parts = material.parts()?;
+        if self.revisions(version, false)?.len() + parts.len() > 128 {
+            return Err("剩余知识条目不足，项目上限为 128 条。".into());
+        }
+        let tx = self.db.transaction().map_err(|_| "无法开始导入。")?;
+        for part in parts {
+            version += 1;
+            append_material(&tx, version, version, None, &part)?;
+        }
+        tx.commit().map_err(|_| "文档导入失败。")?;
+        Ok(version)
     }
 
     /// 在项目独占锁中提交可选意图，再返回更新后的知识及运行基线。
@@ -237,6 +333,12 @@ impl ProjectStore {
             }) if seen == version => {
                 self.save_knowledge(version, previous, material)?;
                 version += 1;
+            }
+            Some(Request::Import {
+                version: seen,
+                material,
+            }) if seen == version => {
+                version = self.import_document(version, material)?;
             }
             Some(Request::Apply {
                 version: seen,
@@ -327,6 +429,7 @@ mod tests {
             version,
             previous: (version > 0).then_some(version),
             material: Material {
+                category: String::new(),
                 title: "项目规范".into(),
                 body: body.into(),
                 role: Some(Role::Developer),
@@ -460,5 +563,83 @@ mod tests {
             .execute("UPDATE knowledge SET hash='broken'", [])
             .unwrap();
         assert!(store.knowledge(None).is_err());
+    }
+
+    /// 旧版原文与摘要不变。中文拆分可还原，分类在当前版本和冻结后均随条目保存。
+    #[test]
+    fn documents_and_legacy_material() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        let raw = r#"{"title":"旧条目","body":"约定","role":null,"enabled":true}"#;
+        let mut material: Material = serde_json::from_str(raw).unwrap();
+        assert_eq!(serde_json::to_string(&material).unwrap(), raw);
+        db.knowledge(Some(Request::Save {
+            version: 0,
+            previous: None,
+            material,
+        }))
+        .unwrap();
+        material = db.knowledge_revision(1).unwrap().material;
+        assert!(material.category.is_empty());
+        material.category = "接口".into();
+        material.body = "约定".repeat(1600);
+        let expected = material.body.clone();
+        let view = db
+            .knowledge(Some(Request::Import {
+                version: 1,
+                material,
+            }))
+            .unwrap();
+        assert_eq!(view.version, 4);
+        assert_eq!(view.items[0].material.category, "接口");
+        assert_eq!(
+            view.items[..3]
+                .iter()
+                .rev()
+                .map(|e| e.material.body.as_str())
+                .collect::<String>(),
+            expected
+        );
+        assert!(view.pinned.is_empty());
+    }
+
+    /// 中间段写入错误必须回滚，失效版本不可导入，分类和全文有独立上限。
+    #[test]
+    fn import_is_atomic() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        db.db.execute_batch("CREATE TRIGGER reject_second BEFORE INSERT ON knowledge WHEN NEW.seq=2 BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+        let mut material = Material {
+            title: "分段".into(),
+            category: "大".repeat(17),
+            body: "a".repeat(4999),
+            role: None,
+            enabled: true,
+        };
+        assert!(material.parts().is_err());
+        material.category.clear();
+        assert_eq!(material.parts().unwrap().len(), 2);
+        assert!(db
+            .knowledge(Some(Request::Import {
+                version: 0,
+                material
+            }))
+            .is_err());
+        assert_eq!(db.knowledge_version().unwrap(), 0);
+        let mut material = Material {
+            title: "文档".into(),
+            category: String::new(),
+            body: "a".repeat(65537),
+            role: None,
+            enabled: true,
+        };
+        assert!(material.parts().is_err());
+        material.body = "合法".into();
+        assert!(db
+            .knowledge(Some(Request::Import {
+                version: 1,
+                material
+            }))
+            .is_err());
     }
 }

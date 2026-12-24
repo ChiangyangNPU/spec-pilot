@@ -106,7 +106,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 
 /* 长标题、代码和历史内容仅在当前面板换行，保持窄窗口中的控件可达。 */
 #knowledge .columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
-#profile-name, #knowledge input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--nav); color: var(--text); border: 1px solid var(--line); border-radius: 8px; cursor: text; }
+#agent-find, #profile-name, #knowledge input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--nav); color: var(--text); border: 1px solid var(--line); border-radius: 8px; cursor: text; }
 #profiles .tools, #knowledge .tools { margin-block: 12px; }
 #knowledge-list, #agent-choices { max-height: 42vh; overflow: auto; }
 #knowledge-list button { display: block; text-align: left; width: 100%; margin-bottom: 6px; padding: 10px; }
@@ -237,3 +237,9 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-map button:active { cursor: grabbing; }
 #recipe-link[aria-pressed=true] { color: var(--accent); background: var(--soft); border-color: var(--accent); }
 #recipe-zoom { min-width: 68px; }
+
+/* 长分类、命中片段和已选引用不扩大工作区。 */
+#knowledge-group, #knowledge-list button, #agent-selected button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+#knowledge-category, #knowledge-list { margin-top: 8px; }
+#agent-selected button { margin: 4px; }
+#agent-choices label[hidden], #agent-choices pre[hidden] { display: none; }

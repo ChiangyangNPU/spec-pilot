@@ -1,3 +1,24 @@
+/** 项目知识和运行快照共用的本地全文匹配，不存储搜索记录或构造外部查询。 */
+
+/**
+ * 按空白分词，不区分大小写，所有词都须命中，可跨分类、标题和正文。
+ * @param {object} material 当前已校验条目。
+ * @param {string} query 窗口搜索输入。
+ * @returns {string|null} 空串表示仅元数据匹配或无需片段，null 表示不匹配。
+ */
+function knowledgeMatch(material,query) {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const body = material.body.toLowerCase()
+  const all = [material.category || '未分类',material.title,body].join('\n').toLowerCase()
+  if (!terms.every(term => all.includes(term))) return null
+  const term = terms.find(word => body.includes(word))
+  if (!term) return ''
+  const index = body.indexOf(term)
+  const start = Math.max(0,index-18)
+  const end = index+term.length+32
+  return (start ? '…' : '')+material.body.slice(start,end)+(material.body.length>end ? '…' : '')
+}
+
 /**
  * 当前项目的知识编辑和历史查看。只在 Rust 返回成功后切换修订，输入留在窗口内。
  * @param {Function} bridge 已选项目的桌面命令桥。
@@ -13,6 +34,9 @@ function initializeKnowledge(bridge) {
   const status = field('status')
   const search = field('search')
   const filter = field('filter')
+  const category = field('category')
+  const group = field('group')
+  const picker = field('import')
   const title = field('title')
   const body = field('text')
   const enabled = field('enabled')
@@ -38,30 +62,40 @@ function initializeKnowledge(bridge) {
   /** 按照宿主的 UTF-8 字节预算提示剩余容量，最终判定由 Rust 执行。 */
   function budget() {
     const encoder = new TextEncoder()
-    field('budget').textContent = '标题 ' + encoder.encode(title.value).length + ' / 160 · 正文 ' +
-      encoder.encode(body.value).length + ' / 4096 字节'
+    field('budget').textContent = '标题 ' + encoder.encode(title.value).length + (session.importing ? ' / 140' : ' / 160') +
+      ' · 正文 '+encoder.encode(body.value).length+(session.importing ? ' / 65536' : ' / 4096')+
+      ' · 分类 '+encoder.encode(category.value.trim()).length+' / 48 字节'
   }
 
   /** 仅过滤已选项目的本地数据。标题、正文和匹配提示一律按纯文本插入。 */
   function renderList() {
     list.replaceChildren()
-    const term = search.value.trim().toLowerCase()
+    const term = search.value
     for (const entry of session.data.items) {
       const m = entry.material
       if (filter.value && m.role && m.role !== filter.value) continue
-      if (!(m.title + '\n' + m.body).toLowerCase().includes(term)) continue
+      if (group.value && group.value !== (m.category || '未分类')) continue
+      const snippet = knowledgeMatch(m,term)
+      if (snippet === null) continue
       const button = document.createElement('button')
       button.type = 'button'
       if (session.entry?.item === entry.item) button.setAttribute('aria-current', 'true')
       const info = document.createElement('small')
       info.textContent = '#' + entry.item + ' · v' + entry.seq + ' · ' + (roles.get(m.role) || '所有角色') + (m.enabled ? '' : ' · 已停用')
+      info.textContent += ' · '+(m.category || '未分类')
       button.append(m.title, info)
+      if (snippet) {
+        const excerpt = document.createElement('small')
+        excerpt.textContent = snippet
+        button.append(excerpt)
+      }
       /** 放弃当前编辑后才切换到另一条最新修订。 */
       button.onclick = async function inspect() {
         if (await discard()) edit(entry)
       }
       list.append(button)
     }
+    field('count').textContent = '匹配 '+list.childElementCount+' / '+session.data.items.length
     if (!list.childElementCount) list.textContent = session.data.items.length ? '没有匹配的条目。' : '暂无知识，可在此新建第一条。'
   }
 
@@ -71,15 +105,19 @@ function initializeKnowledge(bridge) {
    * @param {boolean} history 是否仅查看历史。
    */
   function edit(entry, history = false) {
+    session.importing = false
+    body.maxLength = 4096
+    save.textContent = '保存新版本'
     session.entry = entry
     session.dirty = false
     const material = entry?.material
     field('heading').textContent = entry ? (history ? '历史只读' : '编辑条目') + ' #' + entry.item + ' · v' + entry.seq : '新建条目'
+    category.value = material?.category ?? ''
     title.value = material?.title ?? ''
     body.value = material?.body ?? ''
     role.value = material?.role ?? ''
     enabled.checked = material?.enabled ?? true
-    title.readOnly = body.readOnly = role.disabled = enabled.disabled = save.hidden = history
+    category.readOnly = title.readOnly = body.readOnly = role.disabled = enabled.disabled = save.hidden = history
     older.hidden = !entry?.previous
     latest.hidden = !history
     budget()
@@ -99,11 +137,12 @@ function initializeKnowledge(bridge) {
     if (!view || view.busy) return
     const target = event?.currentTarget
     if (target !== save && !await discard()) return
+    if (target === save && view.importing && !await confirmAction('导入核对过的文档？每段最多 4096 字节，长文档会保存为多个独立条目，当前运行快照不变。')) return
     if (target === apply && !await confirmAction('将当前运行切换至知识 v' + view.data.version + '？已有 Agent 交接将失效，正式文件不变。')) return
     if (view !== session || view.busy) return
     const request = target === save ? {
-      kind: 'Save', version: view.data.version, previous: view.entry?.seq ?? null,
-      material: {title: title.value.trim(), body: body.value, role: role.value || null, enabled: enabled.checked}
+      kind: view.importing ? 'Import' : 'Save', version: view.data.version, ...(view.importing ? {} : {previous:view.entry?.seq ?? null}),
+      material: {title: title.value.trim(), category:category.value.trim(), body: body.value, role: role.value || null, enabled: enabled.checked}
     } : target === apply ? {
       kind: 'Apply', version: view.data.version,
       ticket: {command: crypto.randomUUID(), expected: view.data.expected}
@@ -117,6 +156,13 @@ function initializeKnowledge(bridge) {
       }
       const data = await bridge('knowledge', {selection: view.selection, request})
       if (view !== session) return
+      const previous = view.data?.version
+      const selected = group.value
+      const categories = new Set(data.items.map(entry => entry.material.category).filter(Boolean))
+      field('categories').replaceChildren(...Array.from(categories,value => new Option(value,value)))
+      categories.add('未分类')
+      group.replaceChildren(new Option('全部分类',''),...Array.from(categories,value => new Option(value,value)))
+      if (categories.has(selected)) group.value = selected
       view.data = data
       panel.hidden = false
       field('version').textContent = data.items.length + ' 条知识 · 最新 v' + data.version +
@@ -124,6 +170,7 @@ function initializeKnowledge(bridge) {
       apply.hidden = !data.run || data.baseline === data.version
       edit(target === save ? data.items[0] : data.items.find(e => e.item === view.entry?.item) ?? null)
       status.textContent = target === save ? '已保存新版本。' : target === apply ? '运行知识已更新。' : ''
+      if (request?.kind === 'Import') status.textContent = '已导入 '+(data.version-previous)+' 条知识，运行快照未变。'
       if (request) window.dispatchEvent(new Event('knowledge-saved'))
       if (target === apply) document.querySelector('#refresh-flow').click()
     } catch (error) {
@@ -131,6 +178,34 @@ function initializeKnowledge(bridge) {
     } finally {
       view.busy = false
       if (view === session) panel.inert = apply.disabled = refresh.disabled = false
+    }
+  }
+
+  /** 文件取消、选择错误和导入冲突均不替换当前输入。确认写入前只在窗口预览。 */
+  async function previewDocument() {
+    const view = session
+    if (!view || !await discard() || view !== session || view.busy) return
+    panel.inert = apply.disabled = refresh.disabled = view.busy = true
+    try {
+      const result = await bridge('preview_knowledge',{selection:view.selection})
+      if (view !== session) return
+      if (!result) {
+        status.textContent = '已取消选择，原输入不变。'
+        return
+      }
+      edit(null)
+      view.importing = true
+      body.maxLength = 65536
+      title.value = result[0]
+      body.value = result[1]
+      field('heading').textContent = '导入预览 · 核对正文与适用角色'
+      save.textContent = '确认导入文档'
+      changed()
+      status.textContent = '尚未保存。长文档将按每段最多 4096 字节拆分，请移除敏感内容。'
+    } catch (error) {
+      if (view === session) status.textContent = typeof error === 'string' ? error : '无法读取文档。'
+    } finally {
+      if (view === session) panel.inert = apply.disabled = refresh.disabled = view.busy = false
     }
   }
 
@@ -160,13 +235,18 @@ function initializeKnowledge(bridge) {
     panel.inert = apply.disabled = false
     refresh.disabled = !session
     list.replaceChildren()
+    group.replaceChildren()
+    field('categories').replaceChildren()
+    field('count').textContent = category.value = ''
     search.value = filter.value = title.value = body.value = role.value = ''
     field('version').textContent = field('heading').textContent = field('budget').textContent = ''
     status.textContent = session ? '' : '请先打开项目。'
     enter()
   }
   for (const button of [refresh, save, apply, older]) button.addEventListener('click', load)
-  for (const control of [title, body, role, enabled]) control.addEventListener('input', changed)
+  group.addEventListener('change',renderList)
+  picker.addEventListener('click',previewDocument)
+  for (const control of [title, body, category, role, enabled]) control.addEventListener('input', changed)
   field('new').addEventListener('click', create)
   search.addEventListener('input', renderList)
   filter.addEventListener('change', renderList)
@@ -186,6 +266,25 @@ function initializeReferences(bridge) {
   const choices = document.querySelector('#agent-choices')
   const status = document.querySelector('#agent-library-status')
   const preview = document.querySelector('#agent-selected')
+  const find = document.querySelector('#agent-find')
+  const clear = document.querySelector('#agent-clear-refs')
+  const entries = new Map()
+
+  /** 搜索仅影响候选可见性，已选条目持续显示在独立清单。 */
+  function filterChoices() {
+    for (const [box,material] of entries) {
+      const label = box.parentElement
+      label.hidden = label.nextElementSibling.hidden = knowledgeMatch(material,find.value) === null
+    }
+  }
+
+  /** 仅取消本轮尚未发送的引用，保留可选项和检索条件。 */
+  function uncheckAll() {
+    for (const box of entries.keys()) box.checked = false
+    summarize()
+  }
+  clear.addEventListener('click',uncheckAll)
+  find.addEventListener('input',filterChoices)
   let current
 
   /** 保留勾选顺序对应的展示顺序，禁止从正文或标题构造引用。 */
@@ -196,12 +295,31 @@ function initializeReferences(bridge) {
   /** 收起预览时仍显示外发引用，达到四条后阻止继续增加。 */
   function summarize() {
     const refs = chosen()
-    preview.textContent = refs.length ? '本次起草附加项目知识 · ' + refs.map(ref => 'v' + ref.seq).join('、') : ''
-    for (const box of choices.querySelectorAll('input')) box.disabled = !box.checked && refs.length >= 4
+    clear.disabled = !refs.length
+    preview.replaceChildren()
+    const encoder = new TextEncoder()
+    let size = 0
+    for (const [box,material] of entries) {
+      box.disabled = !box.checked && refs.length >= 4
+      if (!box.checked) continue
+      size += encoder.encode(material.body).length
+      const remove = document.createElement('button')
+      remove.textContent = '移除 v'+box.value+' · '+material.title+' ×'
+      /** 从清单取消一项，筛选隐藏的候选同步取消。 */
+      remove.onclick = function uncheck() {
+        box.checked = false
+        summarize()
+      }
+      preview.append(remove)
+    }
+    if (refs.length) preview.prepend('本次引用 '+refs.length+' / 4 · 正文 '+size+' 字节（未含任务和指令）')
   }
 
   /** 清除上一次选择。切换任务、作者、阶段或运行后不得隐式复用。 */
   function reset() {
+    entries.clear()
+    find.value = ''
+    clear.disabled = true
     choices.replaceChildren()
     preview.textContent = ''
     library.open = false
@@ -233,10 +351,12 @@ function initializeReferences(bridge) {
         box.value = entry.seq
         box.dataset.hash = entry.hash
         box.addEventListener('change', summarize)
-        label.append(box, ' #' + entry.item + ' · v' + entry.seq + ' · ' + m.title)
+        entries.set(box,m)
+        label.append(box, ' #' + entry.item + ' · v' + entry.seq + ' · ' + (m.category || '未分类')+' / '+m.title)
         content.textContent = m.body
         choices.append(label, content)
       }
+      filterChoices()
       status.textContent = '运行快照 v' + data.baseline + (data.baseline < data.version ? ' · 有新版可手动应用' : '') +
         (choices.childElementCount ? ' · 最多四条，后续评审及修订沿用相同引用。' : ' · 当前角色没有可引用的条目。')
     } catch {

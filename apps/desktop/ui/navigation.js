@@ -42,7 +42,7 @@ function initializeNavigator(links, locked) {
   const aliases = {
     home:'首页 项目 home project',center:'运行 历史 run center',editor:'需求 文档 srs edit',
     review:'审批 验收 review',agent:'模型 协作 codex claude gemini',pipeline:'研发 测试 编译 pipeline build',
-    trace:'追踪 交付 trace',knowledge:'知识 knowledge',project:'预检 文件 project',
+    trace:'追踪 交付 trace',knowledge:'知识 文档导入 分类 全文搜索 knowledge',project:'预检 文件 project',
     appearance:'设置 主题 颜色 深色 浅色 theme appearance',reading:'设置 字号 布局 reading',
     strategy:'设置 策略 strategy',environment:'环境 工具链 检查 environment',about:'关于 版本 更新 update'
   }
