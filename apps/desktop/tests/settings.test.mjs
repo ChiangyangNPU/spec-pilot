@@ -2618,3 +2618,21 @@ test('team task is assigned and reviewed against a matching local revision', asy
     assert.equal(await page.textContent('#team-material'),'')
   }
 })
+
+/** Git 分享只传摘要与期望版本，提交号来自宿主，退出后删除投影。 */
+test('team Git association is explicit and never supplied by the page', async function gitTeam(t) {
+  const commit = 'e'.repeat(40)
+  const team = {origin:'https://example.org',local:'b'.repeat(64),workspace:{
+    member:'alice',role:'Publisher',space:'c'.repeat(32),entries:[{member:'alice',author:'alice',kind:'Published',version:1,revision:'a'.repeat(64),commit,at:1000}]
+  }}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.click('#home-open')
+  await page.click('#team-panel > summary')
+  await page.click('#team-connect')
+  await page.waitForSelector('#team-commit')
+  assert.ok((await page.textContent('#team-commit')).includes(commit))
+  await page.click('#team-publish-git')
+  assert.deepEqual(await page.evaluate(() => window.teamCalls[1].action),{kind:'PublishGit',expected:1,revision:team.local})
+  await page.click('#team-leave')
+  assert.equal(await page.textContent('#team-commit'),'')
+})

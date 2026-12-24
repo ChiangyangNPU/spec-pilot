@@ -11,6 +11,8 @@ function initializeTeam(invoke) {
   const refresh = document.querySelector('#team-refresh')
   const leave = document.querySelector('#team-leave')
   const publish = document.querySelector('#team-publish')
+  const publishGit = document.querySelector('#team-publish-git')
+  const commit = document.querySelector('#team-commit')
   const view = document.querySelector('#team-view')
   const source = document.querySelector('#team-source')
   const local = document.querySelector('#team-local')
@@ -40,6 +42,8 @@ function initializeTeam(invoke) {
     const data = current?.data
     mode.textContent = connected ? (data ? data.workspace.member : '待重新核对') : '个人离线'
     source.textContent = local.textContent = remote.textContent = ''
+    commit.textContent = ''
+    commit.hidden = true
     history.replaceChildren()
     task.textContent = reviewer.value = material.textContent = ''
     decision.hidden = assignment.hidden = true
@@ -52,7 +56,11 @@ function initializeTeam(invoke) {
     local.textContent = data.local || '尚未发布正式需求'
     remote.textContent = head?.revision || '尚无分享记录'
     const matches = !!data.local && data.local === head?.revision
-    publish.hidden = !author || !data.local || matches
+    publishGit.hidden = publish.hidden = !author || !data.local || matches
+    if (head?.commit) {
+      commit.hidden = false
+      commit.textContent = '关联提交 '+head.commit+'\n指派或评审前将在本机核验。请先通过 Git 取得该提交。'
+    }
     if (head) {
       task.textContent = '上次核对 · '+labels[head.kind]+' · 作者 '+head.author+(head.reviewer ? ' · 评审人 '+head.reviewer : '')
       assignment.hidden = !author || !matches || head.author !== workspace.member || !['Published','Assigned','Revoked'].includes(head.kind)
@@ -63,7 +71,7 @@ function initializeTeam(invoke) {
       matches ? '本机和空间的需求摘要一致。' : '摘要不同，请先取得原文核对并合并。'
     for (const entry of workspace.entries) {
       const row = document.createElement('li')
-      row.textContent = '#'+entry.version+' · '+labels[entry.kind]+' · '+entry.member+(entry.reviewer ? ' · 评审人 '+entry.reviewer : '')+' · '+new Date(entry.at*1000).toLocaleString()+' · '+entry.revision
+      row.textContent = '#'+entry.version+' · '+labels[entry.kind]+' · '+entry.member+(entry.reviewer ? ' · 评审人 '+entry.reviewer : '')+' · '+new Date(entry.at*1000).toLocaleString()+' · '+entry.revision+(entry.commit ? " · Git "+entry.commit : "")
       history.append(row)
     }
   }
@@ -74,9 +82,9 @@ function initializeTeam(invoke) {
     if (!owner || busy()) return
     const target = event.currentTarget
     const action = {kind:target === connect ? 'Connect' : target === leave ? 'Leave' : 'Refresh'}
-    if ([publish,assign,approve,reject].includes(target)) {
+    if ([publish,publishGit,assign,approve,reject].includes(target)) {
       if (!owner.data?.local) return
-      action.kind = target === publish ? 'Publish' : 'Review'
+      action.kind = target === publishGit ? 'PublishGit' : target === publish ? 'Publish' : 'Review'
       if (target === assign) action.decision = {kind:'Assign',reviewer:reviewer.value.trim()}
       if (target === approve || target === reject) action.decision = {kind:target === approve ? 'Approve' : 'Reject'}
       action.expected = owner.data.workspace.entries[0]?.version ?? 0
@@ -111,6 +119,6 @@ function initializeTeam(invoke) {
     status.textContent = ''
     render()
   }
-  for (const button of [connect,refresh,publish,leave,assign,approve,reject]) button.addEventListener('click',request)
+  for (const button of [connect,refresh,publish,publishGit,leave,assign,approve,reject]) button.addEventListener('click',request)
   return {select,busy}
 }

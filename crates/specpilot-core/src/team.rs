@@ -26,6 +26,11 @@ pub fn member_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
+/// 仅接受完整 Git 对象号，排除全零占位值、选项、路径和任意版本表达式。
+pub fn commit_id(value: &str) -> bool {
+    (valid_hex(value, 40) || valid_hex(value, 64)) && value.bytes().any(|b| b != b'0')
+}
+
 /// 传输层先解析 URL 再回传规范原点，拒绝用户信息、路径、重定向入口及非回环明文。
 pub fn allowed_origin(raw: &str, canonical: &str) -> bool {
     raw.len() <= 256
@@ -55,6 +60,8 @@ pub enum Intent {
     Publish {
         /// 读到的最后一个事件，新空间为零。
         expected: i64,
+        /// 手动选择 Git 关联时由本机读取的完整提交号。
+        commit: Option<String>,
         /// 本地宿主核验的正式文件摘要。
         revision: String,
     },
@@ -138,6 +145,8 @@ pub struct Entry {
     pub member: String,
     /// 正式需求的 SHA-256。
     pub revision: String,
+    /// 由发布事件固定，指派、审批和撤权时继承。
+    pub commit: Option<String>,
     /// 服务器 Unix 秒，排序使用事件号。
     pub at: i64,
 }
@@ -167,7 +176,10 @@ impl Workspace {
 impl Entry {
     /// 复核当前事件的参与者关系。撤权事件记录的是失效成员。
     pub fn valid(&self) -> bool {
-        if !member_name(&self.member) || !member_name(&self.author) {
+        if self.commit.as_deref().is_some_and(|id| !commit_id(id))
+            || !member_name(&self.member)
+            || !member_name(&self.author)
+        {
             return false;
         }
         if self.kind == Kind::Published {

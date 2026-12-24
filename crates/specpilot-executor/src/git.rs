@@ -107,6 +107,9 @@ impl Repository {
             .current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
+            // 禁止部分克隆按需取回缺失对象，避免在本机核对时触发远端访问。
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
             .args([
                 "--no-pager",
                 "--literal-pathspecs",
@@ -178,6 +181,47 @@ impl Repository {
             return Err("Git 命令失败，请核对 HEAD、分支、冲突、身份和钩子。".into());
         }
         String::from_utf8(bytes).map_err(|_| "仅支持 UTF-8 文本差异和文件名。".into())
+    }
+
+    /// 在可信仓库核对指定提交内的固定文件。发布时传空取 HEAD，评审允许已取得的历史提交。
+    ///
+    /// # Errors
+    /// 不接受缩写、标签、替换对象或过滤后的近似内容。无法取得原始对象时提示手工同步。
+    pub fn requirement_commit(&self, expected: Option<&str>, text: &str) -> Result<String, String> {
+        if expected.is_some_and(|id| !specpilot_core::team::commit_id(id)) {
+            return Err("提交号无效。".into());
+        }
+        let unavailable = "本机缺少对应提交或需求，请先通过团队渠道同步 Git。";
+        let id = self
+            .run(
+                &[
+                    "--no-replace-objects",
+                    "rev-parse",
+                    "--verify",
+                    &format!("{}^{{commit}}", expected.unwrap_or("HEAD")),
+                ],
+                None,
+            )
+            .map_err(|_| unavailable)?;
+        let id = id.trim();
+        if !specpilot_core::team::commit_id(id) || expected.is_some_and(|wanted| wanted != id) {
+            return Err(unavailable.into());
+        }
+        let body = self
+            .run(
+                &[
+                    "--no-replace-objects",
+                    "cat-file",
+                    "blob",
+                    &format!("{id}:docs/01-srs.md"),
+                ],
+                None,
+            )
+            .map_err(|_| unavailable)?;
+        if body != text {
+            return Err("正式需求与 Git 提交内容不同，请核对未提交修改和换行。".into());
+        }
+        Ok(id.to_owned())
     }
 
     /// 禁用外部差异和文本转换，完整对象号也参与确认后的二次比较。
@@ -436,6 +480,27 @@ mod tests {
         repo.run(&["commit", "-m", "init"], None).unwrap();
         (dir, repo)
     }
+    /// 真实仓库可核对历史提交，未提交文本、短号和缺失对象均不能被当成同一份需求。
+    #[test]
+    fn committed_requirement() {
+        let (_dir, repo) = sample();
+        let file = repo.root.join("docs/01-srs.md");
+        fs::create_dir(repo.root.join("docs")).unwrap();
+        fs::write(&file, "需求\n").unwrap();
+        assert!(repo.requirement_commit(None, "需求\n").is_err());
+        repo.run(&["add", "docs/01-srs.md"], None).unwrap();
+        repo.run(&["commit", "-m", "requirements"], None).unwrap();
+        let id = repo.requirement_commit(None, "需求\n").unwrap();
+        repo.run(&["commit", "--allow-empty", "-m", "next"], None)
+            .unwrap();
+        assert_ne!(repo.requirement_commit(None, "需求\n").unwrap(), id);
+        assert_eq!(repo.requirement_commit(Some(&id), "需求\n").unwrap(), id);
+        for invalid in ["HEAD", &id[..12], &"0".repeat(40), &"a".repeat(64)] {
+            assert!(repo.requirement_commit(Some(invalid), "需求\n").is_err());
+        }
+        assert!(repo.requirement_commit(None, "需求\r\n").is_err());
+    }
+
     /// 基于暂存冻结树提交，拒绝过期确认，保留同一文件未暂存差异。
     #[test]
     fn reviewed_commit() {

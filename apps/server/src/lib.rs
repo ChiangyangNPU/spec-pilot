@@ -90,21 +90,22 @@ impl Service {
             CREATE TABLE events(version INTEGER PRIMARY KEY,member TEXT NOT NULL REFERENCES members(name),revision TEXT NOT NULL,at INTEGER NOT NULL);")?;
         tx.execute("INSERT INTO space VALUES(?)", [random::<16>()?])?;
         tx.execute_batch(review::UPGRADE)?;
+        tx.execute_batch(review::GIT)?;
         tx.commit()?;
         Self::open(path)
     }
 
-    /// 管理员停服备份后显式升级 v1 空间，不更改已有凭据或事件序号。
+    /// 管理员停服备份后显式升级 v1、v2 空间，不更改已有凭据或事件序号。
     ///
     /// # Errors
-    /// 错误来源、非 v1 或结构不兼容时拒绝升级。
+    /// 错误来源、不支持的版本 或结构不兼容时拒绝升级。
     pub fn upgrade(path: &Path) -> Result<(), Error> {
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let app: i32 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (app, version) != (APP, 1) {
+        if app != APP || !matches!(version, 1 | 2) {
             return Err(Error::Storage);
         }
         let space: String = tx.query_row(
@@ -115,7 +116,10 @@ impl Service {
         if !valid_hex(&space, 32) {
             return Err(Error::Storage);
         }
-        tx.execute_batch(review::UPGRADE)?;
+        if version == 1 {
+            tx.execute_batch(review::UPGRADE)?;
+        }
+        tx.execute_batch(review::GIT)?;
         review::history(&tx)?;
         tx.commit()?;
         Ok(())
@@ -140,7 +144,7 @@ impl Service {
         db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
         let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (app, version) != (APP, 2) {
+        if (app, version) != (APP, 3) {
             return Err(Error::Storage);
         }
         let space: String = db.query_row(
@@ -280,6 +284,7 @@ mod tests {
                     .exchange(
                         &link.token,
                         request(Intent::Publish {
+                            commit: None,
                             expected: 0,
                             revision,
                         }),

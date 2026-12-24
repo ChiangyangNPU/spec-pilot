@@ -138,7 +138,7 @@
       </details>
       <details class="panel" id="team-panel" hidden>
         <summary>团队空间 · <span id="team-mode">个人离线</span></summary>
-        <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，这里只核对正式需求的摘要。草稿和源码留在本机。</p>
+        <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，可选择分享正式需求摘要和完整提交号。草稿和源码留在本机。</p>
         <div class="tools">
           <button type="button" id="team-connect">选择连接文件</button>
           <button type="button" id="team-refresh" hidden>重新核对</button>
@@ -152,7 +152,11 @@
             <div><h3>本机正式需求</h3><pre id="team-local"></pre></div>
             <div><h3>空间最新修订</h3><pre id="team-remote"></pre></div>
           </div>
-          <button type="button" id="team-publish" class="primary">分享本机需求摘要</button>
+          <div class="tools">
+            <button type="button" id="team-publish" class="primary">分享本机需求摘要</button>
+            <button type="button" id="team-publish-git">关联 Git 提交并分享</button>
+          </div>
+          <pre id="team-commit" hidden></pre>
           <p id="team-task"></p>
           <div class="tools" id="team-assignment" hidden>
             <label>评审人账号 <input id="team-reviewer" maxlength="40" autocomplete="off"></label>

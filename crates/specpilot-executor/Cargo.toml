@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+specpilot-core = { path = "../specpilot-core" }
 specpilot-workspace = { path = "../specpilot-workspace" }
 specpilot-agent = { path = "../specpilot-agent" }
 serde = { version = "1", features = ["derive"] }

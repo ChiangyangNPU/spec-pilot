@@ -5,6 +5,7 @@ use specpilot_core::{
     audit::valid_hex,
     team::{allowed_origin, member_name, Decision, Intent, Link, Request, Workspace},
 };
+use specpilot_executor::git::Repository;
 use std::{io::Read, path::Path, time::Duration};
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -15,6 +16,8 @@ pub(crate) struct Session {
     link: Link,
     /// 出错或提交后须重新核对。
     version: Option<i64>,
+    /// 与最后一次响应绑定的完整提交号，窗口不能覆盖。
+    commit: Option<String>,
 }
 
 /// 页面动作不包含端点、令牌、路径或发布者。
@@ -35,6 +38,13 @@ pub(crate) enum Action {
         revision: String,
         /// 交给服务端按身份复核。
         decision: Decision,
+    },
+    /// 分享前显式读取 Git，页面无权提供提交号或文件路径。
+    PublishGit {
+        /// 所见空间版本。
+        expected: i64,
+        /// 所见正式文件摘要。
+        revision: String,
     },
     /// 发布当前正式需求版本。
     Publish {
@@ -184,26 +194,62 @@ impl Session {
         &mut self,
         root: &Path,
         action: Action,
-        confirm: impl FnOnce(&Link, &str) -> bool,
+        mut confirm: impl FnMut(&Link, &str) -> bool,
     ) -> Result<View, String> {
         let version = self.version.take();
+        let previous = self.commit.take();
+        let git = matches!(action, Action::PublishGit { .. });
         let current = local(root)?;
         let intent = match action {
             Action::Refresh => Intent::Read,
-            Action::Publish { expected, revision } => {
+            Action::Publish { expected, revision } | Action::PublishGit { expected, revision } => {
                 if version != Some(expected) || current.as_ref() != Some(&revision) {
                     return Err("项目或空间已变化，请重新核对。".into());
                 }
+                let repo = if git {
+                    let repo = Repository::locate(root)?;
+                    if !confirm(
+                        &self.link,
+                        &format!(
+                            "允许使用 {} 在可信仓库读取 HEAD 及已提交的正式需求？不会拉取或推送。",
+                            repo.program.display()
+                        ),
+                    ) {
+                        return Err("已取消读取 Git。".into());
+                    }
+                    Some(repo)
+                } else {
+                    None
+                };
+                let commit = repo
+                    .as_ref()
+                    .map(|repo| repo.requirement_commit(None, &material(root)?))
+                    .transpose()?;
+                let label = commit.as_ref().map_or_else(
+                    || "仅分享正式需求摘要".to_owned(),
+                    |id| format!("分享 Git 提交号 {id} 和正式需求摘要"),
+                );
                 if !confirm(
                     &self.link,
-                    &format!("仅分享正式需求摘要至版本 #{expected} 之后？\n{revision}"),
+                    &format!("{label}至版本 #{expected} 之后？\n{revision}"),
                 ) {
                     return Err("已取消分享。".into());
                 }
                 if local(root)? != current {
                     return Err("确认期间需求已变化，请重新核对。".into());
                 }
-                Intent::Publish { expected, revision }
+                if let Some(repo) = repo {
+                    if Some(repo.requirement_commit(None, &material(root)?)?) != commit
+                        || local(root)? != current
+                    {
+                        return Err("确认期间 Git 提交或需求已变化，请重新核对。".into());
+                    }
+                }
+                Intent::Publish {
+                    expected,
+                    revision,
+                    commit,
+                }
             }
             Action::Review {
                 expected,
@@ -221,14 +267,24 @@ impl Session {
                     Decision::Reject => "退回".into(),
                     _ => return Err("请填写有效的评审人账号。".into()),
                 };
+                let check = previous
+                    .as_ref()
+                    .map(|id| format!("\n授权本机 Git 核对提交 {id}，仅在可信仓库确认。"))
+                    .unwrap_or_default();
                 if !confirm(
                     &self.link,
-                    &format!("需求 #{expected} · {label}？\n{revision}"),
+                    &format!("需求 #{expected} · {label}？\n{revision}{check}"),
                 ) {
                     return Err("已取消决定。".into());
                 }
                 if local(root)? != current {
                     return Err("确认期间需求已变化，请重新核对。".into());
+                }
+                if let Some(id) = previous {
+                    Repository::locate(root)?.requirement_commit(Some(&id), &material(root)?)?;
+                    if local(root)? != current {
+                        return Err("核验期间需求已变化。".into());
+                    }
                 }
                 Intent::Review {
                     expected,
@@ -252,6 +308,7 @@ impl Session {
             None
         };
         self.version = Some(workspace.version());
+        self.commit = workspace.entries.first().and_then(|e| e.commit.clone());
         Ok(View {
             material,
             origin: self.link.origin.clone(),
@@ -302,6 +359,7 @@ pub(crate) async fn team_sync(
                 let mut session = Session {
                     link,
                     version: None,
+                    commit: None,
                 };
                 let view = session.sync(root, Action::Refresh, |_, _| false)?;
                 *active = Some(session);
@@ -346,6 +404,7 @@ mod tests {
             let mut session = Session {
                 link,
                 version: None,
+                commit: None,
             };
             let view = session.sync(&root, Action::Refresh, |_, _| false).unwrap();
             assert_eq!(view.workspace.version(), 0);
@@ -447,6 +506,35 @@ mod tests {
     /// 真实回环向两个角色返回不同的本机视图，未匹配的需求和确认期间的编辑不能获得审批。
     #[test]
     fn two_member_review() {
+        exercise_review(false);
+    }
+
+    /// 同一需求跨仓库评审须拥有指定提交。确认期间产生的新提交不能带着旧授权发布。
+    #[test]
+    fn two_member_git_review() {
+        exercise_review(true);
+    }
+
+    /// 仅在临时测试目录初始化仓库或从相邻测试仓库获取对象，使用固定的虚构身份。
+    fn git(root: &Path, args: &[&str]) {
+        assert!(std::process::Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=SpecPilot",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgSign=false"
+            ])
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    /// 重用双人回环交互，对比两种分享方式的授权和材料核验。
+    fn exercise_review(linked: bool) {
         use specpilot_core::team::{Kind, Role};
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
@@ -468,6 +556,7 @@ mod tests {
                 Session {
                     link,
                     version: None,
+                    commit: None,
                 },
             )
         };
@@ -480,16 +569,44 @@ mod tests {
             .unwrap()
             .local
             .unwrap();
-        author
-            .sync(
-                &first,
-                Action::Publish {
-                    expected: 0,
-                    revision: revision.clone(),
-                },
-                |_, _| true,
-            )
-            .unwrap();
+        if linked {
+            git(&first, &["init"]);
+            git(&first, &["add", "docs/01-srs.md"]);
+            git(&first, &["commit", "-m", "first"]);
+            let publish = || Action::PublishGit {
+                expected: 0,
+                revision: revision.clone(),
+            };
+            // 模拟用户阅读第二次确认窗口期间，其他程序改变了 HEAD。
+            assert!(author
+                .sync(&first, publish(), |_, label| {
+                    if label.contains("分享 Git") {
+                        git(&first, &["commit", "--allow-empty", "-m", "next"]);
+                    }
+                    true
+                })
+                .is_err());
+            assert_eq!(
+                author
+                    .sync(&first, Action::Refresh, |_, _| false)
+                    .unwrap()
+                    .workspace
+                    .version(),
+                0
+            );
+            author.sync(&first, publish(), |_, _| true).unwrap();
+        } else {
+            author
+                .sync(
+                    &first,
+                    Action::Publish {
+                        expected: 0,
+                        revision: revision.clone(),
+                    },
+                    |_, _| true,
+                )
+                .unwrap();
+        }
         let review = |expected, decision| Action::Review {
             expected,
             revision: revision.clone(),
@@ -508,6 +625,7 @@ mod tests {
             )
             .unwrap();
         assert!(sent.material.is_none());
+        assert_eq!(sent.workspace.entries[0].commit.is_some(), linked);
         assert!(reviewer
             .sync(&second, Action::Refresh, |_, _| false)
             .unwrap()
@@ -518,6 +636,16 @@ mod tests {
             .is_err());
         let path = second.join("docs/01-srs.md");
         std::fs::write(&path, text).unwrap();
+        if linked {
+            git(&second, &["init"]);
+            reviewer
+                .sync(&second, Action::Refresh, |_, _| false)
+                .unwrap();
+            assert!(reviewer
+                .sync(&second, review(2, Decision::Approve), |_, _| true)
+                .is_err());
+            git(&second, &["fetch", "../alice", "HEAD"]);
+        }
         let pending = reviewer
             .sync(&second, Action::Refresh, |_, _| false)
             .unwrap();
