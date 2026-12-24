@@ -2,7 +2,7 @@
 use crate::{probe::ProbeState, project::with_project};
 use specpilot_storage::{
     operation::Ticket,
-    pipeline::{execute, Pipeline, Publication, Review},
+    pipeline::{execute, Pipeline, Publication, Review, RunContext},
 };
 use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -55,15 +55,27 @@ pub(crate) async fn run_pipeline(
     let app = window.app_handle().clone();
     let expected = ticket.expected;
     let revision = review.revision.clone();
+    let keep = review.keep;
+    let resume = review.resume.clone();
     let notice=with_project(app.clone(),selection,move|root,store|{
         let p=store.pipeline(root)?;
         if p.version!=expected||p.revision!=revision{return Err("输入已变化，请刷新。".into())}
         if !p.route.allowed{return Err("流程分支阻断执行，请刷新查看检查结果。".into())}
+        if let Some(id)=&resume {
+            if !keep || !p.recovery.is_some_and(|r|r.valid) || (id!="Continue" && !p.route.jobs.iter().any(|j| &j.id==id)) {
+                return Err("断点或重试目标已失效，请刷新。".into())
+            }
+        }
+        let privacy=match resume {
+            Some(target)=>format!("恢复断点 · {target}。复用已复核的有效结果，继续在本机明文保存回复。"),
+            None if keep=>"替换旧断点，并允许在本机明文保存有效回复。".into(),
+            None=>"从头执行，清除旧断点，本轮不保存模型回复。".into(),
+        };
         let compiler=specpilot_executor::rust_runner::compiler()?;
         let mode=if let Some(name)=p.package{format!("Cargo 包 {name} · 入口 {} · {} 份清单及源码 · 离线构建并执行全部成员测试",p.names[8],p.names.len()-8)}else{"单文件 src/main.rs · 编译和单测".into()};
         let scope=if p.behavior{"执行冻结用例并创建或替换 docs/06-test-report.md。"}else{"本次只编译和运行单元测试。"};
         let agents=if p.route.jobs.is_empty(){"本次不会调用模型。".into()}else{format!("将先逐项确认 {} 个 Agent 请求，授权后才发送，可能产生费用。",p.route.jobs.len())};
-        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。{agents}",root.display(),p.run,p.revision,compiler.display()))
+        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。{agents}\n{privacy}",root.display(),p.run,p.revision,compiler.display()))
     }).await?;
     let host = crate::nodes::DesktopNodes {
         window: window.clone(),
@@ -84,7 +96,7 @@ pub(crate) async fn run_pipeline(
         return Err("未授权执行。".into());
     }
     with_project(app, selection, move |root, store| {
-        store.operation(ticket, "Rust CLI", move |flow| {
+        store.operation_with_store(ticket, "Rust CLI", move |flow, store| {
             on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
             // 通道断开后不能再向失去监督的任务派发新命令。
             let emit = |line: &str| {
@@ -97,9 +109,12 @@ pub(crate) async fn run_pipeline(
                 }
             };
             execute(
-                root,
+                RunContext {
+                    root,
+                    store,
+                    attempt: expected + 1,
+                },
                 flow,
-                expected + 1,
                 review,
                 &run.cancelled,
                 emit,
@@ -160,4 +175,17 @@ pub(crate) async fn recipe(
         store.recipe(root, draft, save)
     })
     .await
+}
+
+/// 清除所选项目的本机断点，保持运行事件、正式材料与审阅内容不变。
+///
+/// # Errors
+/// 选择过期、运行冲突或数据库不可写时拒绝清除。
+#[tauri::command]
+pub(crate) async fn clear_resume(
+    app: AppHandle,
+    selection: u32,
+    expected: i64,
+) -> Result<(), String> {
+    with_project(app, selection, move |_, store| store.clear_resume(expected)).await
 }

@@ -63,6 +63,7 @@ fn main() {
             pipeline::trace_matrix,
             pipeline::recipe,
             pipeline::pipeline,
+            pipeline::clear_resume,
             pipeline::run_pipeline,
             pipeline::cancel_pipeline,
             project::requirement,

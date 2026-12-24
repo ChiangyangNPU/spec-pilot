@@ -19,6 +19,8 @@ use std::{
 pub struct Pipeline {
     /// 当前运行冻结的流程修订。
     pub template: i64,
+    /// 当前项目可用或待清除的断点，不含正文。
+    pub recovery: Option<crate::resume::Recovery>,
     /// 当前运行创建时的主图，独立于模板编辑器。
     pub graph: specpilot_core::recipe::Recipe,
     /// 按固定版本查找子流程，界面以调用路径区分同版的多次使用。
@@ -75,6 +77,11 @@ pub struct Review {
     pub note: String,
     /// 修复时必须提交的根因编号。
     pub cause: String,
+    /// 仅本次授权允许写入有效回复，旧客户端默认关闭。
+    #[serde(default)]
+    pub keep: bool,
+    /// 为空从头执行，Continue 复用完整结果，其他值必须命中冻结计划。
+    pub resume: Option<String>,
 }
 
 /// 散列主入口或整个 Cargo 工程，修复记录只保存定长标识与版本前缀。
@@ -297,6 +304,7 @@ impl ProjectStore {
         let tasks = docs.coding_tasks();
         let revision = candidate(&docs, &source);
         let route = crate::recipe::evaluate(&flow.recipe, &flow.library, &docs, &source)?;
+        let recovery = self.recovery(&flow, &revision, &route, &docs)?;
         let mut files = Vec::from(docs.0);
         let mut names = Vec::from(FILES.map(str::to_owned));
         let package = source.package()?;
@@ -308,6 +316,7 @@ impl ProjectStore {
             files.push(body.to_owned());
         }
         Ok(Pipeline {
+            recovery,
             route,
             template: flow.recipe.version,
             graph: flow.recipe.clone(),
@@ -376,19 +385,33 @@ impl ProjectStore {
     }
 }
 
+/// 持锁期间的执行上下文，窗口只能提交业务意图。
+pub struct RunContext<'a> {
+    /// 经选择器核对的项目根。
+    pub root: &'a Path,
+    /// 与开始事件共用锁的存储服务。
+    pub store: &'a ProjectStore,
+    /// 由开始事件产生的实际序号。
+    pub attempt: i64,
+}
+
 /// 取得授权后执行当前节点。只有通过范围复核的观测能成为审批证据。
 ///
 /// # Errors
 /// 上游漂移、缺少人工复核、取消、编译或环境错误时不签发证明。
 pub fn execute(
-    root: &Path,
+    context: RunContext<'_>,
     flow: &mut Flow,
-    attempt: i64,
     review: Review,
     cancel: &AtomicBool,
     mut log: impl FnMut(&str),
     host: &impl crate::nodes::NodeHost,
 ) -> Result<String, String> {
+    let RunContext {
+        root,
+        store,
+        attempt,
+    } = context;
     let (mut docs, source) = load(root)?;
     let e = evidence(flow, &docs);
     let gate = docs.evaluate(&e);
@@ -441,8 +464,19 @@ pub fn execute(
     if !route.allowed {
         return Err(format!("流程检查阻断执行，{route_summary}"));
     }
-    crate::nodes::dispatch(&route, &docs, cancel, host, &mut route_summary)
-        .map_err(|reason| format!("{route_summary} · 中止 · {reason}"))?;
+    let mut resume = crate::resume::Resume::begin(store, flow, &review, &route, &docs)?;
+    if let Some(target) = &review.resume {
+        route_summary.push_str(&format!("\n断点恢复 · {target}"));
+    }
+    crate::nodes::dispatch(
+        &route,
+        &docs,
+        cancel,
+        host,
+        &mut route_summary,
+        resume.as_mut(),
+    )
+    .map_err(|reason| format!("{route_summary} · 中止 · {reason}"))?;
     // 派发之后的所有失败都随本次节点摘要记账，工作区损坏也不丢失模型调用记录。
     let reload = || load(root).map_err(|reason| format!("{route_summary} · {reason}"));
     if !route.jobs.is_empty() && reload()? != (docs.clone(), source.clone()) {
@@ -488,6 +522,10 @@ pub fn execute(
         return Err(format!(
             "{route_summary} · 执行已取消或材料发生变化，结果未采用。"
         ));
+    }
+    // 行为失败也属于完整执行，后续只能通过缺陷修复流程继续。
+    if resume.is_some() {
+        store.delete_resume()?;
     }
     let id = format!("run-{}-attempt-{attempt}", flow.run);
     let mut summary = format!(

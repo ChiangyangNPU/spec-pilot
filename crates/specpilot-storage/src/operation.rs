@@ -24,6 +24,19 @@ impl ProjectStore {
         label: &str,
         execute: impl FnOnce(&mut Flow) -> Result<String, String>,
     ) -> Result<String, String> {
+        self.operation_with_store(ticket, label, |flow, _| execute(flow))
+    }
+
+    /// 为需要持久化断点的操作提供同一持锁连接，禁止后台线程另开项目。
+    ///
+    /// # Errors
+    /// 开始或结束版本冲突、回调失败和记账失败都会返回错误。
+    pub fn operation_with_store(
+        &mut self,
+        ticket: Ticket,
+        label: &str,
+        execute: impl FnOnce(&mut Flow, &Self) -> Result<String, String>,
+    ) -> Result<String, String> {
         let expected = ticket.expected;
         let key = self
             .pending(&ticket.command, expected, &("operation", label))
@@ -45,7 +58,7 @@ impl ProjectStore {
         )
         .map_err(|_| "任务未能登记。")?;
         let mut candidate = flow.clone();
-        let result = execute(&mut candidate);
+        let result = execute(&mut candidate, self);
         if result.is_ok() {
             flow = candidate;
         }

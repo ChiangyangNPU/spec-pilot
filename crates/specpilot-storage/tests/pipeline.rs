@@ -8,7 +8,7 @@ use specpilot_storage::{
     approval::Vote,
     nodes::{Invocation, NodeHost},
     operation::Ticket,
-    pipeline::{execute, Publication, Review},
+    pipeline::{execute, Publication, Review, RunContext},
     project::ProjectStore,
     workflow::Request,
 };
@@ -63,6 +63,14 @@ fn approve(root: &Path, store: &mut ProjectStore) {
 struct FakeNodes {
     /// 记录实际获准发送的提示，供核对交接来源。
     sent: std::sync::Mutex<Vec<String>>,
+    /// 当前测试选择的断点策略。
+    keep: bool,
+    /// 继续或按指定任务重新执行。
+    resume: Option<String>,
+    /// 模拟登记之后、第二轮授权时宿主中断。
+    interrupt: bool,
+    /// 仅拒绝某个节点，其余任务正常返回。
+    reject: Option<String>,
     /// 模拟用户拒绝本轮。
     deny: bool,
     /// 模拟无效或超限输出。
@@ -76,8 +84,11 @@ impl NodeHost for FakeNodes {
     ///
     /// # Errors
     /// 模拟用户拒绝。
-    fn authorize(&self, _: &Invocation) -> Result<(), String> {
-        if self.deny {
+    fn authorize(&self, call: &Invocation) -> Result<(), String> {
+        if self.interrupt && call.id == "Agent(2)" {
+            panic!("模拟宿主中断");
+        }
+        if self.deny || self.reject.as_ref() == Some(&call.id) {
             Err("拒绝".into())
         } else {
             Ok(())
@@ -121,7 +132,7 @@ fn verify_with(
     root: &Path,
     store: &mut ProjectStore,
     cancel: bool,
-    host: &impl NodeHost,
+    host: &FakeNodes,
 ) -> Result<String, String> {
     // 真实程序的首次启动和本机构建共享资源，避免并发测试互相挤占冻结用例的时延预算。
     // 锁只作用于测试进程，进入被测命令前取得，不改变产品的计时、用例或验收条件。
@@ -132,21 +143,26 @@ fn verify_with(
     let p = store.pipeline(root)?;
     let review = Review {
         revision: p.revision,
+        keep: host.keep,
+        resume: host.resume.clone(),
         tasks: p.tasks,
         note: "核对两条行为路径与时延".into(),
         cause: "输出错误".into(),
     };
-    store.operation(
+    store.operation_with_store(
         Ticket {
             command: format!("verify-{}", p.version),
             expected: p.version,
         },
         "测试",
-        |flow| {
+        |flow, store| {
             execute(
-                root,
+                RunContext {
+                    root,
+                    store,
+                    attempt: p.version + 1,
+                },
                 flow,
-                p.version + 1,
                 review,
                 &AtomicBool::new(cancel),
                 |line| eprintln!("{line}"),
@@ -788,4 +804,166 @@ fn transitive_dependencies() {
     assert_eq!(route.batches[0].nodes, vec!["Agent(1)"]);
     assert_eq!(route.batches[3].nodes, vec!["Agent(2)"]);
     assert!(route.jobs[3].sources.is_empty());
+}
+
+/// 同批成功的独立分支可恢复，重试指定上游会使其后继失效，真实编译仍必须完成。
+#[test]
+fn resume_and_selective_retry() {
+    for (target, count) in [("Continue", 1), ("Agent(1)", 3), ("Agent(2)", 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut db = ProjectStore::open(root, root).unwrap();
+        let mut graph = agent_graph();
+        graph.parallel = 2;
+        use specpilot_core::recipe::Kind::Agent;
+        let mut sibling = graph.steps[1].clone();
+        sibling.kind = Agent(3);
+        let mut last = graph.steps[2].clone();
+        last.kind = Agent(4);
+        last.needs = vec![Agent(2), Agent(3)];
+        graph.steps[3].needs = vec![Agent(4)];
+        graph.steps.extend([sibling, last]);
+        db.recipe(root, Some(graph), true).unwrap();
+        drop(db);
+        let mut store = prepare(root, Strategy::Automatic);
+        let first = FakeNodes {
+            keep: true,
+            reject: Some("Agent(4)".into()),
+            ..Default::default()
+        };
+        assert!(verify_with(root, &mut store, false, &first)
+            .unwrap_err()
+            .contains("拒绝"));
+        drop(store);
+        let mut store = ProjectStore::open(root, root).unwrap();
+        let p = store.pipeline(root).unwrap();
+        let point = p.recovery.unwrap();
+        assert!(point.valid);
+        assert_eq!(point.completed.len(), 3);
+        assert_eq!(point.remaining, ["Agent(4)"]);
+        assert!(store.clear_resume(p.version - 1).is_err());
+        let second = FakeNodes {
+            keep: true,
+            resume: Some(target.into()),
+            ..Default::default()
+        };
+        let result = verify_with(root, &mut store, false, &second).unwrap();
+        assert!(result.contains("已复用") && !result.contains("本轮私有答复"));
+        assert_eq!(second.sent.lock().unwrap().len(), count);
+        assert!(store.pipeline(root).unwrap().recovery.is_none());
+        assert_eq!(
+            store
+                .head()
+                .unwrap()
+                .1
+                .unwrap()
+                .proof
+                .unwrap()
+                .results
+                .len(),
+            2
+        );
+    }
+}
+
+/// 未允许保存时不产生断点。文件变化、未知编号和损坏记录均不能重放或替代授权。
+#[test]
+fn stale_and_damaged_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    db.recipe(root, Some(agent_graph()), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    let mut host = FakeNodes {
+        reject: Some("Agent(2)".into()),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &host).is_err());
+    assert!(store.pipeline(root).unwrap().recovery.is_none());
+    host.keep = true;
+    assert!(verify_with(root, &mut store, false, &host).is_err());
+    let mut recover = FakeNodes {
+        keep: true,
+        resume: Some("Agent(8)".into()),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &recover)
+        .unwrap_err()
+        .contains("重试目标"));
+    recover.resume = Some("Continue".into());
+    let body = artifact(root, 8).unwrap();
+    let changed = format!("{body}\n");
+    publish(root, 8, &body, &changed).unwrap();
+    assert!(!store.pipeline(root).unwrap().recovery.unwrap().valid);
+    assert!(verify_with(root, &mut store, false, &recover).is_err());
+    publish(root, 8, &changed, &body).unwrap();
+    drop(store);
+    let path = std::fs::read_dir(root.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("runs.sqlite3");
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute("UPDATE resume SET checksum='bad'", [])
+        .unwrap();
+    let mut store = ProjectStore::open(root, root).unwrap();
+    assert!(verify_with(root, &mut store, false, &recover).is_err());
+    assert!(recover.sent.lock().unwrap().is_empty());
+    let p = store.pipeline(root).unwrap();
+    assert!(!p.recovery.unwrap().valid);
+    store.clear_resume(p.version).unwrap();
+    assert!(store.pipeline(root).unwrap().recovery.is_none());
+}
+
+/// 从 v9 迁移，首项已结算后模拟宿主中断。重开只登记中断，显式继续才运行第二项。
+#[test]
+fn recover_after_host_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    db.recipe(root, Some(agent_graph()), true).unwrap();
+    drop(db);
+    let project = std::fs::read_dir(root.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    rusqlite::Connection::open(project.join("runs.sqlite3"))
+        .unwrap()
+        .execute_batch("DROP TABLE resume; PRAGMA user_version=9;")
+        .unwrap();
+    let mut store = prepare(root, Strategy::Automatic);
+    assert!(std::fs::read_dir(&project)
+        .unwrap()
+        .flatten()
+        .any(|f| f.file_name().to_string_lossy().starts_with("before-v10-")));
+    let host = FakeNodes {
+        keep: true,
+        interrupt: true,
+        ..Default::default()
+    };
+    let stop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        verify_with(root, &mut store, false, &host)
+    }));
+    assert!(stop.is_err());
+    drop(store);
+    let mut store = ProjectStore::open(root, root).unwrap();
+    assert!(store.head().unwrap().1.unwrap().pending.is_empty());
+    assert_eq!(
+        store.pipeline(root).unwrap().recovery.unwrap().completed,
+        ["Agent(1)"]
+    );
+    assert_eq!(host.sent.lock().unwrap().len(), 1);
+    let recover = FakeNodes {
+        keep: true,
+        resume: Some("Continue".into()),
+        ..Default::default()
+    };
+    verify_with(root, &mut store, false, &recover).unwrap();
+    assert_eq!(recover.sent.lock().unwrap().len(), 1);
 }

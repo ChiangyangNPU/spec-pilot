@@ -8,7 +8,7 @@ function initializeRunCanvas() {
   const detail = document.querySelector('#canvas-detail')
   const phase = document.querySelector('#canvas-phase')
   const records = new Map()
-  const labels = {Pending:'等待',Running:'执行中',Succeeded:'已完成',Failed:'失败',Cancelled:'已取消',Blocked:'未启动',Skipped:'跳过'}
+  const labels = {Pending:'等待',Running:'执行中',Succeeded:'已完成',Reused:'已复用',Failed:'失败',Cancelled:'已取消',Blocked:'未启动',Skipped:'跳过'}
   const inputs = {Source:'入口源码非空',Docs:'开发说明与 README 齐全',Cases:'冻结用例可解析',Trace:'编码任务均有源码标注',Cargo:'使用 Cargo 工程',Block:'命中后停止',Execute:'源码、清单与适用的冻结用例'}
   const materials = {Task:'仅任务',Requirements:'附加正式需求',Design:'附加冻结设计',Upstream:'附加直接上游回复'}
   let active

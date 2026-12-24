@@ -145,7 +145,14 @@ fn authorizations_join_and_cancel() {
             details: Mutex::default(),
         };
         let mut audit = String::new();
-        let result = dispatch(&graph(), &Documents::default(), &cancel, &host, &mut audit);
+        let result = dispatch(
+            &graph(),
+            &Documents::default(),
+            &cancel,
+            &host,
+            &mut audit,
+            None,
+        );
         assert_eq!(result.is_ok(), mode == Success, "{mode:?} {result:?}");
         assert_eq!(
             host.ended.load(Ordering::Acquire),

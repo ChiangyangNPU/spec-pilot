@@ -1445,3 +1445,26 @@ test('run canvas separates preview and live subflow attempts', async function ru
   await page.waitForFunction(() => document.querySelector('#canvas-phase').textContent.includes('预演'))
   assert.match(await items.last().textContent(),/等待/)
 })
+
+/** 断点恢复仅提交路径与明确存储选择，失败后返回默认从头执行。 */
+test('resume requires an explicit target and local consent',async function resume(t) {
+  const frozen = {template:1,recovery:{valid:true,completed:['Agent(1)'],remaining:['Agent(2)']},
+    route:{allowed:true,outcomes:[[{Agent:1},true],[{Agent:2},true]],batches:[{nodes:['Agent(1)']},{nodes:['Agent(2)']}]}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),frozen})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.waitForSelector('#resume-target')
+  assert.equal(await page.isChecked('#resume-keep'),false)
+  assert.match(await page.textContent('#resume-summary'),/可复用 1 项.*Agent\(2\)/)
+  await page.selectOption('#resume-target','Agent(2)')
+  assert.ok(await page.isChecked('#resume-keep'))
+  await page.check('#pipe-tasks input')
+  await page.fill('#pipe-note','确认继续')
+  await page.click('#pipe-start')
+  await page.waitForSelector('#pipe-cancel')
+  assert.deepEqual(await page.evaluate(() => window.review),{revision:'first',tasks:['T1'],note:'确认继续',cause:'',keep:true,resume:'Agent(2)'})
+  await page.click('#pipe-cancel')
+  await page.waitForSelector('#pipe-cancel',{state:'hidden'})
+  assert.equal(await page.inputValue('#resume-target'),'')
+  assert.equal(await page.isChecked('#resume-keep'),false)
+})

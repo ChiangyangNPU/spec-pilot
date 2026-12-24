@@ -351,6 +351,15 @@
       </div>
       <p id="pipe-route"></p>
       <p id="pipe-status" role="status">打开项目并创建运行后，可使用 Rust CLI 模板。</p>
+      <div id="pipe-resume" class="panel" hidden>
+        <div class="tools">
+          <b>断点恢复</b>
+          <select id="resume-target" aria-label="执行起点"></select>
+          <button id="resume-clear" hidden>清除断点</button>
+        </div>
+        <p id="resume-summary"></p>
+        <label><input type="checkbox" id="resume-keep"> 本次允许保存断点 · 有效回复将以明文写入本机项目库</label>
+      </div>
       <div id="pipe-body" hidden>
         <div class="panel">
           <h2 id="pipe-title"></h2><p id="pipe-next"></p>

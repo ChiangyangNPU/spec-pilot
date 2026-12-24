@@ -1,4 +1,4 @@
-//! 冻结图中的角色任务。正文只在本次任务内传递，项目时间线只接收摘要。
+//! 冻结图中的角色任务。只有明确授权的断点可保留完整回复，时间线只接收摘要。
 use crate::{collaboration::Assignment, manuscript::digest};
 use specpilot_core::node::{Batch, Job, Material, Provider};
 use specpilot_core::recipe::Route;
@@ -31,6 +31,8 @@ pub enum NodeState {
     Running,
     /// 本节点返回完整有效正文，整批仍须汇合。
     Succeeded,
+    /// 本轮未请求模型，已复核引用的本机回复。
+    Reused,
     /// 授权、模型或协议失败。
     Failed,
     /// 已取消，禁止采用迟到输出。
@@ -72,7 +74,7 @@ pub trait NodeHost: Sync {
 ///
 /// # Errors
 /// 缺失上游、材料为空或编码后超限时整项拒绝，避免发送截断内容。
-fn prepare(
+pub(crate) fn prepare(
     job: &Job,
     docs: &Documents,
     replies: &BTreeMap<String, String>,
@@ -212,14 +214,16 @@ fn wait_all<H: NodeHost>(
 }
 
 /// 单次尝试的协调状态只存在项目服务线程上，执行器无法取得其他节点的正文。
-struct Dispatch<'a, H> {
+struct Dispatch<'a, 'db, H> {
+    /// 经本轮显式授权的本机保存区，只能由协调线程读写。
+    resume: Option<&'a mut crate::resume::Resume<'db>>,
     /// 固定的角色授权和执行服务。
     host: &'a H,
     /// 用户或输出通道触发的整次撤销。
     cancel: &'a AtomicBool,
     /// 来自已核对快照的正式材料。
     docs: &'a Documents,
-    /// 只在本次尝试可复用的回复。
+    /// 当前交接可用的回复，含本次明确选取并已复核的断点。
     replies: BTreeMap<String, String>,
     /// 未收到终态的任务，失败时全部标记阻断。
     pending: BTreeSet<String>,
@@ -227,7 +231,7 @@ struct Dispatch<'a, H> {
     audit: &'a mut String,
 }
 
-impl<H: NodeHost> Dispatch<'_, H> {
+impl<H: NodeHost> Dispatch<'_, '_, H> {
     /// 推送节点终态，同时撤销其待执行资格。失去监督时阻止下一步。
     fn finish(&mut self, id: &str, state: NodeState) {
         self.pending.remove(id);
@@ -263,6 +267,8 @@ impl<H: NodeHost> Dispatch<'_, H> {
     /// 缺少材料、取消、拒绝、无有效输出或线程失败均阻断后继。
     fn batch(&mut self, batch: &Batch, jobs: &[Job]) -> Result<(), String> {
         let mut calls = Vec::new();
+        // 部分同批成员已复用时，结果必须按实际派发序列配对。
+        let mut sent = Vec::new();
         for id in &batch.nodes {
             active(self.cancel)?;
             let job = jobs
@@ -274,8 +280,18 @@ impl<H: NodeHost> Dispatch<'_, H> {
                 job.spec.provider.name(),
                 job.spec.role.name()
             ));
+            if let Some(text) = self.resume.as_deref().and_then(|r| r.reuse(id)) {
+                self.audit
+                    .push_str(&format!(" · 已复用 · 输出 {}", digest(text)));
+                self.replies.insert(id.clone(), text.into());
+                self.finish(id, NodeState::Reused);
+                continue;
+            }
             match self.authorize(job) {
-                Ok(job) => calls.push(job),
+                Ok((call, permit)) => {
+                    sent.push((id, digest(&call.prompt)));
+                    calls.push((call, permit));
+                }
                 Err(reason) => {
                     self.failed(id, &reason);
                     return Err(format!("{id} · {reason}"));
@@ -285,7 +301,7 @@ impl<H: NodeHost> Dispatch<'_, H> {
         active(self.cancel)?;
         let results = wait_all(self.host, calls, self.cancel);
         let mut failure = None;
-        for (id, result) in batch.nodes.iter().zip(results) {
+        for ((id, input), result) in sent.into_iter().zip(results) {
             self.audit.push_str(&format!("\n{id}"));
             if self.cancel.load(Ordering::Acquire) {
                 self.finish(id, NodeState::Cancelled);
@@ -296,6 +312,13 @@ impl<H: NodeHost> Dispatch<'_, H> {
                 Ok(text) => {
                     self.audit
                         .push_str(&format!(" · 完成 · 输出 {}", digest(&text)));
+                    if let Some(cache) = &mut self.resume {
+                        if let Err(reason) = cache.save(id, input, &text) {
+                            self.failed(id, &reason);
+                            failure.get_or_insert(reason);
+                            continue;
+                        }
+                    }
                     self.finish(id, NodeState::Succeeded);
                     self.replies.insert(id.clone(), text);
                 }
@@ -317,18 +340,20 @@ impl<H: NodeHost> Dispatch<'_, H> {
 /// 只调度已命中的只读 Agent。任一批未完整结束，后继和本机编译都不能启动。
 ///
 /// # Errors
-/// 预演被阻断、授权失败、取消或无完整结果时返回脱敏原因，正文随本次尝试销毁。
+/// 预演被阻断、授权失败、取消或无完整结果时返回脱敏原因，仅授权断点可保留先前成功的正文。
 pub(crate) fn dispatch(
     route: &Route,
     docs: &Documents,
     cancel: &AtomicBool,
     host: &impl NodeHost,
     audit: &mut String,
+    resume: Option<&mut crate::resume::Resume<'_>>,
 ) -> Result<(), String> {
     if !route.allowed {
         return Err("流程已阻断。".into());
     }
     let mut state = Dispatch {
+        resume,
         host,
         cancel,
         docs,

@@ -6,6 +6,11 @@
  */
 function initializePipeline(bridge, published) {
   const canvas = initializeRunCanvas()
+  const recovery = document.querySelector('#pipe-resume')
+  const target = document.querySelector('#resume-target')
+  const keep = document.querySelector('#resume-keep')
+  const forget = document.querySelector('#resume-clear')
+  const summary = document.querySelector('#resume-summary')
   const panel = document.querySelector('#pipe-body')
   const field = document.querySelector('#pipe-text')
   const picker = document.querySelector('#pipe-file')
@@ -55,6 +60,45 @@ function initializePipeline(bridge, published) {
     document.querySelector('#pipe-help').textContent = (data.names[index].endsWith('Cargo.toml') ? '项目清单只读。支持标准单包或显式多包工作区，依赖限工作区内的库。' : hints[index] ?? '已纳入编译、审批和交付。src 下可用独立行注释 // specpilot: T1 标注实际任务。')
   }
 
+  /** 每次读取都回到不保存、从头执行。即使已过期仍允许主动清除本机记录。 */
+  function showRecovery(data) {
+    const point = data.recovery
+    const ids = data.route?.batches?.flatMap(batch => batch.nodes) ?? []
+    recovery.hidden = !point && (!ids.length || data.ready || !['Implementation','Test'].includes(data.stage))
+    forget.hidden = !point
+    target.replaceChildren(new Option('从头执行',''))
+    keep.disabled = keep.checked = false
+    summary.textContent = point ? '断点已失效。可清除或从头执行。' : '开启后可在中断或失败时继续。正常完成会清除断点。'
+    if (point?.valid) {
+      summary.textContent = '可复用 '+point.completed.length+' 项 · '+(point.remaining.length ? '待执行 '+point.remaining.join('、') : '等待重新编译')+'。指定重试将同时重跑后继。从头执行会清除旧断点。'
+      target.add(new Option('继续未完成任务','Continue'))
+      for (const id of ids) target.add(new Option('重试 '+id,id))
+    }
+    target.disabled = !point?.valid
+  }
+
+  /** 恢复时明确展示将继续保留断点，选择从头开始重置为默认关闭。 */
+  target.addEventListener('change',function chooseResume() {
+    keep.disabled = keep.checked = !!target.value
+  })
+
+  /** 只删除所见版本的断点，保留页面中的未发布内容。 */
+  forget.addEventListener('click', async function clearResume() {
+    const view = session
+    if (!view || view.busy) return
+    const expected = view.data.version
+    if (!await confirmAction('清除本项目保存的断点回复？') || view !== session || view.busy) return
+    lock(true)
+    try {
+      await bridge('clear_resume',{selection:view.selection,expected})
+      view.data.recovery = null
+      showRecovery(view.data)
+      status.textContent = '已清除本机断点。'
+    } catch (error) {
+      status.textContent = typeof error === 'string' ? error : '清除失败，请刷新。'
+    } finally { lock(false) }
+  })
+
   /** 逐项展示真实编码任务，未核对的条目不预先选中。 */
   function show(data, index) {
     const phase = data.repair.phase
@@ -72,6 +116,7 @@ function initializePipeline(bridge, published) {
       log.hidden = true
       log.textContent = ''
     }
+    showRecovery(data)
     session.data = data
     panel.hidden = false
     document.querySelector('#pipe-title').textContent = '运行 #' + data.run + ' · ' + (data.package ? 'Cargo · ' + data.package : 'Rust CLI') + ' · ' + data.revision.slice(0, 12)
@@ -183,7 +228,7 @@ function initializePipeline(bridge, published) {
       return
     }
     if (session !== view) return
-    panel.inert = refresh.disabled = view.busy = true
+    recovery.inert = panel.inert = refresh.disabled = view.busy = true
     try {
       if (change || changes) {
         // Agent 会话推进事件号。只在原运行、阶段和全部文件仍一致时接续版本。
@@ -216,11 +261,11 @@ function initializePipeline(bridge, published) {
       status.textContent = writing ? '已保存并重新核对版本。' : '已加载当前工作区。'
     } catch (error) {
       if (view === session) {
-        if (!writing && !view.staged.size && !view.dirty) panel.hidden = true
+        if (!writing && !view.staged.size && !view.dirty) panel.hidden = recovery.hidden = true
         status.textContent = typeof error === 'string' ? error : '无法核对运行，请刷新。'
       }
     } finally {
-      if (view === session) panel.inert = refresh.disabled = view.busy = false
+      if (view === session) recovery.inert = panel.inert = refresh.disabled = view.busy = false
     }
   }
 
@@ -262,7 +307,7 @@ function initializePipeline(bridge, published) {
 
   /** 在授权与运行期间锁定目录和编辑动作，取消按钮始终留在锁定区外。 */
   function lock(busy) {
-    panel.inert = refresh.disabled = session.busy = busy
+    recovery.inert = panel.inert = refresh.disabled = session.busy = busy
     for (const button of document.querySelectorAll('#choose-project,#home-open,#clear-project')) button.disabled = busy
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#agent').inert = busy
@@ -279,6 +324,7 @@ function initializePipeline(bridge, published) {
       return
     }
     const review = {revision: view.data.revision, tasks: completed, cause: cause.value, note: note.value}
+    if (keep.checked) Object.assign(review,{keep:true,resume:target.value || null})
     const onStarted = new window.__TAURI__.core.Channel()
     const onText = new window.__TAURI__.core.Channel()
     const attempt = {outputs:new Map()}
@@ -311,7 +357,7 @@ function initializePipeline(bridge, published) {
         }
         const {area,body,title} = attempt.outputs.get(id)
         if (message.State) {
-          const labels = {Pending:'等待',Running:'执行中',Succeeded:'已完成',Failed:'失败',Cancelled:'已取消',Blocked:'未启动'}
+          const labels = {Pending:'等待',Running:'执行中',Succeeded:'已完成',Reused:'已复用',Failed:'失败',Cancelled:'已取消',Blocked:'未启动'}
           title.textContent = id+' · '+labels[part]
           area.dataset.state = part
           return
@@ -341,7 +387,10 @@ function initializePipeline(bridge, published) {
       if (attempt.id != null) {
         try {
           const data = await bridge('pipeline', {selection: view.selection})
-          if (data.revision === view.data.revision) view.data = data
+          if (data.run === view.data.run && data.stage === view.data.stage && data.revision === view.data.revision) {
+            view.data = data
+            showRecovery(data)
+          }
           else status.textContent += ' 文件已有变化，请刷新。'
         } catch { status.textContent += ' 请刷新。' }
       }
@@ -382,6 +431,10 @@ function initializePipeline(bridge, published) {
   /** 清空跨项目不能复用的文件、任务、诊断与审阅意见。 */
   function select(selection) {
     canvas.reset()
+    recovery.hidden = true
+    target.replaceChildren()
+    summary.textContent = ''
+    keep.checked = false
     session = selection == null ? null : {selection, staged: new Map()}
     field.value = note.value = cause.value = log.textContent = ''
     for (const name of ['title', 'next', 'repair', 'help', 'route']) document.querySelector('#pipe-' + name).textContent = ''

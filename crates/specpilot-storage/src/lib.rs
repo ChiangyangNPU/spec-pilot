@@ -14,6 +14,7 @@ pub mod project;
 pub mod recent;
 pub mod recipe;
 pub mod repairs;
+pub mod resume;
 pub mod schedule;
 pub mod sessions;
 pub mod trace;
