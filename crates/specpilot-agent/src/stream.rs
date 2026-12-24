@@ -1,38 +1,8 @@
 //! 一次性 stream-json 文本协议。只提取助手增量，不把回显、推理、日志或工具结果拼进候选。
 use super::{checked, Status};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 窗口只能选择已知协议，历史任务按 Codex 解释。
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Provider {
-    /// 双向 App Server。
-    #[default]
-    Codex,
-    /// Claude Code 无工具打印模式。
-    Claude,
-    /// Gemini CLI 非交互模式。
-    Gemini,
-}
-
-impl Provider {
-    /// 原生授权和审计共用的程序名。
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Codex => "Codex",
-            Self::Claude => "Claude Code",
-            Self::Gemini => "Gemini CLI",
-        }
-    }
-    /// 唯一允许注入该模型进程的凭据名。
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Codex => "OPENAI_API_KEY",
-            Self::Claude => "ANTHROPIC_API_KEY",
-            Self::Gemini => "GEMINI_API_KEY",
-        }
-    }
-}
+pub use specpilot_core::node::Provider;
 
 /// 一个进程只允许一条会话，收到结果后仍需等到真实 EOF。
 pub struct JsonStream {

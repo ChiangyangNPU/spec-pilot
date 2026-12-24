@@ -27,7 +27,7 @@ pub(crate) fn evaluate(
         Kind::Docs => [5, 7].iter().all(|i| !docs.0[*i].trim().is_empty()),
         Kind::Cargo => matches!(source, Source::Cargo { .. }),
         Kind::Trace => docs.trace_complete(&entries),
-        Kind::Execute | Kind::Block => false,
+        Kind::Agent(_) | Kind::Execute | Kind::Block => false,
     })
 }
 

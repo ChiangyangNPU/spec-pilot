@@ -138,6 +138,7 @@ impl Flow {
         }
         let mut next = Self::transition(None, self.run, Control::Create(self.strategy))?;
         next.knowledge = self.knowledge;
+        next.recipe = self.recipe.clone();
         Some(next)
     }
 }

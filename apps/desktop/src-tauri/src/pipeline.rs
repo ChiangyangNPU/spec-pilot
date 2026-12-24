@@ -49,7 +49,7 @@ pub(crate) async fn run_pipeline(
     ticket: Ticket,
     review: Review,
     on_started: Channel<u32>,
-    on_text: Channel<String>,
+    on_text: Channel<crate::nodes::Output>,
 ) -> Result<String, String> {
     let run = state.0.begin()?;
     let app = window.app_handle().clone();
@@ -62,8 +62,13 @@ pub(crate) async fn run_pipeline(
         let compiler=specpilot_executor::rust_runner::compiler()?;
         let mode=if let Some(name)=p.package{format!("Cargo 包 {name} · 入口 {} · {} 份清单及源码 · 离线构建并执行全部成员测试",p.names[8],p.names.len()-8)}else{"单文件 src/main.rs · 编译和单测".into()};
         let scope=if p.behavior{"执行冻结用例并创建或替换 docs/06-test-report.md。"}else{"本次只编译和运行单元测试。"};
-        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。本次不会调用模型。",root.display(),p.run,p.revision,compiler.display()))
+        let agents=if p.route.jobs.is_empty(){"本次不会调用模型。".into()}else{format!("将先逐项确认 {} 个 Agent 请求，授权后才发送，可能产生费用。",p.route.jobs.len())};
+        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。{agents}",root.display(),p.run,p.revision,compiler.display()))
     }).await?;
+    let host = crate::nodes::DesktopNodes {
+        window: window.clone(),
+        output: on_text.clone(),
+    };
     let allowed = tauri::async_runtime::spawn_blocking(move || {
         window
             .dialog()
@@ -83,12 +88,23 @@ pub(crate) async fn run_pipeline(
             on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
             // 通道断开后不能再向失去监督的任务派发新命令。
             let emit = |line: &str| {
-                if on_text.send(line.to_owned()).is_err() {
+                if on_text
+                    .send(crate::nodes::Output::Command(line.to_owned()))
+                    .is_err()
+                {
                     run.cancelled
                         .store(true, std::sync::atomic::Ordering::Release);
                 }
             };
-            execute(root, flow, expected + 1, review, &run.cancelled, emit)
+            execute(
+                root,
+                flow,
+                expected + 1,
+                review,
+                &run.cancelled,
+                emit,
+                &host,
+            )
         })
     })
     .await

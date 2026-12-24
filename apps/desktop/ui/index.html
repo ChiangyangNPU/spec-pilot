@@ -138,6 +138,15 @@
         <div id="recipe-edit" hidden>
           <div class="tools"><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
             <button id="recipe-remove">移除节点</button></div>
+          <div id="recipe-agent" hidden>
+            <div class="tools">
+              <select id="recipe-provider" aria-label="节点执行器"><option>Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+              <select id="recipe-role" aria-label="节点角色"><option value="General">通用助手</option><option value="Analyst">需求分析师</option><option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option></select>
+              <select id="recipe-material" aria-label="节点材料"><option value="Task">仅任务</option><option value="Requirements">附加正式需求</option><option value="Design">附加冻结设计</option><option value="Upstream">附加直接上游 Agent 回复</option></select>
+            </div>
+            <textarea id="recipe-task" aria-label="节点任务" maxlength="2048" placeholder="描述要分析的问题，最多 2048 字节"></textarea>
+            <small>任务随模板保存，请勿填写密钥。每次调用单独授权，禁止工具。回复仅供审阅或交给后续节点。</small>
+          </div>
           <div id="recipe-needs" class="tools"></div>
           <div class="tools"><select id="recipe-kind" aria-label="添加检查"></select><button id="recipe-add">添加节点</button></div>
         </div>
@@ -365,6 +374,7 @@
         </div>
       </div>
       <button type="button" id="pipe-cancel" hidden>取消执行</button>
+      <div id="pipe-nodes"></div>
       <pre id="pipe-log" role="log" aria-label="真实命令输出" hidden></pre>
     </section>
     <form>

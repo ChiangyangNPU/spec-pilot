@@ -115,7 +115,7 @@ function installDesktop(config = {}) {
       case 'run_pipeline':
         window.review = args.review
         args.onStarted.onmessage(0)
-        args.onText.onmessage('<b>命令</b>')
+        args.onText.onmessage({Command:'<b>命令</b>'})
         return new Promise((resolve, reject) => { window.cancelExecution = reject })
       case 'cancel_pipeline':
         if (args.id === 0) window.cancelExecution('已取消')
@@ -1302,4 +1302,28 @@ test('local session restore is explicit and never dispatches', async function se
   await page.click('#session-draft')
   await page.click('#session-list button')
   assert.equal(await page.textContent('#session-restore'),'仅恢复原任务')
+})
+
+/** 带编号的节点和依赖在保存、重新加载后仍关联同一角色和材料。 */
+test('agent nodes persist only the selected role and input',async function agentNodes(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe summary')
+  await page.selectOption('#recipe-kind','Agent1')
+  await page.click('#recipe-add')
+  await page.selectOption('#recipe-provider','Claude')
+  await page.selectOption('#recipe-role','Architect')
+  await page.selectOption('#recipe-material','Design')
+  await page.fill('#recipe-task','说明接口约束')
+  await page.click('#recipe-map [data-kind=Execute]')
+  await page.check('#recipe-needs input[value=Agent1]')
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.version===1)
+  const graph = await page.evaluate(() => window.graph)
+  assert.deepEqual(graph.steps[1].needs,['Source',{Agent:1}])
+  assert.deepEqual(graph.steps[2].agent,{provider:'Claude',role:'Architect',material:'Design',task:'说明接口约束'})
+  await page.click('#recipe-reload')
+  await page.click('#recipe-map [data-kind=Agent1]')
+  assert.equal(await page.inputValue('#recipe-task'),'说明接口约束')
 })

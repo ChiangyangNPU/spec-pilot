@@ -1,4 +1,5 @@
 //! 无副作用的流程图编译和条件求值。类型唯一，节点编号与界面排列顺序无关。
+use crate::node::{AgentSpec, Job, Material};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +16,8 @@ pub enum Kind {
     Cargo,
     /// 每项编码任务有对应的源码标注。
     Trace,
+    /// 图内独立编号的角色任务。
+    Agent(u8),
     /// 继续原有受控执行。
     Execute,
     /// 主动拒绝本次执行。
@@ -38,6 +41,9 @@ pub enum When {
 pub struct Step {
     /// 同一张图内唯一。
     pub kind: Kind,
+    /// 只在角色节点存在，旧图默认缺省。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentSpec>,
     /// 无序的直接上游。
     pub needs: Vec<Kind>,
     /// 无依赖时只允许默认条件。
@@ -59,6 +65,9 @@ pub struct Recipe {
 pub struct Route {
     /// 仅允许继续原有验证流程。
     pub allowed: bool,
+    /// 已命中的角色任务仅供宿主派发，界面预演不接收材料。
+    #[serde(skip)]
+    pub jobs: Vec<Job>,
     /// 按依赖排列的每个结果，空值表示未命中条件。
     pub outcomes: Vec<(Kind, Option<bool>)>,
 }
@@ -70,11 +79,13 @@ impl Default for Recipe {
             steps: vec![
                 Step {
                     kind: Kind::Source,
+                    agent: None,
                     needs: vec![],
                     when: When::Passed,
                 },
                 Step {
                     kind: Kind::Execute,
+                    agent: None,
                     needs: vec![Kind::Source],
                     when: When::Passed,
                 },
@@ -95,6 +106,28 @@ impl Recipe {
         }
         let mut used = BTreeSet::new();
         for s in &self.steps {
+            match (s.kind, &s.agent) {
+                (Agent(1..=8), Some(config)) => {
+                    if config.task.trim().is_empty()
+                        || config.task.len() > 2048
+                        || config.task.contains('\0')
+                    {
+                        return Err("Agent 任务不能为空或超过 2048 字节。".into());
+                    }
+                    if config.material == Material::Upstream
+                        && (s.needs.is_empty()
+                            || s.when != When::Passed
+                            || !s.needs.iter().all(|k| matches!(k, Agent(_))))
+                    {
+                        return Err(
+                            "引用上游回复时须依赖至少一个 Agent 且仅在全部 Agent 通过时执行。"
+                                .into(),
+                        );
+                    }
+                }
+                (Agent(_), _) | (_, Some(_)) => return Err("Agent 编号或配置无效。".into()),
+                _ => {}
+            }
             let deps: BTreeSet<_> = s.needs.iter().copied().collect();
             if deps.len() != s.needs.len()
                 || !deps.is_subset(&kinds)
@@ -126,7 +159,18 @@ impl Recipe {
             sorted.push(next);
         }
         // 穷举至多五个布尔检查，避免保存所有输入都会被阻断的图。
-        if !(0..32).any(|bits| route(&sorted, |k| bits & (1 << k as u8) != 0).allowed) {
+        if !(0..32).any(|bits| {
+            route(&sorted, |k| {
+                let Some(index) = [Source, Docs, Cases, Cargo, Trace]
+                    .iter()
+                    .position(|test| *test == k)
+                else {
+                    return false;
+                };
+                bits & (1 << index) != 0
+            })
+            .allowed
+        }) {
             return Err("所有路径都被阻断，请检查出口条件。".into());
         }
         Ok(sorted)
@@ -136,7 +180,23 @@ impl Recipe {
     /// # Errors
     /// 图无效时不会调用外部检查函数。
     pub fn evaluate(&self, check: impl FnMut(Kind) -> bool) -> Result<Route, String> {
-        Ok(route(&self.validate()?, check))
+        let sorted = self.validate()?;
+        let mut plan = route(&sorted, check);
+        for (step, (_, result)) in sorted.iter().zip(&plan.outcomes) {
+            if let Some(spec) = step.agent.as_ref().filter(|_| result.is_some()) {
+                let sources = if spec.material == Material::Upstream {
+                    step.needs.iter().map(|k| format!("{k:?}")).collect()
+                } else {
+                    vec![]
+                };
+                plan.jobs.push(Job {
+                    id: format!("{:?}", step.kind),
+                    sources,
+                    spec: spec.clone(),
+                });
+            }
+        }
+        Ok(plan)
     }
 }
 
@@ -156,8 +216,9 @@ fn route(steps: &[&Step], mut check: impl FnMut(Kind) -> bool) -> Route {
                 .iter()
                 .all(|k| matches!(facts.get(k), Some(Some(_)))),
         };
-        let result =
-            hit.then(|| matches!(step.kind, Kind::Execute | Kind::Block) || check(step.kind));
+        let result = hit.then(|| {
+            matches!(step.kind, Kind::Execute | Kind::Block | Kind::Agent(_)) || check(step.kind)
+        });
         facts.insert(step.kind, result);
         outcomes.push((step.kind, result));
     }
@@ -165,6 +226,7 @@ fn route(steps: &[&Step], mut check: impl FnMut(Kind) -> bool) -> Route {
         allowed: facts.get(&Kind::Execute) == Some(&Some(true))
             && facts.get(&Kind::Block) != Some(&Some(true)),
         outcomes,
+        jobs: vec![],
     }
 }
 
@@ -179,6 +241,7 @@ mod tests {
         let mut r = Recipe::default();
         r.steps.push(Step {
             kind: Docs,
+            agent: None,
             needs: vec![Source],
             when: Passed,
         });
@@ -186,6 +249,7 @@ mod tests {
         r.steps[1].when = Finished;
         r.steps.push(Step {
             kind: Block,
+            agent: None,
             needs: vec![Source, Docs],
             when: Failed,
         });

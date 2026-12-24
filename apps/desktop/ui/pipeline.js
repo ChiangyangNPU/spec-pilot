@@ -25,6 +25,7 @@ function initializePipeline(bridge, published) {
   const tasks = document.querySelector('#pipe-tasks')
   const guide = document.querySelector('#pipe-guide')
   const log = document.querySelector('#pipe-log')
+  const nodes = document.querySelector('#pipe-nodes')
   const hints = [
     '说明技术约束、构建方式和必须通过的检查。',
     '需求正式版。请在需求编辑中修订。',
@@ -273,7 +274,8 @@ function initializePipeline(bridge, published) {
     const review = {revision: view.data.revision, tasks: completed, cause: cause.value, note: note.value}
     const onStarted = new window.__TAURI__.core.Channel()
     const onText = new window.__TAURI__.core.Channel()
-    const attempt = {}
+    const attempt = {outputs:new Map()}
+    nodes.replaceChildren()
     view.attempt = attempt
     /** 仅使用本次运行编号，防止迟到的取消命令终止下一轮。 */
     onStarted.onmessage = function started(id) {
@@ -283,8 +285,26 @@ function initializePipeline(bridge, published) {
       status.textContent = '正在执行，请在下方查看真实命令输出。'
     }
     /** 诊断只在当前窗口显示，限制保留量并避免输出被解释为 HTML。 */
-    onText.onmessage = function append(line) {
-      if (view.attempt !== attempt) return
+    onText.onmessage = function append(message) {
+      if (view.attempt !== attempt || session !== view) return
+      if (message.Agent) {
+        const [id,part] = message.Agent
+        if (!attempt.outputs.has(id)) {
+          const area = document.createElement('section')
+          const title = document.createElement('strong')
+          title.textContent = id + ' · 输出预览'
+          const body = document.createElement('pre')
+          body.setAttribute('role','log')
+          area.append(title,body)
+          nodes.append(area)
+          attempt.outputs.set(id,body)
+        }
+        const body = attempt.outputs.get(id)
+        body.append(part)
+        body.scrollTop = body.scrollHeight
+        return
+      }
+      const line = message.Command
       log.textContent = (log.textContent + line + '\n').slice(-64000)
       log.scrollTop = log.scrollHeight
     }
@@ -349,6 +369,7 @@ function initializePipeline(bridge, published) {
     for (const name of ['title', 'next', 'repair', 'help', 'route']) document.querySelector('#pipe-' + name).textContent = ''
     picker.replaceChildren()
     tasks.replaceChildren()
+    nodes.replaceChildren()
     list.replaceChildren()
     panel.hidden = log.hidden = batch.hidden = true
     status.textContent = '请先打开项目并创建运行。'

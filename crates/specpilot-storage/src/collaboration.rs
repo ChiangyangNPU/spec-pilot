@@ -3,44 +3,7 @@ use crate::manuscript::digest;
 use serde::{Deserialize, Serialize};
 use specpilot_core::flow::Flow;
 
-/// 负责产出候选的角色。独立评审由材料结构触发，不允许自行指定评审结果。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub enum Role {
-    /// 保留通用问答。
-    General,
-    /// 梳理范围和验收标准。
-    Analyst,
-    /// 建立设计和接口约束。
-    Architect,
-    /// 实现或修复指定模块。
-    Developer,
-    /// 分析边界条件和测试判据。
-    Tester,
-}
-
-impl Role {
-    /// 返回本机事件使用的稳定中文名称。
-    fn name(self) -> &'static str {
-        match self {
-            Self::General => "通用助手",
-            Self::Analyst => "需求分析师",
-            Self::Architect => "架构师",
-            Self::Developer => "开发工程师",
-            Self::Tester => "测试工程师",
-        }
-    }
-
-    /// 指定产出责任，确保每轮新上下文也有一致的工作约束。
-    fn responsibility(self) -> &'static str {
-        match self {
-            Self::General => "直接回答任务，说明不确定的内容。",
-            Self::Analyst => "列明功能与非功能范围、可测验收条件和未决问题，禁止代替用户确认。",
-            Self::Architect => "明确模块责任、接口、失败路径和需求映射，核对跨模块约束。",
-            Self::Developer => "严格按接口与用例实现，保留中文文档注释，不声称未经执行的结果。",
-            Self::Tester => "独立推导正反例、边界、期望输出和退出码，指出未覆盖需求。",
-        }
-    }
-}
+pub use specpilot_core::node::Role;
 
 /// 一次性上下文。缺少候选时起草，已有候选时评审，再提供意见时修订。
 #[derive(Deserialize, Serialize)]

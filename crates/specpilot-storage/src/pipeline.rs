@@ -381,6 +381,7 @@ pub fn execute(
     review: Review,
     cancel: &AtomicBool,
     mut log: impl FnMut(&str),
+    host: &impl crate::nodes::NodeHost,
 ) -> Result<String, String> {
     let (mut docs, source) = load(root)?;
     let e = evidence(flow, &docs);
@@ -429,14 +430,22 @@ pub fn execute(
     let behavior = flow.stage == Stage::Test || flow.strategy == Strategy::Automatic;
     let plan = cases(&docs)?;
     let route = crate::recipe::evaluate(&flow.recipe, &docs, &source)?;
-    let route_summary = format!("流程 v{} · {:?}", flow.recipe.version, route.outcomes);
+    let mut route_summary = format!("流程 v{} · 预演 {:?}", flow.recipe.version, route.outcomes);
     log(&route_summary);
     if !route.allowed {
         return Err(format!("流程检查阻断执行，{route_summary}"));
     }
-    let result = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log)?;
+    crate::nodes::dispatch(&route.jobs, &docs, cancel, host, &mut route_summary)
+        .map_err(|reason| format!("{route_summary} · 中止 · {reason}"))?;
+    if !route.jobs.is_empty() && load(root)? != (docs.clone(), source.clone()) {
+        return Err(format!("{route_summary} · 材料已变化，未编译。"));
+    }
+    let result = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log)
+        .map_err(|reason| format!("{route_summary} · {reason}"))?;
     if cancel.load(Ordering::Acquire) || load(root)? != (docs.clone(), source.clone()) {
-        return Err("执行已取消或材料发生变化，结果未采用。".into());
+        return Err(format!(
+            "{route_summary} · 执行已取消或材料发生变化，结果未采用。"
+        ));
     }
     let id = format!("run-{}-attempt-{attempt}", flow.run);
     let mut summary = format!(

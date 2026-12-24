@@ -6,6 +6,7 @@ use specpilot_core::{
 };
 use specpilot_storage::{
     approval::Vote,
+    nodes::{Invocation, NodeHost},
     operation::Ticket,
     pipeline::{execute, Publication, Review},
     project::ProjectStore,
@@ -57,11 +58,71 @@ fn approve(root: &Path, store: &mut ProjectStore) {
         .unwrap();
 }
 
+/// 测试只允许显式配置模拟服务，普通执行绝不连接真实模型。
+#[derive(Default)]
+struct FakeNodes {
+    /// 记录实际获准发送的提示，供核对交接来源。
+    sent: std::sync::Mutex<Vec<String>>,
+    /// 模拟用户拒绝本轮。
+    deny: bool,
+    /// 模拟无效或超限输出。
+    reply: Option<String>,
+    /// 在模型运行期间外部修改正式文件的临时目录。
+    drift: Option<PathBuf>,
+}
+impl NodeHost for FakeNodes {
+    type Permit = ();
+    /// 测试授权由本例固定，拒绝后不得继续派发。
+    ///
+    /// # Errors
+    /// 模拟用户拒绝。
+    fn authorize(&self, _: &Invocation) -> Result<(), String> {
+        if self.deny {
+            Err("拒绝".into())
+        } else {
+            Ok(())
+        }
+    }
+    /// 只记录提示，返回不应进入审计的识别文本。
+    ///
+    /// # Errors
+    /// 测试锁异常时返回错误。
+    fn run(&self, _: (), call: Invocation, _: &AtomicBool) -> Result<String, String> {
+        self.sent.lock().map_err(|_| "锁损坏")?.push(call.prompt);
+        if let Some(root) = &self.drift {
+            let old = artifact(root, 8).unwrap();
+            publish(root, 8, &old, &format!("{old}\n")).unwrap();
+        }
+        Ok(self.reply.clone().unwrap_or_else(|| "本轮私有答复".into()))
+    }
+}
+
 /// 只用当前预期版本启动，保留编译诊断便于定位平台差异。
 ///
 /// # Errors
 /// 返回真实运行服务的失败原因。
 fn verify(root: &Path, store: &mut ProjectStore, cancel: bool) -> Result<String, String> {
+    verify_with(
+        root,
+        store,
+        cancel,
+        &FakeNodes {
+            deny: true,
+            ..Default::default()
+        },
+    )
+}
+
+/// 使用测试宿主运行实际编译，确保 Agent 条件无法取代真实命令。
+///
+/// # Errors
+/// 节点或编译失败时沿用生产错误。
+fn verify_with(
+    root: &Path,
+    store: &mut ProjectStore,
+    cancel: bool,
+    host: &impl NodeHost,
+) -> Result<String, String> {
     // 真实程序的首次启动和本机构建共享资源，避免并发测试互相挤占冻结用例的时延预算。
     // 锁只作用于测试进程，进入被测命令前取得，不改变产品的计时、用例或验收条件。
     static EXECUTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -89,6 +150,7 @@ fn verify(root: &Path, store: &mut ProjectStore, cancel: bool) -> Result<String,
                 review,
                 &AtomicBool::new(cancel),
                 |line| eprintln!("{line}"),
+                host,
             )
         },
     )
@@ -454,4 +516,101 @@ fn frozen_recipe() {
         .unwrap_err()
         .contains("流程检查阻断"));
     assert!(store.head().unwrap().1.unwrap().proof.is_none());
+}
+
+/// 用旧版字段构造普通图，再增加两种提供商，检验窗口枚举和材料契约。
+fn agent_graph() -> specpilot_core::recipe::Recipe {
+    serde_json::from_str(r#"{"version":0,"steps":[
+        {"kind":"Source","needs":[],"when":"Passed"},
+        {"kind":{"Agent":1},"needs":["Source"],"when":"Passed","agent":{"provider":"Claude","role":"Analyst","material":"Requirements","task":"列出边界"}},
+        {"kind":{"Agent":2},"needs":[{"Agent":1}],"when":"Passed","agent":{"provider":"Gemini","role":"Tester","material":"Upstream","task":"检查遗漏"}},
+        {"kind":"Execute","needs":[{"Agent":2}],"when":"Passed"}
+    ]}"#).unwrap()
+}
+
+/// 预演和拒绝授权绝不运行模型。获准后只交接本轮材料，真实编译结果仍是唯一证明。
+#[test]
+fn agent_nodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    let graph = agent_graph();
+    let preview = db
+        .recipe(root, Some(graph.clone()), false)
+        .unwrap()
+        .1
+        .unwrap();
+    assert!(!preview.allowed && preview.jobs.is_empty());
+    db.recipe(root, Some(graph), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    let flow = store.head().unwrap().1.unwrap();
+    assert_eq!(flow.revise().unwrap().recipe, flow.recipe);
+    assert!(verify(root, &mut store, false)
+        .unwrap_err()
+        .contains("拒绝"));
+    assert!(store.head().unwrap().1.unwrap().proof.is_none());
+    let host = FakeNodes::default();
+    assert!(verify_with(root, &mut store, true, &host).is_err());
+    assert!(host.sent.lock().unwrap().is_empty());
+    let result = verify_with(root, &mut store, false, &host).unwrap();
+    let sent = host.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].contains("需求分析师") && sent[0].contains("FR-1"));
+    assert!(sent[1].contains("本轮私有答复") && !sent[1].contains("FR-1"));
+    assert!(result.contains("Claude Code") && result.contains("Gemini CLI"));
+    let history = store.workflow(None, None).unwrap();
+    assert!(history
+        .events
+        .iter()
+        .all(|e| !e.detail.contains("本轮私有答复")));
+    let flow = history.current.unwrap();
+    assert!(flow.handoff.is_none());
+    assert_eq!(flow.proof.unwrap().results.len(), 2);
+}
+
+/// 伪造的参数、越界编号、缺失交接来源和空任务不能持久化。
+#[test]
+fn invalid_node_configuration() {
+    let mut graph = agent_graph();
+    let mut frame = serde_json::to_value(&graph).unwrap();
+    frame["steps"][1]["agent"]["shell"] = "tool".into();
+    assert!(serde_json::from_value::<specpilot_core::recipe::Recipe>(frame).is_err());
+    graph.steps[2].needs = vec![specpilot_core::recipe::Kind::Source];
+    assert!(graph.validate().unwrap_err().contains("上游"));
+    let mut graph = agent_graph();
+    graph.steps[1].agent.as_mut().unwrap().task.clear();
+    assert!(graph.validate().is_err());
+    graph.steps[1].kind = specpilot_core::recipe::Kind::Agent(9);
+    assert!(graph.validate().unwrap_err().contains("编号"));
+}
+
+/// 空输出、超限、交接编码溢出和工作区漂移均不能进入真实编译。
+#[test]
+fn node_failure_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    db.recipe(root, Some(agent_graph()), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    for reply in [String::new(), "a".repeat(8193), "b".repeat(8192)] {
+        let host = FakeNodes {
+            reply: Some(reply),
+            ..Default::default()
+        };
+        assert!(verify_with(root, &mut store, false, &host)
+            .unwrap_err()
+            .contains("8192"));
+        assert_eq!(host.sent.lock().unwrap().len(), 1);
+    }
+    let host = FakeNodes {
+        drift: Some(root.to_path_buf()),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &host)
+        .unwrap_err()
+        .contains("材料已变化"));
+    assert!(store.head().unwrap().1.unwrap().proof.is_none());
+    assert!(artifact(root, 6).unwrap().is_empty());
 }

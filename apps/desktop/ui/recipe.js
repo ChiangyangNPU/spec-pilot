@@ -1,9 +1,23 @@
 /** 仅编辑声明式节点和依赖，图形布局与宿主的实际调度分开。 */
 const stepNames = {Source:'源码入口', Docs:'说明与 README', Cases:'行为用例', Trace:'任务标注', Cargo:'Cargo 工程', Execute:'进入执行', Block:'阻断执行'}
+for (let i=1; i<=8; i++) stepNames['Agent'+i] = 'Agent '+i
+/** 将 Rust 的带编号节点映射到画布使用的稳定键。 */
+function nodeKey(kind) { return typeof kind === 'string' ? kind : 'Agent'+kind.Agent }
+/** 恢复原生枚举，只发送声明式节点引用。 */
+function nodeKind(key) { return key.startsWith('Agent') ? {Agent:Number(key.slice(5))} : key }
+/**
+ * 在 IPC 边界同时转换节点和每一条依赖，保持原图不变。
+ * @param {object} graph 模板或当前窗口草稿。
+ * @param {Function} convert 节点身份转换。
+ * @returns {object} 同版本流程。
+ */
+function convertGraph(graph, convert) {
+  return {...graph, steps:graph.steps.map(step => ({...step,kind:convert(step.kind),needs:step.needs.map(convert)}))}
+}
 /** 空结果表示未触发。出口命中只代表额外条件，不表示测试已通过。 */
 function routeDescription(route) {
-  const results = route.outcomes.map(([kind, value]) => stepNames[kind] + ' ' +
-    (value == null ? '跳过' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
+  const results = route.outcomes.map(([kind, value]) => stepNames[nodeKey(kind)] + ' ' +
+    (value == null ? '跳过' : kind.Agent ? '待授权' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
   return (route.allowed ? '可继续核对' : '执行被阻断') + ' · ' + results.join(' / ')
 }
 
@@ -81,6 +95,8 @@ function initializeRecipe(bridge) {
     field('edit').hidden = false
     field('name').textContent = stepNames[active.kind]
     field('remove').disabled = active.kind === 'Execute'
+    field('agent').hidden = !active.agent
+    if (active.agent) for (const key of ['provider','role','material','task']) field(key).value = active.agent[key]
     when.value = active.when
     field('needs').replaceChildren('依赖')
     for (const s of steps.filter(s => !ends.includes(s.kind) && s !== active)) {
@@ -94,6 +110,8 @@ function initializeRecipe(bridge) {
     }
     kind.replaceChildren()
     for (const [key,name] of Object.entries(stepNames)) if (!points.has(key)) kind.add(new Option(name,key))
+    // 每次仅列出第一个空闲编号，已有节点仍保留原编号。
+    for (const option of [...kind.querySelectorAll('option[value^=Agent]')].slice(1)) option.remove()
     field('add').disabled = !kind.value
   }
 
@@ -135,12 +153,25 @@ function initializeRecipe(bridge) {
       case 'recipe-add':
         view.focus = kind.value
         graph.steps.push({kind:view.focus,needs:[],when:view.focus==='Block' ? 'Failed' : 'Passed'})
+        if (view.focus.startsWith('Agent')) graph.steps.at(-1).agent = {provider:'Codex',role:'General',material:'Task',task:''}
         break
     }
     view.dirty = true
     status.textContent = '基于 v' + graph.version + ' · 尚未保存'
     draw()
   }
+
+  /** 只更新当前节点的配置，不重绘画布，保留输入法和撤销记录。 */
+  function configure(event) {
+    if (!view?.graph || view.busy) return
+    const step = view.graph.steps.find(s => s.kind === view.focus)
+    if (!step?.agent) return
+    const key = event.currentTarget.id.slice(7)
+    step.agent[key] = event.currentTarget.value
+    view.dirty = true
+    status.textContent = '基于 v' + view.graph.version + ' · 尚未保存'
+  }
+  for (const key of ['provider','role','material','task']) field(key).addEventListener('input',configure)
 
   /** 序列化读取、预演、保存。预演成功仍需显式保存。 */
   async function request(event) {
@@ -152,9 +183,9 @@ function initializeRecipe(bridge) {
     if (!read && !current.graph) return
     panel.inert = current.busy = true
     try {
-      const [graph,route] = await bridge('recipe',{selection:current.selection,draft:read ? null : current.graph,save})
+      const [graph,route] = await bridge('recipe',{selection:current.selection,draft:read ? null : convertGraph(current.graph,nodeKind),save})
       if (view !== current) return
-      current.graph = graph
+      current.graph = convertGraph(graph,nodeKey)
       current.focus = read ? 'Execute' : current.focus
       if (!route) current.dirty = false
       status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+routeDescription(route) : '下次新建运行时生效')
@@ -177,6 +208,7 @@ function initializeRecipe(bridge) {
     panel.hidden = !view
     panel.inert = panel.open = false
     field('edit').hidden = true
+    field('task').value = ''
     map.replaceChildren()
     status.textContent = ''
   }

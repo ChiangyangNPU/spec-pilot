@@ -8,6 +8,7 @@ mod commands;
 mod environment;
 mod git;
 mod knowledge;
+mod nodes;
 mod pipeline;
 mod probe;
 mod project;

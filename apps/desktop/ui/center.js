@@ -57,9 +57,11 @@ function initializeCenter(bridge, openTrace) {
       const detail = document.createElement('details')
       const title = document.createElement('summary')
       const body = document.createElement('p')
-      title.textContent = '#' + entry.seq + ' · 运行 ' + entry.flow.run + ' · ' + entry.detail
+      const [headline,...records] = entry.detail.split('\n')
+      title.textContent = '#' + entry.seq + ' · 运行 ' + entry.flow.run + ' · ' + headline
       body.textContent = describe(entry.flow) + ' · ' + new Date(entry.at).toLocaleString('zh-CN')
       detail.append(title, body)
+      if (records.length) body.append('\n'+records.join('\n'))
       if (entry.flow.status === 'Delivered') {
         const read = document.createElement('button')
         const archive = document.createElement('pre')

@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 pub mod diff;
 pub mod flow;
+pub mod node;
 pub mod recipe;
 pub mod repair;
 
