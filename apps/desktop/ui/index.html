@@ -16,6 +16,7 @@
   <script src="runs.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="registry.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="layout.js" defer></script>
   <script src="board.js" defer></script>
@@ -207,6 +208,16 @@
         </div>
         <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
+        <section id="recipe-library" hidden aria-label="节点库">
+          <div class="tools">
+            <b>节点库</b>
+            <select id="recipe-category" aria-label="节点分类"><option value="">全部分类</option></select>
+            <input type="search" id="recipe-search" aria-label="搜索节点" placeholder="名称、输入或输出">
+            <select id="recipe-kind" aria-label="添加检查"></select>
+            <button id="recipe-add">添加节点</button>
+          </div>
+          <small id="recipe-description" role="status"></small>
+        </section>
         <div id="recipe-tools" hidden>
           <div class="tools">
             <button id="recipe-undo">撤销</button><button id="recipe-redo">重做</button>
@@ -227,8 +238,9 @@
         </div>
         <div class="flow-map" id="recipe-map"></div>
         <div id="recipe-edit" hidden>
-          <div class="tools"><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
+          <div class="tools"><span class="badge">节点配置</span><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
             <button id="recipe-remove">移除节点</button></div>
+          <small id="recipe-contract"></small>
           <div id="recipe-child" hidden>
             <div class="tools">
               <label>引用模板 v<input id="recipe-version" type="number" min="1" step="1" aria-label="子流程版本"></label>
@@ -255,7 +267,6 @@
             <small>任务随模板保存，请勿填写密钥。每次调用单独授权，禁止工具。回复仅供审阅或交给后续节点。</small>
           </div>
           <div id="recipe-needs" class="tools"></div>
-          <div class="tools"><select id="recipe-kind" aria-label="添加检查"></select><button id="recipe-add">添加节点</button></div>
         </div>
       </details>
       <div id="center-panel" hidden>

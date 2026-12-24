@@ -263,3 +263,12 @@ pub(crate) async fn save_layout(
     })
     .await
 }
+
+/// 供编辑、预演和回放共用的静态节点定义。无需选择项目或取得文件权限。
+///
+/// # Errors
+/// 内置目录解码或校验失败时拒绝提供可用于编辑的定义。
+#[tauri::command]
+pub(crate) fn node_registry() -> Result<&'static [specpilot_core::registry::Definition], String> {
+    specpilot_core::registry::definitions()
+}

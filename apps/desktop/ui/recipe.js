@@ -1,21 +1,7 @@
 /** 仅编辑声明式节点和依赖，图形布局与宿主的实际调度分开。 */
-const stepNames = {Source:'源码入口', Docs:'说明与 README', Cases:'行为用例', Trace:'任务标注', Cargo:'Cargo 工程', Execute:'进入执行', Block:'阻断执行'}
-for (let i=1; i<=8; i++) stepNames['Agent'+i] = 'Agent '+i
-for (let i=1; i<=4; i++) stepNames['Subflow'+i] = '子流程 '+i
-for (let i=1; i<=4; i++) {
-  stepNames['Command'+i] = '命令 '+i
-  stepNames['Approval'+i] = '人工审批 '+i
-}
 /** 固定操作与审阅问题共用只读文案，预演中不解释为任意命令。 */
 function actionName(action) {
   return action?.Approval ?? ({Check:'代码检查',Build:'构建',Test:'单元测试'})[action]
-}
-/** 将 Rust 的带编号节点映射到画布使用的稳定键。 */
-function nodeKey(kind) { return typeof kind === 'string' ? kind : Object.keys(kind)[0]+Object.values(kind)[0] }
-/** 恢复原生枚举，只发送声明式节点引用。 */
-function nodeKind(key) {
-  const match = key.match(/^(Agent|Subflow|Command|Approval)([1-8])$/)
-  return match ? {[match[1]]:Number(match[2])} : key
 }
 /**
  * 在 IPC 边界同时转换节点和每一条依赖，保持原图不变。
@@ -28,7 +14,7 @@ function convertGraph(graph, convert) {
 }
 /** 空结果表示未触发。出口命中只代表额外条件，不表示测试已通过。 */
 function routeDescription(route) {
-  const results = route.outcomes.map(([kind, value]) => stepNames[nodeKey(kind)] + ' ' +
+  const results = route.outcomes.map(([kind, value]) => stepTitle(nodeKey(kind)) + ' ' +
     (value == null ? '跳过' : kind.Approval ? '待确认' : kind.Agent || kind.Command ? '待授权' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
   for (const [slot,version,child] of route.children ?? []) {
     results.push('子流程 '+slot+' · v'+version+'〔'+routeDescription(child)+'〕')
@@ -53,7 +39,6 @@ function initializeRecipe(bridge) {
   const when = field('when')
   const kind = field('kind')
 
-  const ends = ['Execute','Block']
   let view
   /** 提供当前项目会话身份，模板中心据此丢弃过期异步响应。 */
   function currentView() { return view }
@@ -67,6 +52,7 @@ function initializeRecipe(bridge) {
     draw()
     status.textContent = dirty ? '已复制为草稿，请核对名称及内容后保存。' : '已导入模板 v'+graph.version+' · 下次新建运行时生效'
   }
+  const library = initializeNodeLibrary(field,currentView)
   const board = initializeBoard(field,currentView,draw,bridge)
   const catalog = initializeCatalog(bridge,currentView,applyTemplate,board.flush)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
@@ -76,40 +62,22 @@ function initializeRecipe(bridge) {
     field('title').value = view.graph.name ?? ''
     field('parallel').value = String(view.graph.parallel ?? 1)
     const steps = view.graph.steps
-    const points = board.refresh()
+    board.refresh()
     const active = steps.find(s => s.kind === view.focus)
     field('edit').hidden = false
-    field('name').textContent = stepNames[active.kind]
-    field('remove').disabled = active.kind === 'Execute'
-    field('child').hidden = !active.kind.startsWith('Subflow')
-    field('history').hidden = true
-    field('version').max = view.graph.version
-    field('version').value = active.subflow ?? ''
-    field('command').hidden = !active.kind.startsWith('Command')
-    field('question').hidden = !active.kind.startsWith('Approval')
-    field('mode').value = typeof active.action === 'string' ? active.action : 'Check'
-    field('approval').value = active.action?.Approval ?? ''
-    field('agent').hidden = !active.agent
-    if (active.agent) for (const key of ['provider','role','material','task']) field(key).value = active.agent[key]
+    field('library').hidden = false
+    library.render(active,view.graph.version)
     when.value = active.when
     field('needs').replaceChildren('依赖')
-    for (const s of steps.filter(s => !ends.includes(s.kind) && s !== active)) {
+    for (const s of steps.filter(s => canLink(s.kind) && s !== active)) {
       const label = document.createElement('label')
       const box = document.createElement('input')
       box.type = 'checkbox'
       box.checked = active.needs.includes(s.kind)
       box.value = s.kind
-      label.append(box,stepNames[s.kind])
+      label.append(box,stepTitle(s.kind))
       field('needs').append(label)
     }
-    kind.replaceChildren()
-    for (const [key,name] of Object.entries(stepNames)) if (!points.has(key)) kind.add(new Option(name,key))
-    // 每次仅列出第一个空闲编号，已有节点仍保留原编号。
-    for (const type of ['Agent','Subflow','Command','Approval']) {
-      const options = [...kind.querySelectorAll('option[value^='+type+']')]
-      for (const option of options.slice(type==='Subflow' && !view.graph.version ? 0 : 1)) option.remove()
-    }
-    field('add').disabled = !kind.value
   }
 
   /** 保留草稿直到用户明确允许丢弃，提交过程中不允许切换。 */
@@ -158,11 +126,7 @@ function initializeRecipe(bridge) {
         break
       case 'recipe-add':
         view.focus = kind.value
-        graph.steps.push({kind:view.focus,needs:[],when:view.focus==='Block' ? 'Failed' : 'Passed'})
-        if (view.focus.startsWith('Subflow')) graph.steps.at(-1).subflow = graph.version
-        if (view.focus.startsWith('Command')) graph.steps.at(-1).action = 'Check'
-        if (view.focus.startsWith('Approval')) graph.steps.at(-1).action = {Approval:''}
-        if (view.focus.startsWith('Agent')) graph.steps.at(-1).agent = {provider:'Codex',role:'General',material:'Task',task:''}
+        graph.steps.push(newStep(view.focus,graph.version))
         break
     }
     view.dirty = true
@@ -178,8 +142,8 @@ function initializeRecipe(bridge) {
     const value = event.currentTarget.value
     board.record(event.currentTarget.matches('textarea,input') ? key : null)
     if (key === 'title') view.graph.name = value.trim()
-    else if (key === 'mode' && step.kind.startsWith('Command')) step.action = value
-    else if (key === 'approval' && step.kind.startsWith('Approval')) step.action = {Approval:value}
+    else if (key === 'mode' && nodeIndex.get(step.kind).panel === 'Command') step.action = value
+    else if (key === 'approval' && nodeIndex.get(step.kind).panel === 'Approval') step.action = {Approval:value}
     else if (step.agent) step.agent[key] = value
     else return
     view.dirty = true
@@ -211,7 +175,7 @@ function initializeRecipe(bridge) {
   /** 序列化读取、预演、保存。预演成功仍需显式保存。 */
   async function request(event) {
     const current = view
-    if (!current || current.busy) return
+    if (!current || current.busy || !nodeIndex.size) return
     const save = event?.currentTarget === field('save')
     const read = !event || event.currentTarget === field('reload')
     if (read && !(await discard()) || view !== current || current.busy) return
@@ -256,6 +220,7 @@ function initializeRecipe(bridge) {
     field('history').textContent = ''
     map.replaceChildren()
     status.textContent = ''
+    library.reset()
   }
   /** 将角色配置作为一次可撤销编辑写入选中的 Agent，保留材料策略和依赖。 */
   function applyProfile(profile,selection) {
@@ -306,7 +271,7 @@ function drawGraph(map, steps, focus, positions = {}, scale = 1, groups = []) {
       hint.textContent = cluster.name+' · '+hint.textContent
       button.title = hint.textContent
     }
-    button.append(stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : ''),hint)
+    button.append(stepTitle(step.kind)+(step.subflow ? ' · v'+step.subflow : ''),hint)
     board.append(button)
   }
   const width = Math.max(...Array.from(points.values(),p => p.x)) + 152

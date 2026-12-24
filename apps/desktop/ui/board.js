@@ -52,10 +52,10 @@ function initializeBoard(field,current,draw,bridge) {
     field('smaller').disabled = zoom <= 50
     field('larger').disabled = zoom >= 200
     field('zoom').textContent = zoom+'%'
-    field('link').disabled = ['Execute','Block'].includes(current()?.focus)
+    field('link').disabled = !canLink(current()?.focus)
     field('link').setAttribute('aria-pressed',String(!!source))
     field('link').textContent = source ? '取消连线' : '连接或断开'
-    field('hint').textContent = source ? '从'+stepNames[source]+'选择目标，已有连线将断开。Esc 取消。' : '拖动组内节点可整体移动。连线会修改模板依赖。'
+    field('hint').textContent = source ? '从'+stepTitle(source)+'选择目标，已有连线将断开。Esc 取消。' : '拖动组内节点可整体移动。连线会修改模板依赖。'
   }
 
   /** 以原始坐标绘制，外层占位随比例变化，使滚动区域与可见图一致。 */
@@ -81,7 +81,7 @@ function initializeBoard(field,current,draw,bridge) {
       box.value = kind
       box.disabled = !!owner
       box.checked = !owner && selected.has(kind)
-      label.append(box,stepNames[kind]+(owner ? ' · '+owner.name : ''))
+      label.append(box,stepTitle(kind)+(owner ? ' · '+owner.name : ''))
       members.append(label)
     }
     field('ungroup').disabled = !view.groups.some(g => g.members.includes(view.focus))

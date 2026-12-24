@@ -1,0 +1,13 @@
+[
+  {"title":"源码入口","category":"检查","input":"入口源码非空","output":"检查结果","permission":"仅本地只读检查","kinds":["Source"],"panel":"Check","prototype":{"kind":"Source","needs":[],"when":"Passed"}},
+  {"title":"说明与 README","category":"检查","input":"开发说明与 README 齐全","output":"检查结果","permission":"仅本地只读检查","kinds":["Docs"],"panel":"Check","prototype":{"kind":"Docs","needs":[],"when":"Passed"}},
+  {"title":"行为用例","category":"检查","input":"冻结用例可解析","output":"检查结果","permission":"仅本地只读检查","kinds":["Cases"],"panel":"Check","prototype":{"kind":"Cases","needs":[],"when":"Passed"}},
+  {"title":"任务标注","category":"检查","input":"编码任务均有源码标注","output":"检查结果","permission":"仅本地只读检查","kinds":["Trace"],"panel":"Check","prototype":{"kind":"Trace","needs":[],"when":"Passed"}},
+  {"title":"Cargo 工程","category":"检查","input":"使用 Cargo 工程","output":"检查结果","permission":"仅本地只读检查","kinds":["Cargo"],"panel":"Check","prototype":{"kind":"Cargo","needs":[],"when":"Passed"}},
+  {"title":"Agent","category":"AI 任务","input":"角色、任务及显式选择的材料","output":"只读回复","permission":"逐次授权所选 Agent CLI，可能产生费用","kinds":[{"Agent":1},{"Agent":2},{"Agent":3},{"Agent":4},{"Agent":5},{"Agent":6},{"Agent":7},{"Agent":8}],"panel":"Agent","prototype":{"kind":{"Agent":1},"needs":[],"when":"Passed","agent":{"provider":"Codex","role":"General","material":"Task","task":""}}},
+  {"title":"命令","category":"本机操作","input":"临时副本中的 Rust 源码","output":"真实退出码","permission":"逐次授权固定检查、构建或单测","kinds":[{"Command":1},{"Command":2},{"Command":3},{"Command":4}],"panel":"Command","prototype":{"kind":{"Command":1},"needs":[],"when":"Passed","action":"Check"}},
+  {"title":"人工审批","category":"人工确认","input":"单行审批问题","output":"当次确认结果","permission":"每次原生确认，不代签阶段审批","kinds":[{"Approval":1},{"Approval":2},{"Approval":3},{"Approval":4}],"panel":"Approval","prototype":{"kind":{"Approval":1},"needs":[],"when":"Passed","action":{"Approval":""}}},
+  {"title":"子流程","category":"流程控制","input":"项目内较早的模板版本","output":"子图放行条件","permission":"沿用子图各任务的授权","kinds":[{"Subflow":1},{"Subflow":2},{"Subflow":3},{"Subflow":4}],"panel":"Subflow","prototype":{"kind":{"Subflow":1},"needs":[],"when":"Passed","subflow":1}},
+  {"title":"进入执行","category":"流程控制","input":"源码、清单与适用的冻结用例","output":"允许进入主流程验证","permission":"仍须核对执行授权与门禁","kinds":["Execute"],"panel":"Exit","prototype":{"kind":"Execute","needs":[],"when":"Passed"}},
+  {"title":"阻断执行","category":"流程控制","input":"命中后停止","output":"阻止执行","permission":"不调用外部程序","kinds":["Block"],"panel":"Exit","prototype":{"kind":"Block","needs":[],"when":"Failed"}}
+]

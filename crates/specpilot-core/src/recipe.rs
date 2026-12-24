@@ -1,5 +1,5 @@
 //! 无副作用的流程图编译和条件求值。类型唯一，节点编号与界面排列顺序无关。
-use crate::node::{Action, AgentSpec, Batch, Job, Material, Task};
+use crate::node::{Action, AgentSpec, Batch, Job, Material};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,47 +151,7 @@ impl Recipe {
         }
         let mut used = BTreeSet::new();
         for s in &self.steps {
-            match (s.kind, s.subflow) {
-                (Subflow(1..=4), Some(version)) if version > 0 && version < self.version => {}
-                (Subflow(_), _) | (_, Some(_)) => {
-                    return Err("子流程只可引用本项目已保存的较早版本，编号为 1 至 4。".into())
-                }
-                _ => {}
-            }
-            match (s.kind, &s.action) {
-                (Command(1..=4), Some(Action::Build | Action::Check | Action::Test)) => {}
-                (Approval(1..=4), Some(Action::Approval(question)))
-                    if !question.trim().is_empty()
-                        && question.len() <= 1024
-                        && !question.chars().any(char::is_control) => {}
-                (Command(_) | Approval(_), _) | (_, Some(_)) => return Err(
-                    "命令或审批配置无效。编号限 1 至 4，审批问题应为非空单行且不超过 1024 字节。"
-                        .into(),
-                ),
-                _ => {}
-            }
-            match (s.kind, &s.agent) {
-                (Agent(1..=8), Some(config)) => {
-                    if config.task.trim().is_empty()
-                        || config.task.len() > 2048
-                        || config.task.contains('\0')
-                    {
-                        return Err("Agent 任务不能为空或超过 2048 字节。".into());
-                    }
-                    if config.material == Material::Upstream
-                        && (s.needs.is_empty()
-                            || s.when != When::Passed
-                            || !s.needs.iter().all(|k| matches!(k, Agent(_))))
-                    {
-                        return Err(
-                            "引用上游回复时须依赖至少一个 Agent 且仅在全部 Agent 通过时执行。"
-                                .into(),
-                        );
-                    }
-                }
-                (Agent(_), _) | (_, Some(_)) => return Err("Agent 编号或配置无效。".into()),
-                _ => {}
-            }
+            s.validate_config(self.version)?;
             let deps: BTreeSet<_> = s.needs.iter().copied().collect();
             if deps.len() != s.needs.len()
                 || !deps.is_subset(&kinds)
@@ -343,12 +303,7 @@ impl Recipe {
                 plan.jobs.append(&mut child.jobs);
                 plan.children.push((slot, version, child));
             }
-            let task = step
-                .agent
-                .clone()
-                .map(Task::Agent)
-                .or_else(|| step.action.clone().map(Task::Local));
-            if let Some(task) = task {
+            if let Some(task) = step.task()? {
                 let sources = if step
                     .agent
                     .as_ref()

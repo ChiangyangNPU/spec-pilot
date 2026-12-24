@@ -277,3 +277,9 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-map small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #recipe-groups { margin: 10px 0; }
 #recipe-persist { color: var(--accent); }
+
+/* 节点库与配置面板分隔可添加定义和图中实例，沿用主题变量。 */
+#recipe-library, #recipe-edit { padding: 2px 14px 12px; border: 1px solid var(--line); border-radius: 12px; }
+#recipe-edit { margin-top: 14px; }
+#recipe-search { flex: 1; min-width: min(160px,100%); padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#recipe-contract, #recipe-description { line-height: 1.65; }

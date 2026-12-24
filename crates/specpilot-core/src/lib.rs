@@ -8,6 +8,7 @@ pub mod diff;
 pub mod flow;
 pub mod node;
 pub mod recipe;
+pub mod registry;
 pub mod repair;
 pub mod template;
 

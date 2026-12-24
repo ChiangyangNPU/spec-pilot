@@ -3,6 +3,10 @@
  * 真实文件的版本、并发和持久化由 Rust 临时目录测试覆盖。
  */
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+
+/** 浏览器使用和 Rust 编译产物相同的内置声明，避免测试另维护一份节点表。 */
+const registry = JSON.parse(readFileSync(new URL('../../../crates/specpilot-core/src/registry.json',import.meta.url),'utf8'))
 import {test, before, after} from 'node:test'
 import {chromium} from 'playwright'
 
@@ -40,7 +44,7 @@ async function open(t, setup, options) {
   }
   t.after(cleanup)
   page.setDefaultTimeout(5000)
-  if (setup) await page.addInitScript(setup, options)
+  if (setup) await page.addInitScript(setup,setup === installDesktop ? {...options,registry} : options)
   await page.goto(url + (options?.home ? '' : '#appearance'))
   await page.waitForSelector('body:not([inert])')
   return page
@@ -76,6 +80,9 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'node_registry':
+        if (config.noRegistry) throw '目录不可用'
+        return structuredClone(config.registry)
       case 'check_codex':
         window.codex.push(args.model)
         args.onStarted.onmessage(0)
@@ -2150,4 +2157,49 @@ test('board exposes layout conflicts and avoids occupied cards',async function l
       {A:{x:292,y:8}},[{name:'第一组',members:['A','B']}]).values()]
   })
   assert.deepEqual(points,[{x:292,y:8},{x:292,y:86},{x:8,y:182}])
+})
+
+/** 目录筛选只影响新增选项，编号回收与面板切换不复用已填的任务。 */
+test('node registry filters slots and renders typed configuration',async function registryPanels(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.selectOption('#recipe-category','AI 任务')
+  assert.equal(await page.inputValue('#recipe-kind'),'Agent1')
+  assert.match(await page.textContent('#recipe-description'),/逐次授权/)
+  await page.click('#recipe-add')
+  await page.fill('#recipe-task','任务甲')
+  await page.click('#recipe-add')
+  assert.equal(await page.textContent('#recipe-name'),'Agent 2')
+  assert.equal(await page.inputValue('#recipe-task'),'')
+  await page.click('#recipe-map [data-kind=Agent1]')
+  assert.equal(await page.inputValue('#recipe-task'),'任务甲')
+  await page.click('#recipe-remove')
+  assert.equal(await page.inputValue('#recipe-kind'),'Agent1')
+  await page.fill('#recipe-search','退出码')
+  assert.equal(await page.isDisabled('#recipe-add'),true)
+  await page.selectOption('#recipe-category','')
+  assert.equal(await page.inputValue('#recipe-kind'),'Command1')
+  await page.click('#recipe-add')
+  assert.equal(await page.isVisible('#recipe-agent'),false)
+  assert.equal(await page.inputValue('#recipe-mode'),'Check')
+  assert.match(await page.textContent('#recipe-contract'),/真实退出码/)
+  await page.fill('#recipe-search','人工审批')
+  await page.click('#recipe-add')
+  assert.equal(await page.isVisible('#recipe-command'),false)
+  assert.equal(await page.isVisible('#recipe-approval'),true)
+  assert.match(await page.textContent('#recipe-contract'),/原生确认/)
+})
+
+/** 目录异常时不接受模板修改，项目其他区域仍能打开。 */
+test('node registry failure disables editing without blocking projects',async function registryError(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),noRegistry:true})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  assert.match(await page.textContent('#recipe-status'),/停用模板编辑/)
+  assert.equal(await page.isDisabled('#recipe-save'),true)
+  assert.equal(await page.isVisible('#recipe-library'),false)
+  assert.equal(await page.isVisible('#center-panel'),true)
 })

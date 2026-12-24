@@ -230,6 +230,7 @@ async function initialize() {
   window.addEventListener('hashchange', showSection)
   window.addEventListener('keydown', handleShortcut)
   initializeNavigator(links, navigationLocked)
+  await loadRegistry(invoke)
   document.body.inert = false
   preferences.dark.addEventListener('change', systemAppearanceChanged)
   syncWindow(true)

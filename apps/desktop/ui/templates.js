@@ -8,8 +8,8 @@ function describeTemplate(graph,includeVersion = true) {
   const heading = includeVersion ? '项目模板 v'+graph.version+' · ' : ''
   const lines = [heading+(graph.name || '未命名')+' · 并发上限 '+(graph.parallel ?? 1)]
   for (const step of convertGraph(graph,nodeKey).steps) {
-    const before = step.needs.map(key => stepNames[key]).join('、')
-    const name = stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : '')
+    const before = step.needs.map(key => stepTitle(key)).join('、')
+    const name = stepTitle(step.kind)+(step.subflow ? ' · v'+step.subflow : '')
     lines.push(name+' · '+(before ? before+' '+conditions[step.when] : '起点'))
     if (step.action) lines.push('  '+JSON.stringify(actionName(step.action)))
     if (step.agent) {
