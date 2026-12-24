@@ -143,53 +143,140 @@ pub(crate) async fn agent_schedule(
 ) -> Result<specpilot_storage::schedule::Schedule, String> {
     use tauri::Manager;
     let run = state.0.begin()?;
-    let provider = assignment.provider;
-    let cli = Installation::find(provider)?;
-    let key = provider.key();
     let app = window.app_handle().clone();
+    let session = Dialogue::new(window, run, assignment.provider, on_text)?;
     crate::project::with_project(app, selection, move |_, store| {
-        on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
-        // 原生确认覆盖本轮已合成的材料。下一轮的文本只能在前一轮成功后构造。
-        let authorize = |label: &str, prompt: &str| {
-            on_text
-                .send(format!("\n—— {label} ——\n"))
-                .map_err(|_| "输出通道已关闭。")?;
-            let notice = format!(
-                "{}\n{label}\n本轮将使用 {key} 连接所选模型服务，可能产生费用。\
-                 只发送以下材料和 CLI 必要上下文。禁止工具，临时目录不保证系统级隔离。\
-                 取消将停止后续任务。\n\n{prompt}",
-                cli.description()
-            );
-            if window
-                .dialog()
-                .message(notice)
-                .parent(&window)
-                .title("允许本轮模型请求？")
-                .buttons(MessageDialogButtons::OkCancel)
-                .blocking_show()
-            {
-                Ok(())
-            } else {
-                Err("已放弃本轮授权。".into())
-            }
+        on_started
+            .send(session.run.id)
+            .map_err(|_| "窗口已关闭。")?;
+        store.schedule(
+            ticket,
+            assignment,
+            &session.run.cancelled,
+            |label, prompt| session.authorize(label, prompt),
+            |step, prompt| session.dispatch(step, prompt),
+        )
+    })
+    .await
+}
+
+/// 阶段草拟与作者三轮调度共用一套进程和原生授权。只在命令存活期间持有取消资格。
+struct Dialogue {
+    /// 限定弹窗父窗口。
+    window: WebviewWindow,
+    /// 当前命令的互斥和取消句柄。
+    run: std::sync::Arc<crate::probe::Run>,
+    /// 只解析用户实际选择的提供商。
+    cli: Installation,
+    /// 授权提示显示的环境变量名，不保存密钥内容。
+    key: &'static str,
+    /// 只向发起窗口报告增量。
+    output: Channel<String>,
+}
+
+impl Dialogue {
+    /// 固定本次调度的程序和输出通道。
+    ///
+    /// # Errors
+    /// 所选执行器缺失时拒绝启动，不切换提供商。
+    fn new(
+        window: WebviewWindow,
+        run: std::sync::Arc<crate::probe::Run>,
+        provider: Provider,
+        output: Channel<String>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            window,
+            run,
+            cli: Installation::find(provider)?,
+            key: provider.key(),
+            output,
+        })
+    }
+
+    /// 原生确认覆盖本轮已合成的全部材料。每次调用重新询问，不继承上一轮许可。
+    ///
+    /// # Errors
+    /// 拒绝、通道断开或窗口关闭均终止调度。
+    fn authorize(&self, label: &str, prompt: &str) -> Result<(), String> {
+        self.output
+            .send(format!("\n—— {label} ——\n"))
+            .map_err(|_| "输出通道已关闭。")?;
+        let notice = format!(
+            "{}\n{label}\n本轮将使用 {} 连接所选模型服务，可能产生费用。\
+             只发送以下材料和 CLI 必要上下文。禁止工具，临时目录不保证系统级隔离。\
+             取消将停止后续任务。\n\n{prompt}",
+            self.cli.description(),
+            self.key
+        );
+        if self
+            .window
+            .dialog()
+            .message(notice)
+            .parent(&self.window)
+            .title("允许本轮模型请求？")
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+        {
+            Ok(())
+        } else {
+            Err("已放弃本轮授权。".into())
+        }
+    }
+
+    /// 使用独立进程执行已经同意的完整提示。编号低位容纳最多四个顺序任务。
+    ///
+    /// # Errors
+    /// 进程失败、协议不完整或取消时不把流式片段作为候选。
+    fn dispatch(&self, step: usize, prompt: String) -> Result<String, String> {
+        let mut body = String::new();
+        let id = u64::from(self.run.id) * 4 + step as u64;
+        // 只有本窗口仍能接收输出时才允许继续运行。
+        let append = |text: &str| {
+            body.push_str(text);
+            self.output.send(text.to_owned()).is_ok()
         };
-        // 每次 stream 启动独立进程。只把正常完成的正文交给下一个角色。
-        let dispatch = |step: usize, prompt: String| {
-            let mut body = String::new();
-            let id = u64::from(run.id) * 3 + step as u64;
-            let report = cli
-                .stream(id, prompt, &run.cancelled, |text| {
-                    body.push_str(text);
-                    on_text.send(text.to_owned()).is_ok()
-                })
-                .map_err(String::from)?;
-            if report.completed() {
-                Ok(body)
-            } else {
-                Err(format!("会话未完成 · {:?}", report.status))
-            }
-        };
-        store.schedule(ticket, assignment, &run.cancelled, authorize, dispatch)
+        let report = self
+            .cli
+            .stream(id, prompt, &self.run.cancelled, append)
+            .map_err(String::from)?;
+        if report.completed() {
+            Ok(body)
+        } else {
+            Err(format!("会话未完成 · {:?}", report.status))
+        }
+    }
+}
+
+/// 在原生选择的项目中顺序起草当前阶段文件。命令只返回候选，不拥有发布权限。
+///
+/// # Errors
+/// 选区过期、拒绝某一轮、外部修改、执行异常及取消均不会返回可发布的半组结果。
+#[tauri::command]
+pub(crate) async fn draft_stage(
+    window: WebviewWindow,
+    state: State<'_, CodexState>,
+    selection: u32,
+    ticket: specpilot_storage::operation::Ticket,
+    request: specpilot_storage::drafts::DraftRequest,
+    on_started: Channel<u32>,
+    on_text: Channel<String>,
+) -> Result<specpilot_storage::drafts::DraftBatch, String> {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    let session = Dialogue::new(window, state.0.begin()?, request.provider, on_text)?;
+    crate::project::with_project(app, selection, move |root, store| {
+        on_started
+            .send(session.run.id)
+            .map_err(|_| "窗口已关闭。")?;
+        store.draft_stage(
+            root,
+            ticket,
+            request,
+            &session.run.cancelled,
+            |label, prompt| session.authorize(label, prompt),
+            |step, prompt| session.dispatch(step, prompt),
+        )
     })
     .await
 }

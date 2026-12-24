@@ -5,6 +5,7 @@
 
 #![deny(missing_docs)]
 pub mod audit;
+pub mod authoring;
 pub mod custom;
 pub mod diff;
 pub mod flow;

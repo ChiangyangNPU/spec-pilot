@@ -597,6 +597,15 @@
         <div class="panel">
           <h2 id="pipe-title"></h2><p id="pipe-next"></p>
           <p id="pipe-repair"></p>
+          <details id="pipe-drafting" hidden>
+            <summary>Agent 阶段起草</summary>
+            <p id="pipe-targets"></p>
+            <small>每轮单独授权，可能产生费用。后续任务会引用已完成的候选。整组成功后仅暂存，仍需逐份审阅并确认发布。</small>
+            <div class="tools">
+              <label>执行器 <select id="pipe-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select></label>
+              <button id="pipe-draft" type="button">按阶段起草</button>
+            </div>
+          </details>
           <div class="tools"><select id="pipe-file" aria-label="阶段文件"></select>
             <button type="button" id="pipe-stage">加入变更集</button>
             <button type="button" id="pipe-publish">审阅并发布</button>
@@ -634,7 +643,7 @@
         <pre id="canvas-detail" aria-label="选中节点详情"></pre>
       </section>
       <div id="pipe-nodes"></div>
-      <pre id="pipe-log" role="log" aria-label="真实命令输出" hidden></pre>
+      <pre id="pipe-log" role="log" aria-label="当前执行或起草输出" hidden></pre>
     </section>
     <form>
       <section id="appearance" hidden>

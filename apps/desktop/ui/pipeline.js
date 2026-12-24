@@ -23,6 +23,10 @@ function initializePipeline(bridge, published) {
   const list = document.querySelector('#pipe-list')
   const submit = document.querySelector('#pipe-submit')
   const clear = document.querySelector('#pipe-clear')
+  const drafting = document.querySelector('#pipe-drafting')
+  const draft = document.querySelector('#pipe-draft')
+  const targets = document.querySelector('#pipe-targets')
+  const provider = document.querySelector('#pipe-provider')
   const compose = document.querySelector('#pipe-compose')
   const insert = document.querySelector('#pipe-insert')
   const start = document.querySelector('#pipe-start')
@@ -125,6 +129,8 @@ function initializePipeline(bridge, published) {
     document.querySelector('#pipe-repair').textContent = phase === 'Empty' ? '' :
       (paused ? '修复已暂停，需要新指引' : phase === 'Closed' ? '回归已通过' : '等待修复') +
       ' · 本周期失败 ' + data.repair.failures + ' 轮 · ' + data.repair.failed.join('、')
+    drafting.hidden = !data.drafts?.length || paused || data.ready
+    targets.textContent = (data.drafts ?? []).map(i => data.names[i]).join(' → ')
     picker.replaceChildren()
     for (const [i, name] of data.names.entries()) picker.add(new Option(name + (data.files[i] ? '' : ' · 缺少'), i))
     display(index ?? {Requirements: 1, Design: 2, Implementation: 8, Test: 6}[data.stage])
@@ -324,6 +330,73 @@ function initializePipeline(bridge, published) {
     stop.hidden = true
   }
 
+  /**
+   * 起草只接收完整的候选集合。保留现有技术意见，暂存前再次核对工作树和所有目标。
+   * @returns {Promise<void>} 当前任务结束后释放界面，拒绝、过期和取消均不暂存。
+   */
+  async function draftStage() {
+    const view = session
+    if (!view?.data || view.busy || !view.data.drafts?.length) return
+    if (view.staged.size || view.dirty) {
+      status.textContent = '请先处理编辑内容和待发布变更集，避免覆盖已有工作。'
+      return
+    }
+    const {scope, revision, drafts} = view.data
+    const request = {scope, revision, provider:provider.value}
+    const attempt = {drafting:true}
+    const onStarted = new window.__TAURI__.core.Channel()
+    const onText = new window.__TAURI__.core.Channel()
+    view.attempt = attempt
+    /** 取消编号为零同样有效，旧任务回包不得重新启用取消。 */
+    onStarted.onmessage = function started(id) {
+      if (view !== session || view.attempt !== attempt || attempt.id != null) return
+      attempt.id = id
+      stop.hidden = stop.disabled = false
+      activity.show('阶段起草')
+    }
+    /** 预览仅显示最近片段，最终变更集始终来自 Rust 返回的完整正文。 */
+    onText.onmessage = function preview(text) {
+      if (view !== session || view.attempt !== attempt) return
+      log.textContent = (log.textContent + text).slice(-64000)
+      log.scrollTop = log.scrollHeight
+    }
+    lock(true)
+    log.hidden = false
+    log.textContent = ''
+    activity.show('等待授权')
+    status.textContent = '请逐轮核对实际发送的材料。可在下方查看输出。'
+    try {
+      const result = await bridge('draft_stage',{selection:view.selection,ticket:ticket(),request,onStarted,onText})
+      if (session !== view) return
+      const latest = await bridge('pipeline',{selection:view.selection})
+      if (session !== view) return
+      if (latest.version !== result.version || latest.revision !== revision || latest.scope?.project !== scope.project ||
+          latest.run !== scope.run || latest.template !== scope.template || latest.stage !== view.data.stage) {
+        throw '运行或文件已变化，候选未暂存，请刷新后重新核对。'
+      }
+      const staged = new Map()
+      for (const {index,body,revision:base} of result.changes) {
+        if (!drafts.includes(index) || !latest.editable.includes(index) || latest.names[index] !== view.data.names[index] ||
+            staged.has(index) || base !== revision || !body.trim()) throw '候选与文件范围不符，未暂存。'
+        staged.set(index,body)
+      }
+      view.data = latest
+      view.staged = staged
+      display(staged.keys().next().value ?? view.index)
+      status.textContent = staged.size ? '已暂存 ' + staged.size + ' 份候选，请逐份审阅后发布。' : '起草完成，文件内容没有变化。'
+    } catch (error) {
+      if (session !== view) return
+      status.textContent = (typeof error === 'string' ? error : '阶段起草中断。') + ' 本次未写入文件，请刷新后重试。'
+    } finally {
+      if (session === view) {
+        view.attempt = null
+        activity.clear()
+        lock(false)
+        document.querySelector('#refresh-flow').click()
+      }
+    }
+  }
+
   /** 只发送代码审阅与已完成任务。执行结论、命令退出码和断言均由 Rust 产生。 */
   async function execute() {
     const view = session
@@ -423,7 +496,7 @@ function initializePipeline(bridge, published) {
     stop.disabled = true
     try {
       activity.show('正在取消')
-      await bridge('cancel_pipeline', {id: request.id})
+      await bridge(request.drafting ? 'cancel_codex' : 'cancel_pipeline', {id: request.id})
     } catch {
       if (session?.attempt === request) {
         activity.show('取消失败')
@@ -442,6 +515,7 @@ function initializePipeline(bridge, published) {
   clear.addEventListener('click', removeFiles)
   picker.addEventListener('change', choose)
   field.addEventListener('input', changed)
+  draft.addEventListener('click',draftStage)
   compose.addEventListener('click', prepare)
   insert.addEventListener('click', proposal)
   start.addEventListener('click', execute)
@@ -450,6 +524,10 @@ function initializePipeline(bridge, published) {
   /** 清空跨项目不能复用的文件、任务、诊断与审阅意见。 */
   function select(selection) {
     canvas.reset()
+    targets.textContent = ''
+    drafting.open = false
+    drafting.hidden = true
+    provider.value = 'Codex'
     recovery.hidden = true
     target.replaceChildren()
     summary.textContent = ''

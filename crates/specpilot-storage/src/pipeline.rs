@@ -27,6 +27,10 @@ pub struct Pipeline {
     pub library: specpilot_core::recipe::Library,
     /// 仅预览，不授予启动权限。
     pub route: specpilot_core::recipe::Route,
+    /// 起草操作回传的运行引用，不允许跨项目或跨模板提交。
+    pub scope: specpilot_core::audit::RunRef,
+    /// 本阶段允许自动交接的固定输出编号，空集合沿用逐份编辑。
+    pub drafts: Vec<usize>,
     /// 当前研发版本。
     pub version: i64,
     /// 活动运行号。
@@ -316,6 +320,14 @@ impl ProjectStore {
             files.push(body.to_owned());
         }
         Ok(Pipeline {
+            scope: self.audit.scope(&flow),
+            drafts: specpilot_core::authoring::plan(
+                flow.stage,
+                matches!(source, Source::Single(_)),
+            )
+            .iter()
+            .map(|s| s.index)
+            .collect(),
             recovery,
             route,
             template: flow.recipe.version,

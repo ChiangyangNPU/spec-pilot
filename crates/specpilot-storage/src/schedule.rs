@@ -21,7 +21,7 @@ pub struct Schedule {
 ///
 /// # Errors
 /// 用户或输出通道已取消时拒绝进入下一步。
-fn running(cancel: &AtomicBool) -> Result<(), String> {
+pub(crate) fn running(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Acquire) {
         Err("调度已取消。".into())
     } else {

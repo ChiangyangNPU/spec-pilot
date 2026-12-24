@@ -157,11 +157,18 @@ function installDesktop(config = {}) {
         const preview = config.preview ?? {allowed:false,outcomes:[['Cargo',false]]}
         return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? preview : null,window.layout ?? {revision:0}])
       }
+      case 'draft_stage':
+        window.draftRequest = args.request
+        args.onStarted.onmessage(0)
+        args.onText.onmessage('<b>临时流</b>')
+        if (config.draftStop) return new Promise((_,reject) => {window.codexDone=() => reject('已取消')})
+        window.drafted = true
+        return {version:10,changes:[{index:8,revision:'first',body:'新源码'},{index:5,revision:'first',body:'开发说明'}]}
       case 'pipeline':
         if (args.changes) window.batch = args.changes
         if (args.change) window.change = args.change
         if (config.cargo) return config.cargo
-        return {...config.frozen,version: 4, run: 1, stage: 'Implementation', revision: window.change || window.drift ? 'second' : 'first',
+        return {...config.frozen,version: window.drafted ? 10 : 4, run: 1, stage: 'Implementation', revision: window.change || window.drift || window.drafted && config.draftDrift ? 'second' : 'first',
           names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs'],
           files: ['', '', '', '', '', '', '', '', window.change?.body ?? ''], editable: [5, 7, 8],
           tasks: ['T1'], repair: {phase: 'Empty', failed: []}, behavior: true}
@@ -1371,6 +1378,56 @@ test('provider is pinned to each handoff', async function switchProvider(t) {
   assert.equal(await page.textContent('#agent-draft'),'')
   assert.match(await page.textContent('#agent-key'), /GEMINI_API_KEY/)
   assert.equal(await page.isVisible('#agent-peer'),false)
+})
+
+/** 模拟本机的固定三个目标与运行引用，复用现有发布流程。 */
+async function openDrafting(t, options) {
+  const frozen = {scope:{project:'sample',run:1,template:2},template:2,drafts:[8,5,7]}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),frozen,...options})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.click('#pipe-drafting summary')
+  await page.selectOption('#pipe-provider','Claude')
+  return page
+}
+
+/** 同一组候选必须先暂存和逐份核对，不能把模型流式输出直接写入文件。 */
+test('authoring batches stay unpublished and survive page changes', async function drafting(t) {
+  const page = await openDrafting(t)
+  await page.fill('#pipe-text','人工输入')
+  await page.click('#pipe-draft')
+  assert.match(await page.textContent('#pipe-status'),/避免覆盖/)
+  assert.equal(await page.evaluate(() => window.draftRequest),undefined)
+  await page.click('#pipe-refresh')
+  await page.click('#decision button[value=accept]')
+  await page.click('#pipe-draft')
+  await page.waitForSelector('#pipe-batch')
+  assert.deepEqual(await page.evaluate(() => window.draftRequest),{provider:'Claude',scope:{project:'sample',run:1,template:2},revision:'first'})
+  assert.equal(await page.inputValue('#pipe-text'),'新源码')
+  assert.equal(await page.locator('#pipe-log b').count(),0)
+  assert.equal(await page.locator('#pipe-list [data-index]').count(),2)
+  await page.click('a[href="#center"]')
+  await page.click('a[href="#pipeline"]')
+  await page.click('#pipe-list [data-index="5"]')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#pipe-list [data-index="5"]',{state:'detached'})
+  assert.equal(await page.locator('#pipe-list [data-index]').count(),1)
+  assert.equal(await page.evaluate(() => window.batch),undefined)
+})
+
+/** 绑定零号取消并拦截完成后才发现的工作树变化。 */
+test('authoring cancellation or drift cannot stage partial output', async function cancelAuthoring(t) {
+  for (const draftStop of [true,false]) {
+    const page = await openDrafting(t,{draftStop,draftDrift:!draftStop})
+    await page.click('#pipe-draft')
+    if (draftStop) {
+      await page.click('#pipe-cancel')
+      assert.deepEqual(await page.evaluate(() => window.codex),[0])
+    }
+    await page.waitForFunction(() => document.querySelector('#pipe-status').textContent.includes('本次未写入'))
+    assert.equal(await page.isVisible('#pipe-batch'),false)
+    assert.equal(await page.inputValue('#pipe-text'),'')
+  }
 })
 
 /** 四个出口与编译前图共享撤销、预演和保存。窄屏下长问题不得挤出按钮。 */

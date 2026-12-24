@@ -48,6 +48,7 @@ fn main() {
             codex::check_codex,
             codex::agent_turn,
             codex::agent_schedule,
+            codex::draft_stage,
             codex::cancel_codex,
             probe::run_probe,
             probe::cancel_probe,

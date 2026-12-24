@@ -8,6 +8,7 @@ pub mod blueprints;
 mod changes;
 pub mod collaboration;
 pub mod dashboard;
+pub mod drafts;
 pub mod knowledge;
 pub mod layout;
 pub mod manuscript;

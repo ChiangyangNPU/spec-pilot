@@ -450,6 +450,204 @@ fn stage_reviews_bind_frozen_inputs() {
     assert_eq!(count, 6);
 }
 
+/// 返回与所见运行和正式材料绑定的单次起草请求，不授予写盘权限。
+fn draft_request(
+    p: &specpilot_storage::pipeline::Pipeline,
+) -> specpilot_storage::drafts::DraftRequest {
+    specpilot_storage::drafts::DraftRequest {
+        scope: p.scope.clone(),
+        revision: p.revision.clone(),
+        provider: specpilot_core::node::Provider::Codex,
+    }
+}
+
+/// 使用固定作者回复验证正式文档与内存候选的边界，显式批准本组差异后才发布。
+fn draft_and_publish(root: &Path, store: &mut ProjectStore, bodies: &[String], repair: bool) {
+    let p = store.pipeline(root).unwrap();
+    let mut approvals = Vec::new();
+    // 逐份记录用户看到的精确材料，便于核对前轮到后轮的传递。
+    let authorize = |_: &str, prompt: &str| {
+        approvals.push(prompt.to_owned());
+        Ok(())
+    };
+    let batch = store
+        .draft_stage(
+            root,
+            Ticket {
+                command: format!("draft-{}", p.version),
+                expected: p.version,
+            },
+            draft_request(&p),
+            &AtomicBool::new(false),
+            authorize,
+            |i, _| Ok(bodies[i - 1].clone()),
+        )
+        .unwrap();
+    assert_eq!(approvals.len(), bodies.len());
+    assert_eq!(batch.version, p.version + 2 * bodies.len() as i64);
+    assert_eq!(store.pipeline(root).unwrap().files, p.files);
+    if repair {
+        assert!(approvals[0].contains("FAIL"));
+    }
+    let marker = if p.stage == Stage::Design {
+        "本次架构约束"
+    } else {
+        "本次开发入口"
+    };
+    assert!(approvals[1].contains(marker));
+    assert!(!batch.changes.is_empty());
+    store
+        .publish_set(
+            root,
+            Ticket {
+                command: format!("apply-{}", batch.version),
+                expected: batch.version,
+            },
+            batch.changes,
+        )
+        .unwrap();
+}
+
+/// 从确认需求开始验证设计、编码、失败归因、修复、真实回归和重启后签收副本。
+#[test]
+fn automatic_drafts_follow_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut store = start_project(root, Strategy::Automatic);
+    approve(root, &mut store);
+    let design = store.pipeline(root).unwrap();
+    assert_eq!(design.drafts, [0, 2, 3, 4]);
+    let writes = [
+        format!("{}\n本次架构约束", design.files[0]),
+        format!("{}\n", design.files[2]),
+        format!("{}\n", design.files[3]),
+        format!("{}\n", design.files[4]),
+    ];
+    draft_and_publish(root, &mut store, &writes, false);
+    approve(root, &mut store);
+    let code = store.pipeline(root).unwrap();
+    assert_eq!(code.drafts, [8, 5, 7]);
+    let fixed = format!("{}\n// 本次开发入口\n", code.files[8]);
+    let mut writes = [
+        fixed.replace("{value}", "bad{value}"),
+        format!("{}\n", code.files[5]),
+        format!("{}\n", code.files[7]),
+    ];
+    draft_and_publish(root, &mut store, &writes, false);
+    verify(root, &mut store, false).unwrap();
+    assert_eq!(store.pipeline(root).unwrap().repair.phase, Phase::Ready);
+    writes[0] = fixed.clone();
+    draft_and_publish(root, &mut store, &writes, true);
+    verify(root, &mut store, false).unwrap();
+    approve(root, &mut store);
+    drop(store);
+    let mut store = ProjectStore::open(root, root).unwrap();
+    let timeline = store.workflow(None, None).unwrap();
+    assert!(store.delivery(timeline.version).unwrap().contains(&fixed));
+    assert_eq!(
+        timeline
+            .events
+            .iter()
+            .filter(|e| matches!(
+                e.audit.as_ref().unwrap().actor,
+                specpilot_core::audit::Actor::Agent { .. }
+            ))
+            .count(),
+        10
+    );
+    assert!(timeline
+        .events
+        .iter()
+        .all(|e| !e.detail.contains("本次开发入口")));
+}
+
+/// 逐轮拒绝、取消、回复超限、项目错配、失去上游和外部变更均不得交接半组材料。
+#[test]
+fn draft_interruptions_never_publish() {
+    for scenario in [
+        "deny",
+        "cancel",
+        "oversize",
+        "foreign",
+        "drift",
+        "stale",
+        "duplicate",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut store = prepare(root, Strategy::Automatic);
+        let first = store.pipeline(root).unwrap();
+        if scenario == "stale" {
+            publish(root, 2, &first.files[2], "新设计").unwrap();
+        }
+        let p = store.pipeline(root).unwrap();
+        let mut request = draft_request(&p);
+        if scenario == "foreign" {
+            request.scope.project.push('x');
+        }
+        let ticket = || Ticket {
+            command: "draft".into(),
+            expected: p.version,
+        };
+        let cancel = AtomicBool::new(false);
+        let mut calls = 0;
+        let mut prompts = 0;
+        // 模拟确认窗口打开后正式说明被修改或用户拒绝第二次发送。
+        let authorize = |_: &str, _: &str| {
+            prompts += 1;
+            if scenario == "deny" && prompts == 2 {
+                return Err("拒绝".into());
+            }
+            if scenario == "drift" {
+                publish(root, 5, &p.files[5], "其他窗口").unwrap();
+            }
+            Ok(())
+        };
+        // 取消后的进程尾部回复、超长交接和完整成功的回复必须分别处理。
+        let execute = |_: usize, _: String| {
+            calls += 1;
+            if scenario == "cancel" {
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+            }
+            Ok(if scenario == "oversize" {
+                "x".repeat(8500)
+            } else {
+                "临时候选".into()
+            })
+        };
+        let result = store.draft_stage(root, ticket(), request, &cancel, authorize, execute);
+        if scenario == "duplicate" {
+            assert!(result.is_ok());
+            let latest = store.pipeline(root).unwrap();
+            assert!(store
+                .draft_stage(
+                    root,
+                    Ticket {
+                        expected: latest.version,
+                        ..ticket()
+                    },
+                    draft_request(&latest),
+                    &cancel,
+                    |_, _| panic!(),
+                    |_, _| panic!()
+                )
+                .is_err());
+        } else {
+            assert!(result.is_err());
+        }
+        assert_eq!(
+            calls,
+            match scenario {
+                "deny" | "cancel" | "oversize" => 1,
+                "duplicate" => 3,
+                _ => 0,
+            }
+        );
+        assert_eq!(artifact(root, 8).unwrap(), p.files[8]);
+        assert_eq!(store.head().unwrap().0, p.version + 2 * calls);
+    }
+}
+
 /// 两种非自动策略在编码后等待，进入测试仍必须跑冻结用例才能签收。
 #[test]
 fn manual_boundaries() {
