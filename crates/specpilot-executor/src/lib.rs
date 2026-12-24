@@ -4,6 +4,8 @@
 #![deny(missing_docs)]
 
 pub mod codex;
+pub mod providers;
+pub use specpilot_agent::stream::Provider;
 pub mod rust_runner;
 mod tree;
 pub mod workspace;

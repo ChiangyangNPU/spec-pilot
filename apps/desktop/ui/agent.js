@@ -13,6 +13,15 @@ function initializeAgent(bridge, refresh) {
   const stop = document.querySelector('#agent-cancel')
   const title = document.querySelector('#agent-run')
   const status = document.querySelector('#agent-status')
+  const provider = document.querySelector('#agent-provider')
+  /** 改换服务时丢弃旧输出，保留可手工核对的输入。 */
+  provider.addEventListener('change', function switchProvider() {
+    present(null)
+    output.replaceChildren()
+    output.dataset.completed = 'false'
+    status.textContent = '请核对任务后重新起草。'
+    document.querySelector('#agent-key').textContent = '需要 ' + {Codex:'OPENAI_API_KEY', Claude:'ANTHROPIC_API_KEY', Gemini:'GEMINI_API_KEY'}[provider.value]
+  })
   const role = document.querySelector('#agent-role')
   const peer = document.querySelector('#agent-peer')
   const revise = document.querySelector('#agent-revise')
@@ -45,7 +54,7 @@ function initializeAgent(bridge, refresh) {
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#pipeline').inert = busy
     document.querySelector('#agent-library').inert = busy
-    prompt.disabled = role.disabled = busy
+    prompt.disabled = provider.disabled = role.disabled = busy
     peer.disabled = revise.disabled = busy || current?.flow?.status !== 'Active'
     schedule.disabled = send.disabled = busy || current?.flow?.status !== 'Active'
     stop.hidden = true
@@ -90,7 +99,7 @@ function initializeAgent(bridge, refresh) {
     output.replaceChildren()
     status.textContent = '请在系统窗口核对发送内容。'
     try {
-      const assignment = {role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback, references: task.references}
+      const assignment = {provider: provider.value, role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback, references: task.references}
       if (button === schedule) {
         const group = await bridge('agent_schedule', {selection: current.selection, ticket, assignment, onStarted, onText})
         if (active !== request) return

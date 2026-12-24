@@ -359,6 +359,7 @@ mod tests {
         assert!(store.knowledge(save(1, "过期修改", true)).is_err());
         let hash = view.pinned[0].hash.clone();
         let task = |role| Assignment {
+            provider: Default::default(),
             task: "核对输出".into(),
             candidate: None,
             feedback: None,

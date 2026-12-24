@@ -46,6 +46,9 @@ impl Role {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assignment {
+    /// 原生确认的执行器，旧任务默认为 Codex。
+    #[serde(default, skip_serializing)]
+    pub provider: specpilot_executor::Provider,
     /// 原任务的作者角色。
     pub role: Role,
     /// 人工确认的原始任务。
@@ -77,7 +80,7 @@ impl Assignment {
         } else {
             "起草"
         };
-        let mut label = format!("Codex · {} · {action}", self.role.name());
+        let mut label = format!("{} · {} · {action}", self.provider.name(), self.role.name());
         for entry in &self.knowledge {
             label.push_str(&format!(
                 " · 项目知识 #{} v{} {}",
@@ -136,6 +139,9 @@ impl Assignment {
             digest(candidate),
             digest(feedback)
         );
+        if self.provider != specpilot_executor::Provider::Codex {
+            material.push_str(self.provider.name());
+        }
         // 空引用的旧交接继续兼容。每条引用摘要包括条目号和版本，顺序也参与比较。
         for entry in &self.knowledge {
             material.push_str(&entry.hash)
@@ -187,6 +193,7 @@ mod tests {
         let mut flow = Flow::transition(None, 1, Control::Create(Strategy::Automatic)).unwrap();
         let empty = flow.clone();
         let mut a = Assignment {
+            provider: Default::default(),
             role: Role::Developer,
             task: "实现入口".into(),
             candidate: None,
@@ -201,6 +208,9 @@ mod tests {
         assert!(a.validate(&flow).is_err());
         a.candidate = Some("初稿".into());
         assert!(a.validate(&empty).is_err());
+        a.provider = specpilot_executor::Provider::Claude;
+        assert!(a.validate(&flow).is_err());
+        a.provider = Default::default();
         a.role = Role::Architect;
         assert!(a.validate(&flow).is_err());
         a.role = Role::Developer;

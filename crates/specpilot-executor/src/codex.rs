@@ -186,7 +186,7 @@ impl Installation {
 }
 
 /// 分行读取，单帧 256 KiB，总量 2 MiB，队列只保留四帧，避免无界分配。
-fn read_frames(reader: impl Read, tx: mpsc::SyncSender<io::Result<Vec<u8>>>) {
+pub(crate) fn read_frames(reader: impl Read, tx: mpsc::SyncSender<io::Result<Vec<u8>>>) {
     let mut input = BufReader::new(reader.take(2 * 1024 * 1024));
     loop {
         let mut line = Vec::new();

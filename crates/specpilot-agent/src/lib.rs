@@ -179,3 +179,4 @@ impl Adapter for Mock {
         checked(self.end, success)
     }
 }
+pub mod stream;

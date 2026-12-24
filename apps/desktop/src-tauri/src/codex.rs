@@ -1,6 +1,10 @@
 //! 分别处理连接检查、固定模型验证与单轮用户输入。原生对话框逐次核对运行位置和发送权限。
 use crate::probe::ProbeState;
-use specpilot_executor::codex::{CodexReport, Installation, PROMPT};
+use specpilot_executor::{
+    codex::{CodexReport, PROMPT},
+    providers::Installation,
+    Provider,
+};
 use tauri::{ipc::Channel, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -16,18 +20,19 @@ pub(crate) struct CodexState(ProbeState);
 pub(crate) async fn check_codex(
     window: WebviewWindow,
     state: State<'_, CodexState>,
+    provider: Provider,
     model: bool,
     on_started: Channel<u32>,
 ) -> Result<CodexReport, String> {
     let run = state.0.begin()?;
     tauri::async_runtime::spawn_blocking(move ||{
-        let cli=Installation::locate().ok_or("未发现 Codex 原生程序，请检查安装位置。")?;
-        let scope=if model{format!("将使用 OPENAI_API_KEY 连接 OpenAI，可能产生费用。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」")}else{"只检查临时会话，不传凭证，不发模型请求。".to_string()};
-        let notice=format!("{}\n\n{scope}\n不会提供项目目录。临时工作区无法保证系统级隔离，请仅运行可信程序。",cli.path().display());
-        if !window.dialog().message(notice).parent(&window).title("允许本次 Codex 检查？").buttons(MessageDialogButtons::OkCancel).blocking_show(){return Err("已放弃本次检查。".into())}
+        let cli=Installation::find(provider)?;
+        let scope=if model{format!("将使用 {} 连接 {} 的模型服务，可能产生费用。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」",provider.key(),provider.name())}else{"只检查本机版本或建立临时会话，不传凭证，不发模型请求。".to_string()};
+        let notice=format!("{}\n\n{scope}\n不会提供项目目录。临时工作区无法保证系统级隔离，请仅运行可信程序。",cli.description());
+        if !window.dialog().message(notice).parent(&window).title("允许本次 Agent 检查？").buttons(MessageDialogButtons::OkCancel).blocking_show(){return Err("已放弃本次检查。".into())}
         on_started.send(run.id).map_err(|_|"窗口已关闭。")?;
         cli.check(u64::from(run.id)+1,model,&run.cancelled).map_err(String::from)
-    }).await.map_err(|_|"Codex 检查意外中断。".to_string())?
+    }).await.map_err(|_|"Agent 检查意外中断。".to_string())?
 }
 
 /// 仅允许取消当前编号，不接受 PID。
@@ -66,7 +71,9 @@ pub(crate) async fn agent_turn(
     use tauri::Manager;
     let run = state.0.begin()?;
     let app = window.app_handle().clone();
-    let cli = Installation::locate().ok_or("未发现 Codex 原生程序。")?;
+    let provider = assignment.provider;
+    let cli = Installation::find(provider)?;
+    let key = provider.key();
     crate::project::with_project(app, selection, move |_, store| {
         // 解析、确认、派发共用项目锁，避免用户审阅期间有另一个窗口停用所选条目。
         let mut assignment = assignment;
@@ -74,10 +81,10 @@ pub(crate) async fn agent_turn(
         let prompt = assignment.prompt()?;
         let label = assignment.label();
         let notice = format!(
-            "{}\n\n{label}\n将以 OPENAI_API_KEY 连接 OpenAI，可能产生费用。\
+            "{}\n\n{label}\n将以 {key} 连接所选模型服务，可能产生费用。\
              只提交下方文本和 CLI 必需上下文，不附加其他项目文件。\
              禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",
-            cli.path().display()
+            cli.description()
         );
         let allowed = window
             .dialog()
@@ -100,7 +107,12 @@ pub(crate) async fn agent_turn(
                     on_text.send(text.to_owned()).is_ok()
                 })
                 .map_err(String::from)?;
-            let summary = format!("Codex {} · {:?}", result.version, result.status);
+            let summary = format!(
+                "{} {} · {:?}",
+                provider.name(),
+                result.version,
+                result.status
+            );
             if result.completed() {
                 assignment.settle(flow, &body)?;
             }
@@ -131,7 +143,9 @@ pub(crate) async fn agent_schedule(
 ) -> Result<specpilot_storage::schedule::Schedule, String> {
     use tauri::Manager;
     let run = state.0.begin()?;
-    let cli = Installation::locate().ok_or("未发现 Codex 原生程序。")?;
+    let provider = assignment.provider;
+    let cli = Installation::find(provider)?;
+    let key = provider.key();
     let app = window.app_handle().clone();
     crate::project::with_project(app, selection, move |_, store| {
         on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
@@ -141,10 +155,10 @@ pub(crate) async fn agent_schedule(
                 .send(format!("\n—— {label} ——\n"))
                 .map_err(|_| "输出通道已关闭。")?;
             let notice = format!(
-                "{}\n{label}\n本轮将使用 OPENAI_API_KEY 连接 OpenAI，可能产生费用。\
+                "{}\n{label}\n本轮将使用 {key} 连接所选模型服务，可能产生费用。\
                  只发送以下材料和 CLI 必要上下文。禁止工具，临时目录不保证系统级隔离。\
                  取消将停止后续任务。\n\n{prompt}",
-                cli.path().display()
+                cli.description()
             );
             if window
                 .dialog()

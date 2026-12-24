@@ -194,14 +194,14 @@
     <section id="agent" class="workspace" hidden>
       <p id="agent-run">请在运行中心创建或恢复运行。</p>
       <div class="panel">
-        <div class="tools"><h2>Codex · 角色协作</h2>
+        <div class="tools"><h2>角色协作</h2><label for="agent-provider">执行器</label><select id="agent-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
           <label for="agent-role">作者角色</label>
           <select id="agent-role">
             <option value="General">通用助手</option><option value="Analyst">需求分析师</option>
             <option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option>
           </select>
         </div>
-        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。需要 OPENAI_API_KEY，逐次授权，可能产生费用。</p>
+        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。<span id="agent-key">需要 OPENAI_API_KEY</span>，逐次授权，可能产生费用。</p>
         <details id="agent-library">
           <summary>引用项目知识 · 默认不附加</summary>
           <p id="agent-library-status">创建运行后可选择已固定的知识。</p>
@@ -375,8 +375,8 @@
         <ul id="environment-list" class="checks" hidden></ul>
         <p class="about-foot">结果仅在当前窗口显示。工具的登录状态和沙箱隔离能力需另行验证。</p>
         <div id="codex-check" hidden>
-          <h2>Codex CLI</h2>
-          <p>检查连接仅创建临时只读会话。模型验证会向 OpenAI 发送固定测试消息，可能产生费用。</p>
+          <h2>Agent CLI</h2><label for="check-provider">检查执行器</label> <select id="check-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+          <p>检查连接只核对版本或临时会话。模型验证会向所选服务 发送固定测试消息，可能产生费用。</p>
           <div class="row"><button data-model="no" type="button">检查连接</button>
             <button data-model="yes" type="button">验证模型回复</button>
             <button id="stop-codex" type="button" hidden>取消</button></div>

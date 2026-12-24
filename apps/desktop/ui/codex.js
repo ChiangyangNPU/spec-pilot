@@ -1,5 +1,5 @@
 /**
- * Codex 的单次检查。使用独立业务命令，不从表单读取路径、密钥或任意提示词。
+ * 所选执行器的单次检查。使用独立业务命令，不从表单读取路径、密钥或任意提示词。
  * @param {Function|undefined} invoke 桌面命令桥。
  */
 function initializeCodex(invoke) {
@@ -8,6 +8,9 @@ function initializeCodex(invoke) {
   const status = panel.querySelector('[role=status]')
   const stop = panel.querySelector('#stop-codex')
   const buttons = panel.querySelectorAll('[data-model]')
+  const provider = panel.querySelector('#check-provider')
+  /** 防止旧版本信息被误认为新选项的结果。 */
+  provider.addEventListener('change', function resetCheck() { status.textContent = '请重新检查所选执行器。' })
   let current = null
 
   /**
@@ -19,6 +22,7 @@ function initializeCodex(invoke) {
     if (current) return
     const model = event.currentTarget.dataset.model === 'yes'
     const request = {id: null}
+    provider.disabled = true
     current = request
     for (const button of buttons) button.disabled = true
     status.textContent = '请在系统对话框中核对程序和权限。'
@@ -29,15 +33,16 @@ function initializeCodex(invoke) {
         if (current !== request || request.id !== null) return
         request.id = id
         stop.hidden = stop.disabled = false
-        status.textContent = model ? '等待固定消息的回复…' : '正在建立只读会话…'
+        status.textContent = model ? '等待固定消息的回复…' : '正在检查本机程序…'
       }
-      const result = await invoke('check_codex', {model, onStarted})
-      const verdict = model ? (result.output ? '固定回复已核对' : '回复与预期不符') : '临时只读会话已建立'
-      status.textContent = result.status === 'Completed' ? 'Codex ' + result.version + ' · ' + verdict
+      const result = await invoke('check_codex', {provider: provider.value, model, onStarted})
+      const verdict = model ? (result.output ? '固定回复已核对' : '回复与预期不符') : '本机检查通过'
+      status.textContent = result.status === 'Completed' ? provider.selectedOptions[0].textContent + ' ' + result.version + ' · ' + verdict
         : result.status === 'Cancelled' ? '已取消' : '未完成检查，请核对权限或服务状态。'
     } catch (error) {
-      status.textContent = typeof error === 'string' ? error : 'Codex 检查中断。'
+      status.textContent = typeof error === 'string' ? error : '执行器检查中断。'
     } finally {
+      provider.disabled = false
       current = null
       stop.hidden = true
       for (const button of buttons) button.disabled = false

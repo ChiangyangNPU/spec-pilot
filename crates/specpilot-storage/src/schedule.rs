@@ -129,6 +129,7 @@ mod tests {
                 )
                 .unwrap();
             let job = || Assignment {
+                provider: Default::default(),
                 role: Role::Developer,
                 task: "核对输入".into(),
                 candidate: None,
@@ -200,6 +201,7 @@ mod tests {
             )
             .unwrap();
         let job = Assignment {
+            provider: Default::default(),
             role: Role::Tester,
             task: "计划".into(),
             candidate: None,
