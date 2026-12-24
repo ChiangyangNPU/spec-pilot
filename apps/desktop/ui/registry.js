@@ -115,7 +115,7 @@ function initializeNodeLibrary(field,current) {
     field('description').textContent = field('contract').textContent = ''
     if (!nodeIndex.size) {
       field('status').textContent = '内置节点目录不可用，已停用模板编辑。请重启或检查安装包。'
-      for (const control of field().querySelectorAll('button,select,input,textarea')) control.disabled = true
+      for (const control of field().querySelectorAll('button:not([data-page]),select,input,textarea')) control.disabled = true
     }
   }
 

@@ -120,7 +120,7 @@ function initializeProfiles(bridge,applyNode) {
         status.textContent = '请先在运行中心的流程编辑器中选中一个普通 Agent 节点。自定义实例使用定义中的角色。'
         return
       }
-      location.hash = 'center'
+      location.hash = 'designer'
       document.getElementById('recipe-agent').scrollIntoView({block:'center'})
       return
     }

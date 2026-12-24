@@ -40,6 +40,7 @@ function initializeNavigator(links, locked) {
   const input = document.querySelector('#quick-query')
   const list = document.querySelector('#quick-options')
   const aliases = {
+    team:'团队 协作 自托管 成员 评审 team',designer:'流程模板 模板中心 编辑流程 编排 template recipe',
     home:'首页 项目 home project',center:'运行 历史 run center',editor:'需求 文档 srs edit',
     review:'审批 验收 review',agent:'模型 协作 codex claude gemini',pipeline:'研发 测试 编译 pipeline build',
     trace:'追踪 交付 trace',knowledge:'知识 文档导入 分类 全文搜索 knowledge',project:'预检 文件 project',
@@ -49,12 +50,10 @@ function initializeNavigator(links, locked) {
   const panels = [
     {page:'center',title:'运行历史回放',keywords:'运行回放 历史回放 时间线 replay history',panel:'flow-history'},
     {page:'center',title:'节点执行日志',keywords:'节点日志 日志 log 节点 退出码',panel:'logs'},
-    {page:'center',title:'流水线编辑器',keywords:'流程模板 模板中心 编辑流程 编排 template recipe',panel:'recipe'},
     {page:'agent',title:'Agent 角色中心',keywords:'角色模板 执行器 配置 提示词 profile',panel:'profiles'},
     {page:'agent',title:'会话历史与上下文',keywords:'会话管理 会话整理 Agent 归档 保存 session',panel:'sessions'},
     {page:'home',title:'研发仪表盘',keywords:'项目进度 运行统计 缺陷趋势 待审批 耗时 dashboard',panel:'dashboard'},
     {page:'home',title:'待办中心',keywords:'我的任务 待我评审 inbox todo',panel:'inbox'},
-    {page:'home',title:'团队空间',keywords:'协作 自托管 team',panel:'team-panel'},
     {page:'home',title:'Git 工作区',keywords:'分支 提交 git',panel:'git-panel'},
     {page:'home',title:'最近项目',keywords:'recent',panel:'recents'}
   ]

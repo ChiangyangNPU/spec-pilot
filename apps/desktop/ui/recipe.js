@@ -302,18 +302,36 @@ function initializeRecipe(bridge) {
   for (const key of ['add','remove','use']) field(key).addEventListener('click',change)
   for (const key of ['when','needs','version','parallel']) field(key).addEventListener('change',change)
   for (const key of ['save','preview','reload']) field(key).addEventListener('click',request)
-  /** 按需读取，避免和项目首页的自动查询争用项目锁。 */
-  panel.addEventListener('toggle', function open() { if (panel.open && !view?.graph) request() })
+  /** 只在进入独立页面且当前项目尚无图时读取，返回时保留草稿、撤销栈和布局。 */
+  function enter() {
+    if (location.hash === '#designer' && view && !view.graph) request()
+  }
+  window.addEventListener('hashchange',enter)
+
+  /** 专注模式只折叠阶段设置和使用说明，不卸载控件、不改变草稿与项目布局。 */
+  function focusCanvas(focused) {
+    panel.classList.toggle('canvas-focus',focused)
+    const button = field('focus')
+    button.setAttribute('aria-pressed',String(focused))
+    button.textContent = focused ? '显示阶段设置' : '专注画布'
+  }
+
+  /** 当前窗口按需切换编辑密度，选择另一项目时复位。 */
+  field('focus').addEventListener('click',function toggleFocus() {
+    focusCanvas(!panel.classList.contains('canvas-focus'))
+  })
 
   /** 清除旧图和输入，不为未选择项目开放模板操作。 */
   function select(selection) {
     diagnostics.clear()
     view = selection == null ? null : {selection}
     selected = 'Design'
+    focusCanvas(false)
     renderStages()
     board.reset()
     panel.hidden = !view
-    panel.inert = panel.open = false
+    document.querySelector('#designer-empty').hidden = !!view
+    panel.inert = false
     catalog.reset(false)
     field('title').value = ''
     field('edit').hidden = true
@@ -323,6 +341,7 @@ function initializeRecipe(bridge) {
     status.textContent = ''
     library.reset()
     custom.reset()
+    enter()
   }
   /** 将角色配置作为一次可撤销编辑写入选中的 Agent，保留材料策略和依赖。 */
   function applyProfile(profile,selection) {
@@ -332,7 +351,6 @@ function initializeRecipe(bridge) {
     board.record()
     Object.assign(step.agent,{role:profile.role,provider:profile.provider,task:profile.prompt})
     view.dirty = true
-    panel.open = true
     draw()
     status.textContent = '已套用角色“'+profile.name+'” · 核对任务后保存模板'
     return true

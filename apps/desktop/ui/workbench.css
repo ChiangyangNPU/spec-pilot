@@ -353,3 +353,102 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #debug-inspector select { max-width:100% }
 #debug-status, #debug-points label { overflow-wrap:anywhere; min-width:0 }
 #debug-options { margin-block: 12px }
+/* 工作台侧栏按任务分组。窄窗口保留短标签和纵向导航滚动，不挤压主内容。 */
+@media (min-width:621px) {
+  aside { padding-block: 21px 14px; }
+  aside nav .caption { margin: 18px 10px 6px; font-size: 11px; letter-spacing: .09em; }
+  aside nav a { font-size: 13px; padding: 7px 11px; gap: 10px; margin-bottom: 2px; }
+  #context { margin-block: 12px; font-size: 13px; }
+  main:has(.workspace:not([hidden])) { padding: 26px clamp(22px,3.2vw,55px) 48px; }
+}
+main:has(.workspace:not([hidden])) header { margin-bottom: 20px; }
+main:has(.workspace:not([hidden])) h1 { font-size: 23px; letter-spacing: -.02em; }
+.space-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.space-heading .jump { margin:0; }
+.space-heading > :first-child { min-width:0; }
+#center-panel > .space-heading { margin-bottom:16px; }
+.page-empty { background:var(--nav); padding:32px; }
+#home .hero { border-radius: 14px; padding: clamp(20px,2.4vw,32px); }
+#home .hero h2 { margin: 5px 0; }
+#home.has-project .hero { border-bottom-left-radius:0; border-bottom-right-radius:0; border-bottom:0; }
+#home.has-project .hero svg { width:25%; right:4%; }
+#home.has-project .hero h2 { font-size:23px; }
+#home.has-project #home-open { background:var(--bg); color:var(--text); border-color:var(--line); font-weight:500; }
+#home.has-project #home-open:hover { color:var(--accent); border-color:var(--accent); }
+#home.has-project .home-run { border:1px solid var(--line); border-radius:0 0 14px 14px; padding:var(--space) clamp(20px,2.4vw,32px); }
+.home-run .route { margin-block:16px 0; }
+#home-flow { color:var(--text); }
+#home-current h2 { font-size:12px; color:var(--muted); font-weight:500; }
+.launchers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:18px 0; }
+.launchers button { padding:14px; gap:12px; text-align:left; font-size:14px; font-weight:600; border-radius:12px; }
+.launchers button:hover { border-color:var(--accent); background:var(--nav); }
+.launchers svg { width:34px; height:34px; flex-shrink:0; background:var(--soft); border-radius:9px; padding:7px; color:var(--accent); }
+.launchers span { overflow:hidden; }
+.launchers small { font-size:12px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-weight:400; margin:0; }
+#home.has-project > details { margin-top:10px; padding-block:14px; }
+#home.has-project > details > summary { color:var(--text); font-size:14px; }
+#home.has-project > details > summary::marker { color:var(--muted); }
+#home.has-project > details[open] > summary { color:var(--accent); margin-bottom:12px; }
+#team-access { background:var(--nav); }
+#team-access .tools { margin-top:14px; }
+#team-access .jump { margin:0; }
+#team-access button:not(.jump) { background:var(--bg); }
+#team-access #team-connect { background:var(--accent); color:var(--bg); font-weight:600; }
+#team-bookmarks:not([hidden]) { border-top:1px solid var(--line); padding-top:14px; margin-top:14px; }
+#team-panel .privacy-note { margin-block:16px; }
+#team-source { margin-bottom:12px; }
+#team-view > h3 { font-size:18px; }
+#team-discussion:not([hidden]) { border-block:1px solid var(--line); margin:18px 0; padding:12px 0; }
+@media (max-width:900px) {
+  .launchers { gap:7px; }
+  .launchers button { padding:10px; gap:6px; font-size:13px; }
+  .launchers svg { width:25px; height:25px; padding:4px; }
+}
+@media (max-width:720px) {
+  .launchers button { flex-direction:column; align-items:flex-start; }
+  .launchers span { max-width:100%; }
+  #home.has-project .hero h2, #home.has-project .hero p { max-width:100%; }
+}
+
+/* 运行模板与执行视图分开。节点草稿、工具栏和画布复用原控制器，断点按实际执行路径生成。 */
+main:has(#designer:not([hidden])) > * { max-width:1480px; }
+#designer .space-heading { margin-bottom:14px; }
+#recipe .recipe-bar { padding-block:4px; }
+#recipe .recipe-bar > label { max-width:100%; }
+#recipe .recipe-bar > button { white-space:nowrap; }
+#recipe .recipe-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-left:auto; }
+#recipe-edit .badge { margin:0; }
+#recipe-remove { margin-left:auto; }
+#recipe-phases { padding:16px 0 20px; border-top:1px solid var(--line); }
+#recipe-phases > h3 { margin:0 0 10px; }
+.design-grid { display:grid; align-items:start; gap:16px; grid-template-columns:minmax(0,1fr); }
+.design-grid > * { min-width:0; }
+.design-grid #recipe-library { background:var(--nav); }
+.design-grid :is(input,textarea,select,button,label) { max-width:100%; }
+.design-grid .tools > * { min-width:0; }
+.design-board #recipe-tools > .tools { margin-top:0; gap:6px; }
+.design-board #recipe-tools > .tools button { padding:6px 9px; }
+.design-board #recipe-map { min-height:200px; border:1px solid var(--line); }
+#recipe-edit > .tools:first-child { padding-bottom:12px; border-bottom:1px solid var(--line); }
+#recipe-library details { overflow-wrap:anywhere; }
+@media (min-width:1140px) {
+  .design-grid { grid-template-columns:clamp(230px,20vw,286px) minmax(0,1fr); gap:20px; }
+  #recipe-library > .tools :is(select,input,button) { width:100%; justify-content:center; }
+  #recipe-library:has(#custom[open]) { grid-column:1/-1; }
+  .design-grid:has(#custom[open]) .design-board { grid-column:1/-1; }
+  #recipe-library:has(#custom[open]) > .tools :is(select,input,button) { width:auto; }
+}
+/* 专注画布保留预演、诊断和保存，退出时沿用未保存的阶段输入。 */
+#recipe.canvas-focus > :is(#recipe-phases,small), #recipe.canvas-focus > .space-heading > p { display:none; }
+#recipe.canvas-focus > .space-heading { justify-content:flex-end; }
+#recipe-focus[aria-pressed="true"] { color:var(--accent); background:var(--soft); border-color:var(--accent); }
+#recipe.canvas-focus #recipe-map { min-height:34vh; max-height:64vh; }
+#recipe .space-heading .tools { margin:0; }
+.design-board > h3 { margin:0 0 12px; }
+#recipe:not(:has(#recipe-tools:not([hidden]))) .design-board > h3 { display:none; }
+#team-mode { margin:0; }
+#home .hero small { cursor:default; }
+@media (min-width:621px) and (max-height:880px) {
+  aside nav a { padding-block: 5px; }
+  aside nav .caption { margin-top:13px; }
+}

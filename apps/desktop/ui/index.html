@@ -57,16 +57,19 @@
       <div aria-live="polite"><button type="button" id="activity" data-page="" hidden></button></div>
     </div>
     <nav aria-label="工作台">
-      <div class="caption">项目</div>
+      <div class="caption">工作台</div>
       <a href="#home"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3Z"/></svg>项目首页</a>
       <a href="#center"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z M10 8l6 4-6 4z"/></svg>运行中心</a>
+      <a href="#team"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-2a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v2M16 4a4 4 0 0 1 0 8m2 2q4 1 4 6"/></svg>团队空间</a>
+      <a href="#knowledge"><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 3 5v14q5-2 9 1 4-3 9-1V5q-4-2-9 1v14"/></svg>项目知识</a>
+      <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
+      <div class="caption">研发</div>
       <a href="#editor"><svg viewBox="0 0 24 24"><path d="M4 19v-4L17 2l5 5L9 20H4z M14 5l5 5 M13 21h8"/></svg>需求编辑</a>
       <a href="#review"><svg viewBox="0 0 24 24"><path d="M8 4h-4v17h16V4h-4 M8 2h8v5H8z M8 14l3 3 5-6"/></svg>阶段审批</a>
       <a href="#agent"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4"/></svg>Agent 输出</a>
+      <a href="#designer"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/><path d="M6 9v9h8m-1-12h8m-4-4v8"/></svg>流水线编辑器</a>
       <a href="#pipeline"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3z M14 13h7v6h-7z M10 8h7v5 M6 11v5h8"/></svg>研发流水线</a>
       <a href="#trace"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/></svg>追踪矩阵</a>
-      <a href="#knowledge"><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 3 5v14q5-2 9 1 4-3 9-1V5q-4-2-9 1v14"/></svg>项目知识</a>
-      <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
       <a href="#reading"><svg viewBox="0 0 24 24"><path d="M3 6V4h13v2M9.5 4v16m-3 0h6m2-8v-1h7v1M18 11v9m-2 0h4"/></svg>阅读与布局</a>
@@ -87,7 +90,7 @@
     <section id="home" class="workspace">
       <div class="hero">
         <small>本机工作区</small>
-        <h2 id="home-name"></h2>
+        <h2 id="home-name">打开你的研发项目</h2>
         <p id="home-path"></p>
         <div id="home-actions" class="tools">
           <button type="button" class="primary" id="home-continue" data-page="center" hidden></button>
@@ -101,6 +104,18 @@
         </svg>
       </div>
       <p id="home-status" role="status"></p>
+      <div class="home-run">
+        <div id="home-current" class="space-heading" hidden>
+          <div><h2>当前运行</h2><p id="home-flow"></p><p id="home-next"></p></div>
+          <button type="button" class="jump" data-page="center">进入运行中心 →</button>
+        </div>
+        <ol class="route" aria-label="研发阶段"><li><b>01</b>需求</li><li><b>02</b>设计</li><li><b>03</b>编码</li><li><b>04</b>测试</li></ol>
+      </div>
+      <div class="launchers" id="home-links" hidden>
+        <button data-page="editor"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z M8 11h8m-8 4h6M14 3v5h5"/></svg><span>需求编辑<small>撰写与发布</small></span></button>
+        <button data-page="designer"><svg viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6 9v9h8"/></svg><span>流程编排<small>模板与节点</small></span></button>
+        <button data-page="team"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8m2 2q4 1 4 6"/></svg><span>团队空间<small id="home-team">个人离线</small></span></button>
+      </div>
       <details class="panel" id="inbox" hidden>
         <summary>待办中心 · 本机与团队</summary>
         <div class="tools">
@@ -117,7 +132,7 @@
           <div>
             <h3>团队评审</h3>
             <p id="inbox-team"></p>
-            <button id="inbox-discuss" class="jump" data-page="home" data-panel="team-panel" hidden>前往团队空间 →</button>
+            <button id="inbox-discuss" class="jump" data-page="team" hidden>前往团队空间 →</button>
             <button id="inbox-edit" class="jump" data-page="editor" hidden>修改需求 →</button>
           </div>
         </div>
@@ -160,19 +175,64 @@
         <div id="recent-list"></div><p id="recent-status" role="status"></p>
         <button id="recent-refresh">刷新列表</button>
       </details>
-      <details class="panel" id="team-panel" hidden>
-        <summary>团队空间 · <span id="team-mode">个人离线</span></summary>
-        <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，可选择分享正式需求摘要和完整提交号。评论明文对全空间可见。草稿和源码留在本机。</p>
-        <div class="tools">
-          <button id="team-list">本项目书签</button>
-          <button type="button" id="team-connect">选择连接文件</button>
-          <button type="button" id="team-refresh" hidden>重新核对</button>
-          <button type="button" id="team-leave" hidden>断开连接</button>
-          <button class="jump" data-page="editor">查看本机需求 →</button>
+      <details class="panel" id="git-panel" hidden>
+        <summary>Git 工作区 · 分支、变更与提交</summary>
+        <div class="tools"><button id="git-refresh">检查工作区</button><b id="git-head"></b></div>
+        <p id="git-status" role="status">仅操作可信仓库。检查与每次修改均需在原生窗口确认。</p>
+        <div id="git-body" hidden>
+          <div class="tools"><select id="git-branches" aria-label="本地分支"></select><button id="git-switch">切换分支</button></div>
+          <div class="tools"><input id="git-name" aria-label="新分支名" placeholder="新分支名，例如 feature/login" maxlength="64"><button id="git-create">新建并切换</button><button id="git-tree">创建独立工作树</button></div>
+          <details><summary>工作树列表</summary><pre id="git-trees"></pre></details>
+          <h3>文件状态</h3><p>每次只暂存一项。未跟踪文件仅列路径，暂存后请核对完整差异。</p>
+          <div id="git-files"></div>
+          <h3>未暂存差异</h3><pre id="git-unstaged"></pre>
+          <h3>待提交差异</h3><pre id="git-staged"></pre>
+          <label><input id="git-reviewed" type="checkbox"> 已审阅全部暂存内容</label>
+          <div class="tools"><input id="git-message" aria-label="提交说明" placeholder="单行提交说明" maxlength="300"><button id="git-commit" class="primary" disabled>本地提交</button></div>
         </div>
-        <div id="team-bookmarks" hidden></div>
+      </details>
+      <div class="columns">
+        <div id="home-welcome" class="panel">
+          <h2>首次运行</h2>
+          <ol class="intro">
+            <li>打开项目，在运行中心创建研发运行。</li>
+            <li>发布需求，核对设计和用例后冻结版本。</li>
+            <li>运行 Rust CLI 模板，查看真实测试结果并验收。</li>
+          </ol>
+          <p>已有其他类型的项目也可以预检和编辑需求。</p>
+        </div>
+        <div id="home-summary" class="panel" hidden>
+          <div class="tools"><h2>阶段文档</h2><span id="home-total" class="badge"></span></div>
+          <p id="home-action"></p>
+          <ul class="checks" id="home-files"></ul>
+          <p id="home-meta"></p>
+          <button type="button" class="jump" data-page="project">查看项目预检 →</button>
+        </div>
+        <div>
+          <div class="panel"><h2>开发环境</h2><p>检查 Git、构建工具和 Agent CLI 的可用性。</p><button type="button" class="jump" data-page="environment">检查环境 →</button></div>
+          <div class="panel"><h2>运行策略</h2><p>选择阶段间的推进方式。需求确认与最终验收始终由你决定。</p><button type="button" class="jump" data-page="strategy">设置默认策略 →</button></div>
+        </div>
+      </div>
+    </section>
+    <section id="team" class="workspace" hidden>
+      <div class="panel page-empty" id="team-empty"><h2>尚未打开项目</h2><p>选择本机项目后即可查看书签或连接团队空间。</p><button class="jump" data-page="home">前往项目首页 →</button></div>
+      <div id="team-panel" hidden>
+        <div class="space-heading"><span class="badge" id="team-mode">个人离线</span><button class="jump" data-page="home" data-panel="inbox">查看本机待办 →</button></div>
+        <div id="team-access" class="panel">
+          <h2>连接自托管项目</h2>
+          <p>按项目选择管理员签发的 .spteam 文件，切换或关闭项目后断开。可收藏空间，重连仍需凭证。</p>
+          <div class="tools">
+            <button type="button" id="team-connect">选择连接文件</button>
+            <button id="team-list">本项目书签</button>
+            <button type="button" id="team-refresh" hidden>重新核对</button>
+            <button type="button" id="team-leave" hidden>断开连接</button>
+            <button class="jump" data-page="editor">查看本机需求 →</button>
+          </div>
+          <div id="team-bookmarks" hidden></div>
+        </div>
         <p role="status" id="team-status"></p>
-        <div id="team-view" hidden>
+        <p class="privacy-note">通过 Git 等渠道交换原文。可分享正式需求摘要和提交号，评论以明文对全空间可见。草稿和源码留在本机。</p>
+        <div id="team-view" class="panel" hidden>
           <h3 id="team-name"></h3>
           <small id="team-source"></small>
           <div class="tools"><button id="team-save">收藏或更新书签</button></div>
@@ -213,53 +273,18 @@
           </div>
           <details><summary>最近 20 条空间记录</summary><ol id="team-history"></ol></details>
         </div>
-      </details>
-      <details class="panel" id="git-panel" hidden>
-        <summary>Git 工作区 · 分支、变更与提交</summary>
-        <div class="tools"><button id="git-refresh">检查工作区</button><b id="git-head"></b></div>
-        <p id="git-status" role="status">仅操作可信仓库。检查与每次修改均需在原生窗口确认。</p>
-        <div id="git-body" hidden>
-          <div class="tools"><select id="git-branches" aria-label="本地分支"></select><button id="git-switch">切换分支</button></div>
-          <div class="tools"><input id="git-name" aria-label="新分支名" placeholder="新分支名，例如 feature/login" maxlength="64"><button id="git-create">新建并切换</button><button id="git-tree">创建独立工作树</button></div>
-          <details><summary>工作树列表</summary><pre id="git-trees"></pre></details>
-          <h3>文件状态</h3><p>每次只暂存一项。未跟踪文件仅列路径，暂存后请核对完整差异。</p>
-          <div id="git-files"></div>
-          <h3>未暂存差异</h3><pre id="git-unstaged"></pre>
-          <h3>待提交差异</h3><pre id="git-staged"></pre>
-          <label><input id="git-reviewed" type="checkbox"> 已审阅全部暂存内容</label>
-          <div class="tools"><input id="git-message" aria-label="提交说明" placeholder="单行提交说明" maxlength="300"><button id="git-commit" class="primary" disabled>本地提交</button></div>
-        </div>
-      </details>
-      <ol class="route" aria-label="研发阶段"><li><b>01</b>需求</li><li><b>02</b>设计</li><li><b>03</b>编码</li><li><b>04</b>测试</li></ol>
-      <div class="columns">
-        <div id="home-welcome" class="panel">
-          <h2>首次运行</h2>
-          <ol class="intro">
-            <li>打开项目，在运行中心创建研发运行。</li>
-            <li>发布需求，核对设计和用例后冻结版本。</li>
-            <li>运行 Rust CLI 模板，查看真实测试结果并验收。</li>
-          </ol>
-          <p>已有其他类型的项目也可以预检和编辑需求。</p>
-        </div>
-        <div id="home-summary" class="panel" hidden>
-          <div class="tools"><h2>阶段文档</h2><span id="home-total" class="badge"></span></div>
-          <p id="home-action"></p>
-          <ul class="checks" id="home-files"></ul>
-          <p id="home-meta"></p>
-          <button type="button" class="jump" data-page="project">查看项目预检 →</button>
-        </div>
-        <div>
-          <div id="home-current" class="panel" hidden><h2>研发运行</h2><p id="home-flow"></p><p id="home-next"></p><button type="button" class="jump" data-page="center">进入运行中心 →</button></div>
-          <div class="panel"><h2>开发环境</h2><p>检查 Git、构建工具和 Agent CLI 的可用性。</p><button type="button" class="jump" data-page="environment">检查环境 →</button></div>
-          <div class="panel"><h2>运行策略</h2><p>选择阶段间的推进方式。需求确认与最终验收始终由你决定。</p><button type="button" class="jump" data-page="strategy">设置默认策略 →</button></div>
-        </div>
       </div>
     </section>
-    <section id="center" class="workspace" hidden>
-      <p id="center-empty">从项目首页打开本机目录，即可查看研发运行。</p>
-      <details class="panel" id="recipe" hidden>
-        <summary>流水线编辑器 · 新运行模板</summary>
-        <p>为阶段出口添加评审，或在下方编排编译前的节点与分支。保存只影响新建运行。</p>
+    <section id="designer" class="workspace" hidden>
+      <div class="panel page-empty" id="designer-empty"><h2>尚未打开项目</h2><p>选择本机项目后即可编排和保存流程模板。</p><button class="jump" data-page="home">前往项目首页 →</button></div>
+      <div id="recipe" hidden>
+        <div class="space-heading">
+          <p>编排新运行的阶段评审与执行节点。已启动的运行保留原模板。</p>
+          <div class="tools">
+            <button type="button" id="recipe-focus" aria-controls="recipe-phases" aria-pressed="false">专注画布</button>
+            <button data-page="center" class="jump">返回运行中心 →</button>
+          </div>
+        </div>
         <details id="templates" hidden>
           <summary>模板中心 · 历史版本与跨项目复用</summary>
           <div class="tools">
@@ -279,14 +304,17 @@
           <pre id="templates-detail" hidden></pre>
           <button id="templates-apply" class="primary" hidden>确认导入并设为新运行模板</button>
         </details>
-        <div class="tools">
+        <div class="tools recipe-bar">
           <label>模板名称 <input id="recipe-title" type="text" maxlength="80" placeholder="可选，随版本保存"></label>
           <select id="recipe-template" aria-label="流程模板"><option value="basic">基础</option><option value="strict">严格追踪</option><option value="cargo">仅 Cargo</option></select>
           <button id="recipe-use">套用模板</button>
           <label>Agent 并发上限 <select id="recipe-parallel"><option value="1">1 · 串行</option><option>2</option><option>3</option><option>4</option></select></label>
           <button id="recipe-reload">重新加载</button>
-          <button id="recipe-diagnose">诊断草稿</button>
-          <button id="recipe-preview">只读预演</button><button id="recipe-save" class="primary">保存为新版本</button>
+          <div class="recipe-actions">
+            <button id="recipe-diagnose">诊断草稿</button>
+            <button id="recipe-preview">只读预演</button>
+            <button id="recipe-save" class="primary">保存为新版本</button>
+          </div>
         </div>
         <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
@@ -305,113 +333,121 @@
           <label for="recipe-review" id="recipe-label"></label>
           <input id="recipe-review" maxlength="160" placeholder="留空沿用原流程，例如填写「是否兼容旧版接口？」">
           <small id="recipe-guidance"></small>
-          <h3>编译前检查</h3>
         </section>
-        <section id="recipe-library" hidden aria-label="节点库">
-          <div class="tools">
-            <b>节点库</b>
-            <select id="recipe-category" aria-label="节点分类"><option value="">全部分类</option></select>
-            <input type="search" id="recipe-search" aria-label="搜索节点" placeholder="名称、输入或输出">
-            <select id="recipe-kind" aria-label="添加检查"></select>
-            <button id="recipe-add">添加节点</button>
-          </div>
-          <small id="recipe-description" role="status"></small>
-          <details id="custom">
-            <summary>自定义节点 · 项目内复用</summary>
+        <div class="design-grid">
+          <section id="recipe-library" hidden aria-label="节点库">
             <div class="tools">
-              <select id="custom-list" aria-label="自定义节点"></select>
-              <button id="custom-new">新建定义</button><button id="custom-refresh">刷新</button>
-              <button id="custom-delete">删除定义</button>
+              <b>节点库</b>
+              <select id="recipe-category" aria-label="节点分类"><option value="">全部分类</option></select>
+              <input type="search" id="recipe-search" aria-label="搜索节点" placeholder="名称、输入或输出">
+              <select id="recipe-kind" aria-label="添加检查"></select>
+              <button id="recipe-add">添加节点</button>
             </div>
-            <details id="custom-definition">
-              <summary>编辑定义</summary>
+            <small id="recipe-description" role="status"></small>
+            <details id="custom">
+              <summary>自定义节点 · 项目内复用</summary>
               <div class="tools">
-                <input id="custom-name" aria-label="节点名称" placeholder="节点名称" maxlength="40">
-                <select id="custom-provider" aria-label="自定义执行器"></select>
-                <select id="custom-role" aria-label="自定义角色"></select>
+                <select id="custom-list" aria-label="自定义节点"></select>
+                <button id="custom-new">新建定义</button><button id="custom-refresh">刷新</button>
+                <button id="custom-delete">删除定义</button>
               </div>
-              <textarea id="custom-template" aria-label="任务模板" placeholder="例如，列出 {{limit}} 项兼容性风险" maxlength="2048"></textarea>
-              <small>用 {{参数名}} 引用参数。参数名和端口名以英文字母开头，后接字母、数字或下划线，最多 32 个字符。默认值留空表示必填。</small>
-              <div id="custom-parameters"></div>
-              <div class="tools"><button id="custom-param">＋ 参数</button></div>
-              <div class="tools">
-                <label>输入名 <input id="custom-inputs" placeholder="可选，逗号分隔" maxlength="240"></label>
-                <label>输出名 <input id="custom-output" maxlength="32" value="reply"></label>
+              <details id="custom-definition">
+                <summary>编辑定义</summary>
+                <div class="tools">
+                  <input id="custom-name" aria-label="节点名称" placeholder="节点名称" maxlength="40">
+                  <select id="custom-provider" aria-label="自定义执行器"></select>
+                  <select id="custom-role" aria-label="自定义角色"></select>
+                </div>
+                <textarea id="custom-template" aria-label="任务模板" placeholder="例如，列出 {{limit}} 项兼容性风险" maxlength="2048"></textarea>
+                <small>用 {{参数名}} 引用参数。参数名和端口名以英文字母开头，后接字母、数字或下划线，最多 32 个字符。默认值留空表示必填。</small>
+                <div id="custom-parameters"></div>
+                <div class="tools"><button id="custom-param">＋ 参数</button></div>
+                <div class="tools">
+                  <label>输入名 <input id="custom-inputs" placeholder="可选，逗号分隔" maxlength="240"></label>
+                  <label>输出名 <input id="custom-output" maxlength="32" value="reply"></label>
+                </div>
+                <small>每个输入接收一份上游回复。输出为本节点的完整文本回复。模板和实参会明文保存并随模板导出，请勿填写密钥。</small>
+                <div class="tools"><button id="custom-save">保存定义</button><button id="custom-copy">另存为新定义</button></div>
+              </details>
+              <div id="custom-use" hidden>
+                <small id="custom-summary"></small>
+                <div id="custom-arguments" class="tools"></div>
+                <button id="custom-add">添加自定义节点</button>
               </div>
-              <small>每个输入接收一份上游回复。输出为本节点的完整文本回复。模板和实参会明文保存并随模板导出，请勿填写密钥。</small>
-              <div class="tools"><button id="custom-save">保存定义</button><button id="custom-copy">另存为新定义</button></div>
+              <small id="custom-status" role="status"></small>
             </details>
-            <div id="custom-use" hidden>
-              <small id="custom-summary"></small>
-              <div id="custom-arguments" class="tools"></div>
-              <button id="custom-add">添加自定义节点</button>
+          </section>
+          <div class="design-board">
+            <h3>编译前检查</h3>
+            <div id="recipe-tools" hidden>
+              <div class="tools">
+                <button id="recipe-undo">撤销</button><button id="recipe-redo">重做</button>
+                <button id="recipe-link" aria-pressed="false">连接或断开</button>
+                <button id="recipe-layout">自动布局</button>
+                <button id="recipe-smaller" aria-label="缩小">−</button><button id="recipe-zoom" title="恢复原始比例">100%</button><button id="recipe-larger" aria-label="放大">＋</button>
+              </div>
+              <details id="recipe-groups">
+                <summary>节点分组</summary>
+                <div class="tools" id="recipe-members"></div>
+                <div class="tools">
+                  <input type="text" id="recipe-cluster" aria-label="分组名称" maxlength="20" placeholder="分组名称">
+                  <button id="recipe-group">建立分组</button><button id="recipe-ungroup">解散当前组</button>
+                </div>
+              </details>
+              <small id="recipe-persist" role="status"></small><button id="recipe-retry" hidden>重试保存布局</button>
+              <small id="recipe-hint" role="status"></small>
             </div>
-            <small id="custom-status" role="status"></small>
-          </details>
-        </section>
-        <div id="recipe-tools" hidden>
-          <div class="tools">
-            <button id="recipe-undo">撤销</button><button id="recipe-redo">重做</button>
-            <button id="recipe-link" aria-pressed="false">连接或断开</button>
-            <button id="recipe-layout">自动布局</button>
-            <button id="recipe-smaller" aria-label="缩小">−</button><button id="recipe-zoom" title="恢复原始比例">100%</button><button id="recipe-larger" aria-label="放大">＋</button>
+            <div class="flow-map" id="recipe-map"></div>
+            <div id="recipe-edit" hidden>
+              <div class="tools"><span class="badge">节点配置</span><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
+                <button id="recipe-remove">移除节点</button></div>
+              <small id="recipe-contract"></small>
+              <div id="recipe-child" hidden>
+                <div class="tools">
+                  <label>引用模板 v<input id="recipe-version" type="number" min="1" step="1" aria-label="子流程版本"></label>
+                  <button id="recipe-inspect">查看版本</button>
+                </div>
+                <small>仅引用本项目已保存的版本。子流程返回检查结果，最终编译和测试由主流程统一执行。</small>
+                <pre id="recipe-history" hidden></pre>
+              </div>
+              <div id="recipe-command" hidden>
+                <label>受控命令 <select id="recipe-mode"><option value="Check">代码检查</option><option value="Build">构建</option><option value="Test">单元测试</option></select></label>
+                <small>在临时副本运行固定 Rust 命令，失败将停止本次执行。根出口仍会重新验证。</small>
+              </div>
+              <div id="recipe-question" hidden>
+                <label>人工审批问题 <input type="text" id="recipe-approval" maxlength="1024" placeholder="例如，是否已核对接口变更？"></label>
+                <small>每次在原生窗口确认，不代签阶段审批。问题随模板保存，最多 1024 字节。</small>
+              </div>
+              <div id="recipe-agent" hidden>
+                <div class="tools">
+                  <select id="recipe-provider" aria-label="节点执行器"><option>Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+                  <select id="recipe-role" aria-label="节点角色"><option value="General">通用助手</option><option value="Analyst">需求分析师</option><option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option></select>
+                  <select id="recipe-material" aria-label="节点材料"><option value="Task">仅任务</option><option value="Requirements">附加正式需求</option><option value="Design">附加冻结设计</option><option value="Upstream">附加直接上游 Agent 回复</option></select>
+                </div>
+                <textarea id="recipe-task" aria-label="节点任务" maxlength="2048" placeholder="描述要分析的问题，最多 2048 字节"></textarea>
+                <small>任务随模板保存，请勿填写密钥。每次调用单独授权，禁止工具。回复仅供审阅或交给后续节点。</small>
+              </div>
+              <div id="custom-instance" hidden>
+                <pre id="custom-preview"></pre>
+                <div id="custom-values" class="tools"></div>
+                <div class="tools">
+                  <button id="custom-apply">应用参数与映射</button>
+                  <button id="custom-cancel" hidden>还原实例</button>
+                  <button id="custom-reuse">复制定义到节点库</button>
+                </div>
+                <small>应用后再保存模板。映射的连线由输入配置维护，其余依赖只控制顺序。已被映射的节点需先解除下游引用才能移除。</small>
+                <small id="custom-feedback" role="status"></small>
+              </div>
+              <div id="recipe-needs" class="tools"></div>
+            </div>
           </div>
-          <details id="recipe-groups">
-            <summary>节点分组</summary>
-            <div class="tools" id="recipe-members"></div>
-            <div class="tools">
-              <input type="text" id="recipe-cluster" aria-label="分组名称" maxlength="20" placeholder="分组名称">
-              <button id="recipe-group">建立分组</button><button id="recipe-ungroup">解散当前组</button>
-            </div>
-          </details>
-          <small id="recipe-persist" role="status"></small><button id="recipe-retry" hidden>重试保存布局</button>
-          <small id="recipe-hint" role="status"></small>
         </div>
-        <div class="flow-map" id="recipe-map"></div>
-        <div id="recipe-edit" hidden>
-          <div class="tools"><span class="badge">节点配置</span><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
-            <button id="recipe-remove">移除节点</button></div>
-          <small id="recipe-contract"></small>
-          <div id="recipe-child" hidden>
-            <div class="tools">
-              <label>引用模板 v<input id="recipe-version" type="number" min="1" step="1" aria-label="子流程版本"></label>
-              <button id="recipe-inspect">查看版本</button>
-            </div>
-            <small>仅引用本项目已保存的版本。子流程返回检查结果，最终编译和测试由主流程统一执行。</small>
-            <pre id="recipe-history" hidden></pre>
-          </div>
-          <div id="recipe-command" hidden>
-            <label>受控命令 <select id="recipe-mode"><option value="Check">代码检查</option><option value="Build">构建</option><option value="Test">单元测试</option></select></label>
-            <small>在临时副本运行固定 Rust 命令，失败将停止本次执行。根出口仍会重新验证。</small>
-          </div>
-          <div id="recipe-question" hidden>
-            <label>人工审批问题 <input type="text" id="recipe-approval" maxlength="1024" placeholder="例如，是否已核对接口变更？"></label>
-            <small>每次在原生窗口确认，不代签阶段审批。问题随模板保存，最多 1024 字节。</small>
-          </div>
-          <div id="recipe-agent" hidden>
-            <div class="tools">
-              <select id="recipe-provider" aria-label="节点执行器"><option>Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
-              <select id="recipe-role" aria-label="节点角色"><option value="General">通用助手</option><option value="Analyst">需求分析师</option><option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option></select>
-              <select id="recipe-material" aria-label="节点材料"><option value="Task">仅任务</option><option value="Requirements">附加正式需求</option><option value="Design">附加冻结设计</option><option value="Upstream">附加直接上游 Agent 回复</option></select>
-            </div>
-            <textarea id="recipe-task" aria-label="节点任务" maxlength="2048" placeholder="描述要分析的问题，最多 2048 字节"></textarea>
-            <small>任务随模板保存，请勿填写密钥。每次调用单独授权，禁止工具。回复仅供审阅或交给后续节点。</small>
-          </div>
-          <div id="custom-instance" hidden>
-            <pre id="custom-preview"></pre>
-            <div id="custom-values" class="tools"></div>
-            <div class="tools">
-              <button id="custom-apply">应用参数与映射</button>
-              <button id="custom-cancel" hidden>还原实例</button>
-              <button id="custom-reuse">复制定义到节点库</button>
-            </div>
-            <small>应用后再保存模板。映射的连线由输入配置维护，其余依赖只控制顺序。已被映射的节点需先解除下游引用才能移除。</small>
-            <small id="custom-feedback" role="status"></small>
-          </div>
-          <div id="recipe-needs" class="tools"></div>
-        </div>
-      </details>
+      </div>
+    </section>
+    <section id="center" class="workspace" hidden>
+      <p id="center-empty">从项目首页打开本机目录，即可查看研发运行。</p>
       <div id="center-panel" hidden>
+        <div class="space-heading"><h2>项目运行</h2><button id="center-designer" data-page="designer" class="jump">编辑新运行模板 →</button></div>
         <div class="tools">
           <button type="button" id="new-flow" class="primary">新建运行</button>
           <button type="button" id="toggle-flow" hidden>暂停</button>

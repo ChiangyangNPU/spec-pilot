@@ -1,5 +1,5 @@
 /**
- * 项目首页的可选团队连接。展开面板、选择项目和编辑需求均不会自动访问网络。
+ * 独立的可选团队空间。进入页面、选择项目和编辑需求均不会自动访问网络。
  * @param {Function} invoke 只传选择代次和用户动作的宿主桥。
  * @param {Function} changed 团队操作完成后刷新已打开的本机待办。
  * @returns {object} 项目切换通知与忙状态查询。
@@ -213,6 +213,9 @@ function initializeTeam(invoke,changed) {
     refresh.hidden = leave.hidden = !connected
     const data = current?.data
     mode.textContent = connected ? (data ? data.workspace.member : '待重新核对') : '个人离线'
+    document.querySelector('#home-team').textContent = data ? (data.workspace.directory?.name || '已连接')+' · '+data.workspace.member : mode.textContent
+    document.querySelector('#team-access h2').textContent = connected ? '当前连接' : '连接自托管项目'
+    document.querySelector('#team-access p').hidden = connected
     source.textContent = local.textContent = remote.textContent = ''
     commit.textContent = ''
     commit.hidden = true
@@ -322,7 +325,8 @@ function initializeTeam(invoke,changed) {
   function select(selection) {
     current = selection == null ? null : {selection}
     panel.hidden = !current
-    panel.open = panel.inert = false
+    document.querySelector('#team-empty').hidden = !!current
+    panel.inert = false
     status.textContent = ''
     render()
   }
