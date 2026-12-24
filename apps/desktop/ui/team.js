@@ -1,9 +1,10 @@
 /**
  * 项目首页的可选团队连接。展开面板、选择项目和编辑需求均不会自动访问网络。
  * @param {Function} invoke 只传选择代次和用户动作的宿主桥。
+ * @param {Function} changed 团队操作完成后刷新已打开的本机待办。
  * @returns {object} 项目切换通知与忙状态查询。
  */
-function initializeTeam(invoke) {
+function initializeTeam(invoke,changed) {
   const panel = document.querySelector('#team-panel')
   const mode = document.querySelector('#team-mode')
   const status = document.querySelector('#team-status')
@@ -161,7 +162,10 @@ function initializeTeam(invoke) {
       status.textContent = typeof error === 'string' ? error : '服务暂不可用，请重新核对。本机内容已保留。'
     } finally {
       owner.pending = false
-      if (owner === current) panel.inert = false
+      if (owner === current) {
+        panel.inert = false
+        changed()
+      }
     }
   }
 

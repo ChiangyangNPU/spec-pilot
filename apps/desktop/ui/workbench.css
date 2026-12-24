@@ -272,7 +272,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #dash-counts strong { display: block; font-size: 24px; color: var(--text); margin-top: 5px; }
 #dash-counts > div:first-child { background: var(--soft); }
 #dash-counts > div:first-child strong { color: var(--accent); }
-#dash-current:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 16px; margin-top: 20px; }
+#inbox-content:not([hidden]), #dash-current:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 16px; margin-top: 20px; }
 #dash-progress { accent-color: var(--accent); width: 100%; margin: 10px 0; height: 12px; }
 #dashboard h3 { margin: 0; font-size: 15px; }
 #dash-review { margin: 6px 0; }

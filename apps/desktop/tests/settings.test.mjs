@@ -253,6 +253,10 @@ function installDesktop(config = {}) {
         return true
       case 'preview_repair':
         return [{phase: 'Ready', failures: 0}, {phase: 'Tripped', failures: 5}]
+      case 'inbox':
+        window.inboxCalls = (window.inboxCalls ?? 0)+1
+        if (window.waitInbox) await new Promise(resolve => { window.finishInbox = resolve })
+        return window.inboxSnapshot ?? config.inbox ?? {local:null,team:'Offline'}
       case 'team_sync':
         window.teamCalls ??= []
         window.teamCalls.push(args)
@@ -2671,4 +2675,46 @@ test('team comments keep the original publication and clear private input on lea
   await page.click('#team-leave')
   assert.equal(await page.textContent('#team-comments'),'')
   assert.equal(await page.inputValue('#team-note'),'')
+})
+
+/** 待办只读本机，能定位团队面板和审批入口，不代替用户发起连接、评审或恢复。 */
+test('inbox shows local blockers and last team snapshot without network calls', async function readInbox(t) {
+  const inbox = {local:{run:6,stage:'Design',status:'Active',review:{Check:{action:'冻结设计',issues:2}}},team:{Checked:{version:9,task:'Review'}}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),inbox})
+  await page.setViewportSize({width:640,height:550})
+  await page.click('#home-open')
+  await page.click('#inbox > summary')
+  await page.waitForSelector('#inbox-content')
+  assert.match(await page.textContent('#inbox-local'),/运行 #6.*冻结设计.*2 项阻塞/)
+  assert.match(await page.textContent('#inbox-team'),/上次核对 #9.*待你评审/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.click('#inbox-discuss')
+  await page.waitForSelector('#team-connect')
+  assert.equal(await page.evaluate(() => window.teamCalls),undefined)
+  await page.evaluate(() => { window.inboxSnapshot = {local:{run:6,stage:'Design',review:'Inactive'},team:{Checked:{version:10,task:'Revise'}}} })
+  await page.click('#inbox-refresh')
+  await page.waitForSelector('#inbox-edit')
+  assert.equal(await page.isVisible('#inbox-review'),false)
+  assert.ok(await page.isVisible('#inbox-center'))
+  await page.evaluate(() => { window.inboxSnapshot = {local:null,team:'Offline'} })
+  await page.click('#inbox-refresh')
+  await page.waitForSelector('#inbox-content')
+  assert.match(await page.textContent('#inbox-team'),/个人离线/)
+  assert.equal(await page.isVisible('#inbox-discuss'),false)
+  assert.equal(await page.evaluate(() => window.teamCalls),undefined)
+})
+
+/** 离开首页和清除选择后收到的旧待办不能覆盖新项目。 */
+test('inbox ignores stale results after leaving a project', async function staleInbox(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),inbox:{local:null,team:'Stale'}})
+  await page.click('#home-open')
+  await page.evaluate(() => { window.waitInbox = true })
+  await page.click('#inbox > summary')
+  await page.waitForFunction(() => !!window.finishInbox)
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  await page.waitForFunction(() => document.querySelector('#inbox').hidden)
+  await page.evaluate(() => window.finishInbox())
+  assert.equal(await page.textContent('#inbox-team'),'')
+  assert.equal(await page.textContent('#inbox-local'),'')
 })

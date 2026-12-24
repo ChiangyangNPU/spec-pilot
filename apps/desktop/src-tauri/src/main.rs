@@ -60,6 +60,7 @@ fn main() {
             project::choose_project,
             team::team_sync,
             project::project_runs,
+            project::inbox,
             project::dashboard,
             project::workflow,
             project::node_logs,

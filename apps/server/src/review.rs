@@ -275,6 +275,13 @@ mod tests {
         send(&a, task(7, "b", assign("bob"))).unwrap();
         let rejected = send(&b, task(8, "b", Decision::Reject)).unwrap();
         assert_eq!(rejected.entries[0].kind, Kind::Rejected);
+        use specpilot_core::team::{Assignment, Task};
+        assert!(Assignment::from_workspace(&rejected).is_none());
+        let returned = send(&a, Intent::Read).unwrap();
+        assert_eq!(
+            Assignment::from_workspace(&returned).unwrap().resolve(None),
+            Task::Revise
+        );
         assert!(send(&a, task(9, "b", assign("carol"))).is_err());
         send(&a, publish(9, "c")).unwrap();
         send(&a, task(10, "c", assign("carol"))).unwrap();

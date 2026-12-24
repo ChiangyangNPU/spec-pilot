@@ -3,7 +3,10 @@ use crate::project::{with_project, ProjectState};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::valid_hex,
-    team::{allowed_origin, member_name, Decision, Intent, Link, Note, Request, Workspace},
+    team::{
+        allowed_origin, member_name, Assignment, Decision, Intent, Link, Note, Request, Task,
+        Workspace,
+    },
 };
 use specpilot_executor::git::Repository;
 use std::{io::Read, path::Path, time::Duration};
@@ -20,6 +23,40 @@ pub(crate) struct Session {
     commit: Option<String>,
     /// 最后一次发给此窗口的最新评论序号，用于服务端并发比较。
     seen: i64,
+    /// 只在最近一次请求成功时存在的个人待办摘要。
+    assignment: Option<Assignment>,
+}
+
+/// 本机待办的团队来源，将未连接与失效明确分开，避免误报已经处理完毕。
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) enum TeamQueue {
+    /// 未选择团队空间。
+    Offline,
+    /// 上次请求失败，需用户手动核对。
+    Stale,
+    /// 最后一次手动核对的事件和本人分工。
+    Checked {
+        /// 空间事件号。
+        version: i64,
+        /// 当前分工，空表示无需本人处理。
+        task: Option<Task>,
+    },
+}
+
+impl Session {
+    /// 只读上次核对和本地文件，不调用 Git、HTTP 或授权对话框。不可读视为材料待核对。
+    pub(crate) fn pending(&self, root: &Path) -> TeamQueue {
+        match self.version {
+            None => TeamQueue::Stale,
+            Some(version) => TeamQueue::Checked {
+                version,
+                task: self
+                    .assignment
+                    .as_ref()
+                    .map(|item| item.resolve(local(root).ok().flatten().as_deref())),
+            },
+        }
+    }
 }
 
 /// 页面动作不包含端点、令牌、路径或发布者。
@@ -209,6 +246,7 @@ impl Session {
         action: Action,
         mut confirm: impl FnMut(&Link, &str) -> bool,
     ) -> Result<View, String> {
+        self.assignment = None;
         let version = self.version.take();
         let previous = self.commit.take();
         let git = matches!(action, Action::PublishGit { .. });
@@ -356,6 +394,7 @@ impl Session {
             .as_deref()
             .map(specpilot_workspace::Documents::requirement_ids);
         let material = body.filter(|_| workspace.role == specpilot_core::team::Role::Reviewer);
+        self.assignment = Assignment::from_workspace(&workspace);
         self.seen = workspace.seen();
         self.version = Some(workspace.version());
         self.commit = workspace.entries.first().and_then(|e| e.commit.clone());
@@ -411,6 +450,7 @@ pub(crate) async fn team_sync(
                     link,
                     version: None,
                     seen: 0,
+                    assignment: None,
                     commit: None,
                 };
                 let view = session.sync(root, Action::Refresh, |_, _| false)?;
@@ -457,6 +497,7 @@ mod tests {
                 link,
                 version: None,
                 seen: 0,
+                assignment: None,
                 commit: None,
             };
             let view = session.sync(&root, Action::Refresh, |_, _| false).unwrap();
@@ -529,6 +570,7 @@ mod tests {
         let (root, alice, _) = &mut clients[0];
         assert!(alice.sync(root, Action::Refresh, |_, _| false).is_err());
         assert!(alice.version.is_none());
+        assert_eq!(alice.pending(root), TeamQueue::Stale);
         // 离线保存的草稿重连后仍是草稿，重新读取不会分享或覆盖它。
         let mut store =
             specpilot_storage::project::ProjectStore::open(&base.join("state"), root).unwrap();
@@ -610,6 +652,7 @@ mod tests {
                     link,
                     version: None,
                     seen: 0,
+                    assignment: None,
                     commit: None,
                 },
             )
@@ -661,6 +704,13 @@ mod tests {
                 )
                 .unwrap();
         }
+        assert_eq!(
+            author.pending(&first),
+            TeamQueue::Checked {
+                version: 1,
+                task: Some(Task::Assign)
+            }
+        );
         let review = |expected, decision| Action::Review {
             expected,
             revision: revision.clone(),
@@ -704,6 +754,22 @@ mod tests {
             .sync(&second, Action::Refresh, |_, _| false)
             .unwrap();
         assert_eq!(pending.material.as_deref(), Some(text));
+        assert_eq!(
+            reviewer.pending(&second),
+            TeamQueue::Checked {
+                version: 2,
+                task: Some(Task::Review)
+            }
+        );
+        std::fs::write(&path, "本地外部改动").unwrap();
+        assert_eq!(
+            reviewer.pending(&second),
+            TeamQueue::Checked {
+                version: 2,
+                task: Some(Task::Material)
+            }
+        );
+        std::fs::write(&path, text).unwrap();
         assert_eq!(pending.targets.unwrap(), ["FR-1", "NFR-2"]);
         let comment = |id: &str| Action::Comment {
             expected: 2,
@@ -728,6 +794,13 @@ mod tests {
         assert_eq!(posted.workspace.comments[0].member, "bob");
         assert!(author.sync(&first, comment("NFR-2"), |_, _| true).is_err());
         author.sync(&first, Action::Refresh, |_, _| false).unwrap();
+        assert_eq!(
+            author.pending(&first),
+            TeamQueue::Checked {
+                version: 2,
+                task: Some(Task::Discuss)
+            }
+        );
         author.sync(&first, comment("NFR-2"), |_, _| true).unwrap();
         // 发布人的回复抢先到达，不能以未读过回复的状态签收。
         assert!(reviewer
@@ -756,6 +829,13 @@ mod tests {
             .unwrap();
         let result = author.sync(&first, Action::Refresh, |_, _| false).unwrap();
         assert_eq!(result.workspace.entries[0].kind, Kind::Approved);
+        assert_eq!(
+            author.pending(&first),
+            TeamQueue::Checked {
+                version: 3,
+                task: None
+            }
+        );
         assert_eq!(result.workspace.entries[0].member, "bob");
         running.abort();
     }

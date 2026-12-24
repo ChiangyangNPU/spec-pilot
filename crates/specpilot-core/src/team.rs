@@ -332,3 +332,65 @@ impl Entry {
         }
     }
 }
+
+/// 仅供待办导航的分工，不授予执行或审批权。
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub enum Task {
+    /// 作者需选择评审人，含撤权后的重新指派。
+    Assign,
+    /// 当前成员收到指派。
+    Review,
+    /// 当前作者的需求被退回。
+    Revise,
+    /// 本次发布的最后一条意见由评审人发出。
+    Discuss,
+    /// 本机材料不匹配，优先手动核对。
+    Material,
+}
+
+/// 只保留本人的任务和修订，待办不缓存评论、正文、身份或授权信息。
+pub struct Assignment {
+    /// 当前正式文件的比对基准。
+    revision: String,
+    /// 上次手动核对结果。
+    task: Task,
+}
+
+impl Assignment {
+    /// 从已认证的当前状态计算本人的下一步。历史决定和其他成员的发言不能冒充新任务。
+    pub fn from_workspace(view: &Workspace) -> Option<Self> {
+        let head = view.entries.first()?;
+        let task = if view.role == Role::Publisher && head.author == view.member {
+            match head.kind {
+                Kind::Published | Kind::Revoked => Task::Assign,
+                Kind::Rejected => Task::Revise,
+                Kind::Assigned
+                    if view.comments.first().is_some_and(|c| {
+                        c.publication == view.publication
+                            && Some(&c.member) == head.reviewer.as_ref()
+                    }) =>
+                {
+                    Task::Discuss
+                }
+                _ => return None,
+            }
+        } else if head.allows(&view.member, view.role, &Decision::Approve) {
+            Task::Review
+        } else {
+            return None;
+        };
+        Some(Self {
+            revision: head.revision.clone(),
+            task,
+        })
+    }
+
+    /// 仅当任务依赖当前修订时要求匹配。退回后修改文件不会消除作者重新发布的责任。
+    pub fn resolve(&self, local: Option<&str>) -> Task {
+        if self.task != Task::Revise && local != Some(&self.revision) {
+            Task::Material
+        } else {
+            self.task
+        }
+    }
+}

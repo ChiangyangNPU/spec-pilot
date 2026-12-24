@@ -231,6 +231,17 @@ impl Dashboard {
 }
 
 impl ProjectStore {
+    /// 按需为首页生成单个未结束运行的提示，跳过历史趋势扫描和全部终态。
+    ///
+    /// # Errors
+    /// 运行头损坏时禁止以空待办掩盖错误。
+    pub fn current_progress(&mut self, root: &Path) -> Result<Option<Progress>, StoreError> {
+        let (_, flow) = self.head()?;
+        Ok(flow
+            .filter(|f| matches!(f.status, Life::Active | Life::Paused))
+            .map(|f| self.progress(root, f)))
+    }
+
     /// 仅对允许检查的当前阶段读取真实检查点，不向原审批服务传递任何投票。
     fn progress(&mut self, root: &Path, flow: Flow) -> Progress {
         let completed = match (flow.status, flow.stage) {
@@ -365,6 +376,28 @@ mod tests {
         let view = store.dashboard(root, Scope::All).unwrap();
         assert_eq!((view.runs, view.paused, view.active), (12, 1, 0));
         assert!(matches!(view.current.unwrap().review, Review::Inactive));
+    }
+
+    /// 待办读取复用检查点，不能提交投票或把暂停状态显示为待批准。
+    #[test]
+    fn pending_work_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut store = ProjectStore::open(root, root).unwrap();
+        assert!(store.current_progress(root).unwrap().is_none());
+        apply(&mut store, Control::Create(Strategy::SingleStep));
+        let version = store.head().unwrap().0;
+        assert!(
+            matches!(store.current_progress(root).unwrap().unwrap().review,Review::Check{issues,..} if issues>0)
+        );
+        assert_eq!(store.head().unwrap().0, version);
+        apply(&mut store, Control::Pause);
+        assert!(matches!(
+            store.current_progress(root).unwrap().unwrap().review,
+            Review::Inactive
+        ));
+        apply(&mut store, Control::Stop);
+        assert!(store.current_progress(root).unwrap().is_none());
     }
 
     /// 零毫秒节点进入均值分母，未知和未计时节点单列，路径不符拒绝部分结果。

@@ -36,9 +36,26 @@ function initializeProject(invoke) {
   const pipeline = initializePipeline(invoke, published)
   const editor = initializeEditor(invoke, published)
   const selectApproval = initializeApproval(invoke)
-  const team = initializeTeam(invoke)
+  // 首屏、待办和仪表盘可能在同一导航事件读项目，按发起顺序归还原生项目锁。
+  let reads = Promise.resolve()
+  /**
+   * 仅串行化首页自动读取。写入和其他页面操作保持各自的授权、时效检查及错误反馈。
+   * @param {string} command 原生命令名。
+   * @param {object} args 含原始选择号的只读参数。
+   * @returns {Promise<unknown>} 该次请求的独立结果，失败不会阻断后续查询。
+   */
+  function homeBridge(command,args) {
+    if (command !== 'inbox' && command !== 'dashboard' && !(command === 'workflow' && !args.request)) {
+      return invoke(command,args)
+    }
+    const request = reads.then(() => invoke(command,args))
+    reads = request.catch(() => undefined)
+    return request
+  }
+  const inbox = initializeInbox(homeBridge)
+  const team = initializeTeam(invoke,inbox.changed)
   const trace = initializeTrace(invoke)
-  const selectCenter = initializeCenter(invoke, trace.open)
+  const selectCenter = initializeCenter(homeBridge, trace.open)
   const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
   const remove = document.querySelector('#clear-project')
@@ -64,6 +81,7 @@ function initializeProject(invoke) {
     hint.textContent = ''
     selectApproval(null)
     team.select(null)
+    inbox.select(null)
     trace.select(null)
     selectCenter(null)
     selectRuns(null)
@@ -91,6 +109,7 @@ function initializeProject(invoke) {
       editor.select(snapshot.selection)
       selectApproval(snapshot.selection)
       team.select(snapshot.selection)
+      inbox.select(snapshot.selection)
       trace.select(snapshot.selection)
       selectCenter(snapshot.selection)
       selectRuns(snapshot.selection)

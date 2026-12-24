@@ -37,6 +37,7 @@
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
   <script src="git.js" defer></script>
+  <script src="inbox.js" defer></script>
   <script src="team.js" defer></script>
   <script src="project.js" defer></script>
   <script src="navigation.js" defer></script>
@@ -98,6 +99,27 @@
         </svg>
       </div>
       <p id="home-status" role="status"></p>
+      <details class="panel" id="inbox" hidden>
+        <summary>待办中心 · 本机与团队</summary>
+        <div class="tools">
+          <button type="button" id="inbox-refresh">刷新本机待办</button>
+          <small id="inbox-status" role="status"></small>
+        </div>
+        <div id="inbox-content" hidden>
+          <div>
+            <h3>本机运行</h3>
+            <p id="inbox-local"></p>
+            <button id="inbox-review" class="jump" data-page="review" hidden>核对阶段材料 →</button>
+            <button id="inbox-center" class="jump" data-page="center" hidden>查看运行 →</button>
+          </div>
+          <div>
+            <h3>团队评审</h3>
+            <p id="inbox-team"></p>
+            <button id="inbox-discuss" class="jump" data-page="home" data-panel="team-panel" hidden>前往团队空间 →</button>
+            <button id="inbox-edit" class="jump" data-page="editor" hidden>修改需求 →</button>
+          </div>
+        </div>
+      </details>
       <details class="panel" id="dashboard" hidden>
         <summary>研发仪表盘 · 项目进度、缺陷趋势与耗时</summary>
         <div class="tools">

@@ -349,6 +349,37 @@ pub(crate) async fn requirement_revision(
     .await
 }
 
+/// 首页只读的项目待办，两个来源独立展示，不包含阶段材料和评论。
+#[derive(Serialize)]
+pub(crate) struct Inbox {
+    /// 目前未终结的本机运行。
+    local: Option<specpilot_storage::dashboard::Progress>,
+    /// 只使用原生内存会话中的最近一次核对。
+    team: crate::team::TeamQueue,
+}
+
+/// 在同一选择代次内读取本机运行和团队分工，禁止在待办入口自动连接。
+///
+/// # Errors
+/// 项目过期、其他操作占用或读取运行失败时要求显式刷新。
+#[tauri::command]
+pub(crate) async fn inbox(app: AppHandle, selection: u32) -> Result<Inbox, String> {
+    with_project(app.clone(), selection, move |root, store| {
+        let state = app.state::<ProjectState>();
+        let active = state.team.try_lock().map_err(|_| "团队操作尚未结束。")?;
+        let team = active
+            .as_ref()
+            .map_or(crate::team::TeamQueue::Offline, |session| {
+                session.pending(root)
+            });
+        let local = store
+            .current_progress(root)
+            .map_err(|_| "无法核对当前运行，请刷新。")?;
+        Ok(Inbox { local, team })
+    })
+    .await
+}
+
 /// 获取或提交活动运行的检查点，复核阶段产物。投票不能启动外部程序。
 ///
 /// # Errors
