@@ -47,6 +47,10 @@ pub trait NodeHost: Sync {
     fn state(&self, _id: &str, _state: NodeState) -> bool {
         true
     }
+    /// 向本次窗口发送独立耗时与脱敏结果。授权失败等未启动情形没有进程耗时。
+    fn detail(&self, _id: &str, _elapsed: Option<Duration>, _summary: &str) -> bool {
+        true
+    }
     /// 就完整提示向用户申请本轮发送权限。
     ///
     /// # Errors
@@ -147,7 +151,13 @@ fn worker<H: NodeHost>(
         stop.store(true, Ordering::Release);
         return Err("窗口已关闭。".into());
     }
-    let text = host.run(permit, call, stop)?;
+    let id = call.id.clone();
+    let started = std::time::Instant::now();
+    let result = host.run(permit, call, stop);
+    if !host.detail(&id, Some(started.elapsed()), "") {
+        stop.store(true, Ordering::Release);
+    }
+    let text = result?;
     active(stop)?;
     if text.trim().is_empty() || text.contains('\0') || text.len() > 8192 {
         return Err("回复为空、无效或超过 8192 字节。".into());
@@ -226,6 +236,14 @@ impl<H: NodeHost> Dispatch<'_, H> {
         }
     }
 
+    /// 将脱敏错误附到具体节点，避免并行失败时只能定位到第一项。
+    fn failed(&mut self, id: &str, reason: &str) {
+        if !self.host.detail(id, None, reason) {
+            self.cancel.store(true, Ordering::Release);
+        }
+        self.finish(id, NodeState::Failed);
+    }
+
     /// 记录输入摘要后核对并取得本轮许可，取消时不继续显示新的授权框。
     ///
     /// # Errors
@@ -259,7 +277,7 @@ impl<H: NodeHost> Dispatch<'_, H> {
             match self.authorize(job) {
                 Ok(job) => calls.push(job),
                 Err(reason) => {
-                    self.finish(id, NodeState::Failed);
+                    self.failed(id, &reason);
                     return Err(format!("{id} · {reason}"));
                 }
             }
@@ -283,7 +301,7 @@ impl<H: NodeHost> Dispatch<'_, H> {
                 }
                 Err(reason) => {
                     self.audit.push_str(&format!(" · 失败 · {reason}"));
-                    self.finish(id, NodeState::Failed);
+                    self.failed(id, &reason);
                     failure.get_or_insert(format!("{id} · {reason}"));
                 }
             }

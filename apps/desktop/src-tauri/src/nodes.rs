@@ -14,6 +14,8 @@ pub(crate) enum Output {
     Agent(String, String),
     /// 标识与独立的调度状态，不解析模型文字。
     State(String, NodeState),
+    /// 节点、毫秒数与可展示的诊断，空字段不清除已收到的另一部分。
+    Detail(String, Option<u64>, String),
 }
 
 /// 一次本机执行借用的窗口和输出通道。
@@ -33,6 +35,13 @@ impl NodeHost for DesktopNodes {
     fn state(&self, id: &str, state: NodeState) -> bool {
         self.output
             .send(Output::State(id.to_owned(), state))
+            .is_ok()
+    }
+    /// 使用宿主单调时钟测量的执行时间，序列化为窗口可读取的整数毫秒。
+    fn detail(&self, id: &str, elapsed: Option<std::time::Duration>, summary: &str) -> bool {
+        let ms = elapsed.map(|value| value.as_millis() as u64);
+        self.output
+            .send(Output::Detail(id.into(), ms, summary.into()))
             .is_ok()
     }
     /// 在任何模型调用前固定程序，展示材料全文和所用凭据名。

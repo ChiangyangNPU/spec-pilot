@@ -5,6 +5,7 @@
  * @returns {object} 项目切换和草稿保护。
  */
 function initializePipeline(bridge, published) {
+  const canvas = initializeRunCanvas()
   const panel = document.querySelector('#pipe-body')
   const field = document.querySelector('#pipe-text')
   const picker = document.querySelector('#pipe-file')
@@ -65,6 +66,12 @@ function initializePipeline(bridge, published) {
       Test: '检查行为报告与验证范围。证据齐备后前往阶段审批完成验收。'
     }
     session.staged.clear()
+    if (!session.attempt) {
+      canvas.reset(data)
+      nodes.replaceChildren()
+      log.hidden = true
+      log.textContent = ''
+    }
     session.data = data
     panel.hidden = false
     document.querySelector('#pipe-title').textContent = '运行 #' + data.run + ' · ' + (data.package ? 'Cargo · ' + data.package : 'Rust CLI') + ' · ' + data.revision.slice(0, 12)
@@ -276,6 +283,7 @@ function initializePipeline(bridge, published) {
     const onText = new window.__TAURI__.core.Channel()
     const attempt = {outputs:new Map()}
     nodes.replaceChildren()
+    canvas.reset(view.data,true)
     view.attempt = attempt
     /** 仅使用本次运行编号，防止迟到的取消命令终止下一轮。 */
     onStarted.onmessage = function started(id) {
@@ -287,6 +295,8 @@ function initializePipeline(bridge, published) {
     /** 诊断只在当前窗口显示，限制保留量并避免输出被解释为 HTML。 */
     onText.onmessage = function append(message) {
       if (view.attempt !== attempt || session !== view) return
+      canvas.update(message)
+      if (message.Detail || message.State?.[0] === 'Execute') return
       if (message.Agent || message.State) {
         const [id,part] = message.Agent ?? message.State
         if (!attempt.outputs.has(id)) {
@@ -336,6 +346,7 @@ function initializePipeline(bridge, published) {
         } catch { status.textContent += ' 请刷新。' }
       }
     } finally {
+      canvas.finish()
       view.attempt = null
       lock(false)
       document.querySelector('#refresh-flow').click()
@@ -370,6 +381,7 @@ function initializePipeline(bridge, published) {
   window.addEventListener('hashchange', enter)
   /** 清空跨项目不能复用的文件、任务、诊断与审阅意见。 */
   function select(selection) {
+    canvas.reset()
     session = selection == null ? null : {selection, staged: new Map()}
     field.value = note.value = cause.value = log.textContent = ''
     for (const name of ['title', 'next', 'repair', 'help', 'route']) document.querySelector('#pipe-' + name).textContent = ''

@@ -23,6 +23,7 @@
   <script src="knowledge.js" defer></script>
   <script src="sessions.js" defer></script>
   <script src="agent.js" defer></script>
+  <script src="canvas.js" defer></script>
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
   <script src="git.js" defer></script>
@@ -137,7 +138,7 @@
         </div>
         <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
-        <div id="recipe-map"></div>
+        <div class="flow-map" id="recipe-map"></div>
         <div id="recipe-edit" hidden>
           <div class="tools"><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
             <button id="recipe-remove">移除节点</button></div>
@@ -385,6 +386,11 @@
         </div>
       </div>
       <button type="button" id="pipe-cancel" hidden>取消执行</button>
+      <section class="panel" id="pipe-canvas" hidden>
+        <div class="tools"><h2>运行画布</h2><span id="canvas-phase"></span></div>
+        <div id="canvas-graphs"></div>
+        <pre id="canvas-detail" aria-label="选中节点详情"></pre>
+      </section>
       <div id="pipe-nodes"></div>
       <pre id="pipe-log" role="log" aria-label="真实命令输出" hidden></pre>
     </section>

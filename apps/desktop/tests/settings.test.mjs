@@ -114,7 +114,7 @@ function installDesktop(config = {}) {
         if (args.changes) window.batch = args.changes
         if (args.change) window.change = args.change
         if (config.cargo) return config.cargo
-        return {version: 4, run: 1, stage: 'Implementation', revision: window.change || window.drift ? 'second' : 'first',
+        return {...config.frozen,version: 4, run: 1, stage: 'Implementation', revision: window.change || window.drift ? 'second' : 'first',
           names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs'],
           files: ['', '', '', '', '', '', '', '', window.change?.body ?? ''], editable: [5, 7, 8],
           tasks: ['T1'], repair: {phase: 'Empty', failed: []}, behavior: true}
@@ -1403,4 +1403,45 @@ test('parallel output follows node identity and cancellation',async function par
   await page.waitForSelector('#pipe-cancel',{state:'hidden'})
   await page.evaluate(() => window.pipeStream.onmessage({Agent:['其他','过期']}))
   assert.equal(await page.locator('#pipe-nodes section').count(),2)
+})
+
+/** 同版子图有独立实例，失败聚焦对应卡片，保留耗时及输出，刷新清空本轮。 */
+test('run canvas separates preview and live subflow attempts', async function runCanvas(t) {
+  const agent = {Agent:1}
+  const child = {steps:[
+    {kind:agent,agent:{provider:'Codex',role:'General',material:'Design',task:'核查接口'},needs:[],when:'Passed'},
+    {kind:'Execute',needs:[agent],when:'Passed'}]}
+  const route = {allowed:true,outcomes:[[agent,true],['Execute',true]]}
+  const calls = [{Subflow:1},{Subflow:2}]
+  const frozen = {template:2,graph:{steps:[...calls.map(kind => ({kind,subflow:1,needs:[],when:'Passed'})),
+    {kind:'Execute',needs:calls,when:'Passed'}]},library:{1:child},route:{allowed:true,children:[[1,1,route],[2,1,route]],outcomes:[[calls[0],true],[calls[1],true],['Execute',true]]}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),frozen})
+  await page.setViewportSize({width:640,height:560})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  const items = page.locator('#canvas-graphs [data-kind=Agent1]')
+  assert.match(await items.first().textContent(),/等待/)
+  await page.check('#pipe-tasks input')
+  await page.fill('#pipe-note','核对')
+  await page.click('#pipe-start')
+  await page.waitForSelector('#pipe-cancel')
+  /** 故意晚于首次成功后发第二路失败，详情须独立保留。 */
+  await page.evaluate(function emitEvents() {
+    const a='子流程1@v1/Agent(1)'
+    const b='子流程2@v1/Agent(1)'
+    for (const message of [{State:[b,'Running']},{Agent:[b,'<img>']},{State:[a,'Succeeded']},
+      {Detail:[b,123,'']},{Detail:[b,null,'协议失败']},{State:[b,'Failed']}]) window.pipeStream.onmessage(message)
+  })
+  assert.match(await items.last().textContent(),/失败 · 123 ms/)
+  assert.match(await page.textContent('#canvas-detail'),/核查接口\n协议失败\n<img>/)
+  assert.equal(await page.locator('#pipe-canvas img').count(),0)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await items.first().click()
+  assert.match(await page.textContent('#canvas-detail'),/子流程1@v1.*已完成/)
+  await page.click('#pipe-cancel')
+  await page.waitForSelector('#pipe-cancel',{state:'hidden'})
+  assert.match(await page.locator('#canvas-graphs [data-kind=Execute]').first().textContent(),/未启动/)
+  await page.click('#pipe-refresh')
+  await page.waitForFunction(() => document.querySelector('#canvas-phase').textContent.includes('预演'))
+  assert.match(await items.last().textContent(),/等待/)
 })

@@ -44,6 +44,8 @@ struct Host<'a> {
     ended: AtomicUsize,
     /// 用于验证终态和汇合时序。
     states: Mutex<BTreeMap<String, NodeState>>,
+    /// 授权拒绝不应产生伪造的运行时间。
+    details: Mutex<Vec<(String, Option<Duration>, String)>>,
 }
 
 impl NodeHost for Host<'_> {
@@ -54,6 +56,14 @@ impl NodeHost for Host<'_> {
         true
     }
 
+    /// 保存每条诊断，便于核对真实线程结果与窗口事件的一致性。
+    fn detail(&self, id: &str, elapsed: Option<Duration>, summary: &str) -> bool {
+        self.details
+            .lock()
+            .unwrap()
+            .push((id.into(), elapsed, summary.into()));
+        true
+    }
     /// 第二个授权未完成时不应有任务运行。汇总授权时两项必须已经结束。
     ///
     /// # Errors
@@ -132,6 +142,7 @@ fn authorizations_join_and_cancel() {
             started: AtomicUsize::new(0),
             ended: AtomicUsize::new(0),
             states: Mutex::default(),
+            details: Mutex::default(),
         };
         let mut audit = String::new();
         let result = dispatch(&graph(), &Documents::default(), &cancel, &host, &mut audit);
@@ -151,6 +162,22 @@ fn authorizations_join_and_cancel() {
             [states["Agent(1)"], states["Agent(2)"], states["Agent(3)"]],
             expected
         );
+        let details = host.details.lock().unwrap();
+        assert_eq!(
+            details.iter().filter(|d| d.1.is_some()).count(),
+            if mode == Refused {
+                0
+            } else if mode == Success {
+                3
+            } else {
+                2
+            }
+        );
+        if mode == Failure {
+            assert!(details
+                .iter()
+                .any(|d| d.0 == "Agent(1)" && d.2 == "模拟失败"));
+        }
         assert!(!audit.contains("建议"));
     }
 }

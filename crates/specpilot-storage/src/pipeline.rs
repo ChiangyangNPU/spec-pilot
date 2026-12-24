@@ -19,6 +19,10 @@ use std::{
 pub struct Pipeline {
     /// 当前运行冻结的流程修订。
     pub template: i64,
+    /// 当前运行创建时的主图，独立于模板编辑器。
+    pub graph: specpilot_core::recipe::Recipe,
+    /// 按固定版本查找子流程，界面以调用路径区分同版的多次使用。
+    pub library: specpilot_core::recipe::Library,
     /// 仅预览，不授予启动权限。
     pub route: specpilot_core::recipe::Route,
     /// 当前研发版本。
@@ -306,6 +310,8 @@ impl ProjectStore {
         Ok(Pipeline {
             route,
             template: flow.recipe.version,
+            graph: flow.recipe.clone(),
+            library: flow.library.clone(),
             version,
             run: flow.run,
             stage: flow.stage,
@@ -442,8 +448,42 @@ pub fn execute(
     if !route.jobs.is_empty() && reload()? != (docs.clone(), source.clone()) {
         return Err(format!("{route_summary} · 材料已变化，未编译。"));
     }
-    let result = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log)
-        .map_err(|reason| format!("{route_summary} · {reason}"))?;
+    use crate::nodes::NodeState;
+    if !host.state("Execute", NodeState::Running) {
+        return Err(format!("{route_summary} · 窗口已关闭。"));
+    }
+    let started = std::time::Instant::now();
+    let verified = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log);
+    // 根节点只报告真实执行器结果，发布报告与阶段推进仍由后面的复核决定。
+    let (status, diagnostic) = match &verified {
+        _ if cancel.load(Ordering::Acquire) => (NodeState::Cancelled, "已取消".into()),
+        Err(reason) => (NodeState::Failed, reason.clone()),
+        Ok(result) => {
+            let failed = result
+                .results
+                .iter()
+                .filter(|(_, (_, ok))| !ok)
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>();
+            let mut summary = format!(
+                "编译和单测退出码 {:?} · {} 项行为断言",
+                result.commands,
+                result.results.len()
+            );
+            if failed.is_empty() {
+                (NodeState::Succeeded, summary)
+            } else {
+                summary.push_str(&format!(" · 未通过 {}", failed.join("、")));
+                (NodeState::Failed, summary)
+            }
+        }
+    };
+    if !host.detail("Execute", Some(started.elapsed()), &diagnostic)
+        || !host.state("Execute", status)
+    {
+        cancel.store(true, Ordering::Release);
+    }
+    let result = verified.map_err(|reason| format!("{route_summary} · {reason}"))?;
     if cancel.load(Ordering::Acquire) || reload()? != (docs.clone(), source.clone()) {
         return Err(format!(
             "{route_summary} · 执行已取消或材料发生变化，结果未采用。"

@@ -44,7 +44,7 @@ function initializeRecipe(bridge) {
   const map = field('map')
   const when = field('when')
   const kind = field('kind')
-  const conditions = {Passed:'全部通过', Failed:'任一失败', Finished:'全部已执行'}
+
   const ends = ['Execute','Block']
   let view
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
@@ -53,55 +53,7 @@ function initializeRecipe(bridge) {
   function draw() {
     field('parallel').value = String(view.graph.parallel ?? 1)
     const steps = view.graph.steps
-    const columns = new Map()
-    const counts = new Map()
-    const points = new Map()
-    for (let i=0; i<steps.length; i++) {
-      for (const s of steps) {
-        if (!columns.has(s.kind) && s.needs.every(dep => columns.has(dep))) {
-          columns.set(s.kind, Math.max(-1,...s.needs.map(dep => columns.get(dep))) + 1)
-        }
-      }
-    }
-    const sizes = new Map()
-    for (const s of steps) {
-      const col = columns.get(s.kind) ?? 0
-      sizes.set(col, (sizes.get(col) ?? 0) + 1)
-    }
-    const height = Math.max(...sizes.values())
-    const board = document.createElement('div')
-    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
-    board.append(svg)
-    for (const step of steps) {
-      const col = columns.get(step.kind) ?? 0
-      const row = counts.get(col) ?? 0
-      counts.set(col, row+1)
-      const x = 8+col*284
-      const y = 8+row*78+(height-sizes.get(col))*39
-      points.set(step.kind,{x,y})
-      const button = document.createElement('button')
-      button.dataset.kind = step.kind
-      button.setAttribute('aria-pressed',String(view.focus === step.kind))
-      button.style.left = x+'px'
-      button.style.top = y+'px'
-      const hint = document.createElement('small')
-      hint.textContent = step.needs.length ? conditions[step.when] : '起点'
-      button.append(stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : ''),hint)
-      board.append(button)
-    }
-    board.style.width = (Math.max(0,...columns.values())*284 + 160)+'px'
-    board.style.height = (Math.max(...counts.values())*78 + 8)+'px'
-    for (const s of steps) {
-      const to = points.get(s.kind)
-      for (const dep of s.needs) {
-        const from = points.get(dep)
-        const edge = document.createElementNS(svg.namespaceURI,'path')
-        edge.setAttribute('d','M'+(from.x+144)+' '+(from.y+30)+' C'+(from.x+214)+' '+(from.y+30)+' '+(to.x-70)+' '+(to.y+30)+' '+to.x+' '+(to.y+30)+' m-6 -4 l6 4 -6 4')
-        if (s.when==='Failed') edge.setAttribute('stroke-dasharray','5 3')
-        svg.append(edge)
-      }
-    }
-    map.replaceChildren(board)
+    const points = drawGraph(map,steps,view.focus)
     const active = steps.find(s => s.kind === view.focus)
     field('edit').hidden = false
     field('name').textContent = stepNames[active.kind]
@@ -267,4 +219,67 @@ function initializeRecipe(bridge) {
     status.textContent = ''
   }
   return {select,discard}
+}
+
+/** 编辑图和运行图共用同一套条件文案。 */
+const conditions = {Passed:'全部通过', Failed:'任一失败', Finished:'全部已执行'}
+
+/**
+ * 根据依赖生成可键盘选中的卡片和方向连线，不接触运行或编辑会话。
+ * @param {HTMLElement} map 承载独立滚动的图容器。
+ * @param {Array} steps 已转换编号的节点列表，编辑中允许临时环。
+ * @param {string} focus 当前选中的节点。
+ * @returns {Map} 已放置的节点坐标。
+ */
+function drawGraph(map, steps, focus) {
+  const columns = new Map()
+  const counts = new Map()
+  const points = new Map()
+  for (let i=0; i<steps.length; i++) {
+    for (const s of steps) {
+      if (!columns.has(s.kind) && s.needs.every(dep => columns.has(dep))) {
+        columns.set(s.kind, Math.max(-1,...s.needs.map(dep => columns.get(dep))) + 1)
+      }
+    }
+  }
+  const sizes = new Map()
+  for (const s of steps) {
+    const col = columns.get(s.kind) ?? 0
+    sizes.set(col, (sizes.get(col) ?? 0) + 1)
+  }
+  const height = Math.max(...sizes.values())
+  const board = document.createElement('div')
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+  board.append(svg)
+  for (const step of steps) {
+    const col = columns.get(step.kind) ?? 0
+    const row = counts.get(col) ?? 0
+    counts.set(col, row+1)
+    const x = 8+col*284
+    const y = 8+row*78+(height-sizes.get(col))*39
+    points.set(step.kind,{x,y})
+    const button = document.createElement('button')
+    button.dataset.kind = step.kind
+    button.setAttribute('aria-pressed',String(focus === step.kind))
+    button.style.left = x+'px'
+    button.style.top = y+'px'
+    const hint = document.createElement('small')
+    hint.textContent = step.needs.length ? conditions[step.when] : '起点'
+    button.append(stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : ''),hint)
+    board.append(button)
+  }
+  board.style.width = (Math.max(0,...columns.values())*284 + 160)+'px'
+  board.style.height = (Math.max(...counts.values())*78 + 8)+'px'
+  for (const s of steps) {
+    const to = points.get(s.kind)
+    for (const dep of s.needs) {
+      const from = points.get(dep)
+      const edge = document.createElementNS(svg.namespaceURI,'path')
+      edge.setAttribute('d','M'+(from.x+144)+' '+(from.y+30)+' C'+(from.x+214)+' '+(from.y+30)+' '+(to.x-70)+' '+(to.y+30)+' '+to.x+' '+(to.y+30)+' m-6 -4 l6 4 -6 4')
+      if (s.when==='Failed') edge.setAttribute('stroke-dasharray','5 3')
+      svg.append(edge)
+    }
+  }
+  map.replaceChildren(board)
+  return points
 }
