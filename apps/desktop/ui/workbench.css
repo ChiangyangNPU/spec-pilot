@@ -68,3 +68,8 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 .intro { padding-left: 20px; line-height: 1.9; }
 .intro li { margin-bottom: 10px; }
 .intro li::marker { color: var(--accent); font-weight: 700; }
+
+/* 评审与作者各自滚动，保持标题及下一次授权入口可见。 */
+#handoff { margin-top: 18px; }
+#handoff pre { max-height: 32vh; overflow: auto; }
+#handoff details { margin-top: 12px; }

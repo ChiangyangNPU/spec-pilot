@@ -11,23 +11,53 @@ function initializeAgent(bridge, refresh) {
   const stop = document.querySelector('#agent-cancel')
   const title = document.querySelector('#agent-run')
   const status = document.querySelector('#agent-status')
+  const role = document.querySelector('#agent-role')
+  const peer = document.querySelector('#agent-peer')
+  const revise = document.querySelector('#agent-revise')
+  const draft = document.querySelector('#agent-draft')
+  const handoff = document.querySelector('#handoff')
+  let last
   let current
   let active
+
+  /**
+   * 把作者结果和评审意见分别投影到纯文本区，空值清除上个阶段的交接。
+   * @param {object|null} next 原任务、目标文件、候选和可选评审意见。
+   */
+  function present(next) {
+    last = next
+    handoff.hidden = !next
+    draft.textContent = next?.candidate ?? ''
+    draft.dataset.target = next?.target ?? ''
+    document.querySelector('#agent-task').textContent = next?.task ?? ''
+    document.querySelector('#agent-feedback').textContent = next?.feedback ?? '等待独立评审'
+    document.querySelector('#agent-author').textContent = next ? next.author + ' · ' + (next.target || '自由任务') : ''
+    peer.hidden = !next || !!next.feedback
+    revise.hidden = !next?.feedback
+  }
 
   /** 外部任务期间仍可查看其他页面，避免撤销唯一的取消入口。 */
   function lock(busy) {
     for (const button of document.querySelectorAll('#choose-project,#home-open,#clear-project')) button.disabled = busy
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#pipeline').inert = busy
-    prompt.disabled = busy
+    prompt.disabled = role.disabled = busy
+    peer.disabled = revise.disabled = busy || current?.flow?.status !== 'Active'
     send.disabled = busy || current?.flow?.status !== 'Active'
     stop.hidden = true
   }
 
   /** 仅提交用户输入及运行版本。取消后仍要等待进程退出，不能提前释放本次编号。 */
-  async function start() {
+  async function start(event) {
     if (active || send.disabled) return
-    if (!prompt.value.trim()) {
+    const button = event.currentTarget
+    const following = button === peer || button === revise
+    if (following && !last) return
+    const task = following ? last : {
+      role: role.value, task: prompt.value, target: prompt.dataset.target, author: role.selectedOptions[0].textContent,
+      candidate: null, feedback: null
+    }
+    if (!task.task.trim()) {
       status.textContent = '请输入任务。'
       return
     }
@@ -55,9 +85,15 @@ function initializeAgent(bridge, refresh) {
     output.replaceChildren()
     status.textContent = '请在系统窗口核对发送内容。'
     try {
-      const result = await bridge('agent_turn', {selection: current.selection, ticket, prompt: prompt.value, onStarted, onText})
+      const assignment = {role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback}
+      const result = await bridge('agent_turn', {selection: current.selection, ticket, assignment, onStarted, onText})
       if (active === request) {
-        output.dataset.completed = String(result.status === 'Completed')
+        const done = result.status === 'Completed' && !!result.body?.trim()
+        if (done) {
+          output.textContent = result.body
+          present(button === peer ? {...task, feedback: result.body} : {...task, candidate: result.body, feedback: null})
+        }
+        output.dataset.completed = String(done)
         const label = {Completed: '任务完成', Cancelled: '已取消', Failed: '任务失败', Denied: '请求被拒绝'}
         status.textContent = (label[result.status] || '会话未完成') + ' · ' + result.status
       }
@@ -67,7 +103,7 @@ function initializeAgent(bridge, refresh) {
       if (active === request) {
         active = null
         lock(false)
-        send.disabled = true
+        send.disabled = peer.disabled = revise.disabled = true
         await refresh()
       }
     }
@@ -88,18 +124,22 @@ function initializeAgent(bridge, refresh) {
       }
     }
   }
-  send.addEventListener('click', start)
+  for (const button of [send, peer, revise]) button.addEventListener('click', start)
   stop.addEventListener('click', cancel)
-  /** 仅在项目或运行发生变化时清空输出，刷新同一运行保留最后一轮回复。 */
+  /** 仅在项目、运行或阶段发生变化时清空输出，刷新同一运行保留最后一轮回复。 */
   return function select(selection, snapshot) {
     const flow = snapshot?.current
-    if (current?.selection !== selection || current?.flow?.run !== flow?.run) {
+    if (current?.selection !== selection || current?.flow?.run !== flow?.run || current?.flow?.stage !== flow?.stage) {
+      present(null)
+      role.value = 'General'
+      prompt.dataset.target = ''
+      output.dataset.completed = 'false'
       output.replaceChildren()
       prompt.value = ''
       status.textContent = '等待提交任务'
     }
     current = {selection, flow, version: snapshot?.version}
-    send.disabled = !!active || flow?.status !== 'Active'
+    send.disabled = peer.disabled = revise.disabled = !!active || flow?.status !== 'Active'
     title.textContent = flow?.status === 'Active' ? '当前运行 #' + flow.run : '请在运行中心创建或恢复运行。'
   }
 }
@@ -108,8 +148,10 @@ function initializeAgent(bridge, refresh) {
  * 准备一份可在发送前编辑的任务。未激活运行或拒绝覆盖时不修改原输入。
  * @param {string} prompt 希望用户核对的文本。
  * @param {HTMLElement} status 来源页面的反馈区域。
+ * @param {string} role 根据产物建议的角色。
+ * @param {string} target 载入回复时必须一致的文件名。
  */
-async function prepareAgent(prompt, status) {
+async function prepareAgent(prompt, status, role, target) {
   const input = document.querySelector('#agent-input')
   if (document.querySelector('#agent-send').disabled || document.querySelector('#agent').inert) {
     status.textContent = '请先在运行中心创建或恢复运行，等待已有任务结束。'
@@ -117,20 +159,27 @@ async function prepareAgent(prompt, status) {
   }
   if (input.value && !(await confirmAction('替换 Agent 页已有的任务输入？'))) return
   input.value = prompt
+  input.dataset.target = target
+  document.querySelector('#agent-role').value = role
   location.hash = 'agent'
 }
 
 /**
  * 取得本次运行的已完成文本。调用方只允许将返回值填入未发布编辑区。
  * @param {HTMLElement} status 来源页面的反馈区域。
+ * @param {string} target 当前目标文件名。
  * @returns {Promise<string|null>} 确认采用时返回原始回复。
  */
-async function agentCandidate(status) {
-  const output = document.querySelector('#agent-output')
-  if (!output.textContent || output.dataset.completed !== 'true') {
+async function agentCandidate(status, target) {
+  const output = document.querySelector('#agent-draft')
+  if (output.dataset.target && output.dataset.target !== target) {
+    status.textContent = '候选属于 ' + output.dataset.target + '，请返回对应文件。'
+    return null
+  }
+  if (!output.textContent || document.querySelector('#agent-send').disabled) {
     status.textContent = '请先完成一个 Agent 文本任务。'
     return null
   }
   const value = output.textContent
-  return await confirmAction('载入同一运行最近的完整回复作为候选？请核对目标文件和正文后另行发布。') ? value : null
+  return await confirmAction('载入同一运行最近的作者候选？请核对目标文件和正文后另行发布。') ? value : null
 }

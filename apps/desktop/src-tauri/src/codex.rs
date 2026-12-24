@@ -39,6 +39,16 @@ pub(crate) fn cancel_codex(state: State<'_, CodexState>, id: u32) -> Result<bool
     state.0.cancel(id)
 }
 
+/// 流式增量只供预览。完整终态返回同一批文本，避免跨通道到达次序影响交接。
+#[derive(serde::Serialize)]
+pub(crate) struct Answer {
+    /// 延续会话状态与版本的平铺字段。
+    #[serde(flatten)]
+    report: CodexReport,
+    /// 只向发起窗口返回已确认的完整正文。
+    body: Option<String>,
+}
+
 /// 将用户提交的单轮文本送至隔离配置的临时会话，输出经专属通道返回。
 ///
 /// # Errors
@@ -49,18 +59,17 @@ pub(crate) async fn agent_turn(
     state: State<'_, CodexState>,
     selection: u32,
     ticket: specpilot_storage::operation::Ticket,
-    prompt: String,
+    assignment: specpilot_storage::collaboration::Assignment,
     on_started: Channel<u32>,
     on_text: Channel<String>,
-) -> Result<CodexReport, String> {
+) -> Result<Answer, String> {
     use tauri::Manager;
-    if prompt.trim().is_empty() || prompt.len() > 8192 || prompt.contains('\0') {
-        return Err("请输入 1 至 8192 字节的任务。".into());
-    }
+    let prompt = assignment.prompt()?;
+    let label = assignment.label();
     let run = state.0.begin()?;
     let app = window.app_handle().clone();
     let cli = Installation::locate().ok_or("未发现 Codex 原生程序。")?;
-    let notice=format!("{}\n\n将以 OPENAI_API_KEY 连接 OpenAI，可能产生费用。只提交下方文本和 CLI 必需上下文，不附加项目文件。禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",cli.path().display());
+    let notice=format!("{}\n\n{label}\n将以 OPENAI_API_KEY 连接 OpenAI，可能产生费用。只提交下方文本和 CLI 必需上下文，不附加项目文件。禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",cli.path().display());
     let allowed = tauri::async_runtime::spawn_blocking(move || {
         window
             .dialog()
@@ -77,15 +86,24 @@ pub(crate) async fn agent_turn(
     }
     crate::project::with_project(app, selection, move |_, store| {
         let mut report = None;
-        store.operation(ticket, "Codex", |_| {
+        store.operation(ticket, &label, |flow| {
+            assignment.validate(flow)?;
+            let mut body = String::new();
             on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
             let result = cli
                 .stream(u64::from(run.id) + 1, prompt, &run.cancelled, |text| {
+                    body.push_str(text);
                     on_text.send(text.to_owned()).is_ok()
                 })
                 .map_err(String::from)?;
             let summary = format!("Codex {} · {:?}", result.version, result.status);
-            report = Some(result);
+            if result.completed() {
+                assignment.settle(flow, &body)?;
+            }
+            report = Some(Answer {
+                body: result.completed().then_some(body),
+                report: result,
+            });
             Ok(summary)
         })?;
         report.ok_or("缺少终态。".into())

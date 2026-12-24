@@ -3,6 +3,7 @@
 
 #![deny(missing_docs)]
 pub mod approval;
+pub mod collaboration;
 pub mod manuscript;
 pub mod operation;
 pub mod pipeline;

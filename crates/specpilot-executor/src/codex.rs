@@ -34,6 +34,13 @@ pub struct CodexReport {
     pub output: bool,
 }
 
+impl CodexReport {
+    /// 仅接受经过协议和进程终态校验的完整结果，取消或拒绝均不可交接。
+    pub fn completed(&self) -> bool {
+        self.status == Status::Completed
+    }
+}
+
 /// 已解析的本机原生入口。页面不能构造该类型。
 pub struct Installation(PathBuf);
 impl Installation {

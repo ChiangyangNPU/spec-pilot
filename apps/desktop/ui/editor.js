@@ -129,11 +129,11 @@ function initializeEditor(bridge, published) {
   }
   /** 准备需求任务，模型发送与项目发布分开确认。 */
   function prepare() {
-    prepareAgent('按目标整理 Markdown 需求，只返回正文。包含功能需求、非功能需求、待确认问题三个二级标题。用四列表格列出 FR-1 或 NFR-1、名称、行为、唯一 AC 编号和可测标准。未决问题用数字编号四列表格列出。不要假设问题已经确认。目标如下\n' + text.value, status)
+    prepareAgent('按目标整理 Markdown 需求，只返回正文。包含功能需求、非功能需求、待确认问题三个二级标题。用四列表格列出 FR-1 或 NFR-1、名称、行为、唯一 AC 编号和可测标准。未决问题用数字编号四列表格列出。不要假设问题已经确认。目标如下\n' + text.value, status, 'Analyst', 'docs/01-srs.md')
   }
   /** 载入只改变当前输入，用户可继续编辑和预览。 */
   async function insertReply() {
-    const reply = await agentCandidate(status)
+    const reply = await agentCandidate(status, 'docs/01-srs.md')
     if (!reply) return
     text.value = reply
     changed()

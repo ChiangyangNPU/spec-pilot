@@ -97,6 +97,7 @@ function installDesktop(config = {}) {
         if (args.id === 0) window.cancelExecution('已取消')
         return true
       case 'agent_turn':
+        window.assignment = args.assignment
         args.onStarted.onmessage(0)
         window.stream = args.onText
         window.stream.onmessage('<b>回复</b>')
@@ -868,7 +869,7 @@ test('agent proposal stays unpublished until a user decision', async function pr
   assert.match(await page.inputValue('#agent-input'), /输出参数/)
   assert.equal(await page.evaluate(() => window.stream), undefined)
   await page.click('#agent-send')
-  await page.evaluate(() => window.codexDone({status: 'Completed', version: '0.180.0'}))
+  await page.evaluate(() => window.codexDone({status: 'Completed', version: '0.180.0', body: '<b>回复</b>'}))
   await page.waitForSelector('#agent-output[data-completed=true]')
   await page.click('a[href="#editor"]')
   await page.click('#srs-insert')
@@ -893,4 +894,41 @@ test('cargo template exposes reviewed modules and protects manifest', async func
   await page.selectOption('#pipe-file', '10')
   assert.equal(await page.inputValue('#pipe-text'), 'pub fn run() {}')
   assert.equal(await page.isVisible('#pipe-publish'), true)
+})
+
+/** 评审和修订使用原始任务，独立意见不得成为可写候选，取消不清空已完成作者结果。 */
+test('role handoff keeps author and reviewer text separate', async function handoff(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#editor"]')
+  await page.fill('#srs', '需求目标')
+  await page.click('#srs-compose')
+  assert.equal(await page.inputValue('#agent-role'), 'Analyst')
+  /** 完成本轮模拟会话并等待版本刷新，返回本次实际派发的任务。 */
+  async function finish(button, body) {
+    await page.click(button)
+    await page.waitForSelector('#agent-cancel')
+    await page.evaluate(text => window.codexDone({status: 'Completed', body: text}), body)
+    await page.waitForFunction(() => !document.querySelector('#agent-send').disabled)
+    return page.evaluate(() => window.assignment)
+  }
+  const initial = await finish('#agent-send', '作者初稿')
+  await page.fill('#agent-input', '无关任务')
+  const review = await finish('#agent-peer', '<img>补充标准')
+  assert.deepEqual(review, {...initial, candidate: '作者初稿'})
+  assert.equal(await page.locator('#agent-feedback img').count(), 0)
+  assert.equal(await page.textContent('#agent-draft'), '作者初稿')
+  const revise = await finish('#agent-revise', '作者修订')
+  assert.deepEqual(revise, {...review, feedback: '<img>补充标准'})
+  await page.click('#agent-peer')
+  await page.click('#agent-cancel')
+  await page.waitForFunction(() => !document.querySelector('#agent-send').disabled)
+  assert.equal(await page.textContent('#agent-draft'), '作者修订')
+  await page.click('a[href="#editor"]')
+  await page.click('#srs-insert')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.querySelector('#srs').value === '作者修订')
+  assert.equal(await page.evaluate(() => window.edit), null)
 })

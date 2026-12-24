@@ -478,8 +478,12 @@ pub fn execute(
         ));
         if !state.failed.is_empty() {
             flow.proof = None;
+            flow.handoff = None;
             flow.stage = Stage::Implementation;
             return Ok(format!("{summary}\n待修复 {:?}", state.failed));
+        }
+        if flow.stage != Stage::Test {
+            flow.handoff = None;
         }
         flow.stage = Stage::Test;
     }

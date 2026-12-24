@@ -49,6 +49,9 @@ pub struct Flow {
     /// 正在执行的宿主任务名，仅作中断恢复标记。
     #[serde(default)]
     pub pending: String,
+    /// 最近一次已完成的作者或评审交接摘要。旧事件默认无可复用交接。
+    #[serde(default)]
+    pub handoff: Option<String>,
     /// 当前候选的构建与验收证明，旧运行默认空。
     #[serde(default)]
     pub proof: Option<Proof>,
@@ -74,6 +77,7 @@ impl Flow {
                 confirmed: String::new(),
                 frozen: String::new(),
                 pending: String::new(),
+                handoff: None,
                 proof: None,
                 repairs: Vec::new(),
                 failed_source: String::new(),
@@ -98,6 +102,7 @@ impl Flow {
             return None;
         }
         let mut next = self.clone();
+        next.handoff = None;
         match self.stage {
             Stage::Requirements => {
                 next.confirmed = revision.into();

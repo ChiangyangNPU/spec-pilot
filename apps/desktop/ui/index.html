@@ -151,14 +151,32 @@
     <section id="agent" class="workspace" hidden>
       <p id="agent-run">请在运行中心创建或恢复运行。</p>
       <div class="panel">
-        <h2>Codex · 独立文本任务</h2>
-        <p>每次开启新会话，仅发送下方文本。不会自动附加项目文件。需要 OPENAI_API_KEY，调用可能产生费用。</p>
+        <div class="tools"><h2>Codex · 角色协作</h2>
+          <label for="agent-role">作者角色</label>
+          <select id="agent-role">
+            <option value="General">通用助手</option><option value="Analyst">需求分析师</option>
+            <option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option>
+          </select>
+        </div>
+        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。需要 OPENAI_API_KEY，逐次授权，可能产生费用。</p>
         <textarea rows="5" aria-label="Agent 任务" id="agent-input" placeholder="输入问题或粘贴已核对的材料，请勿包含凭据…"></textarea>
         <div class="tools">
           <button type="button" class="primary" disabled id="agent-send">核对并发送</button>
           <button type="button" hidden id="agent-cancel">取消任务</button>
           <button type="button" class="jump" data-page="center">运行中心 →</button>
         </div>
+      </div>
+      <div id="handoff" hidden>
+        <div class="tools"><h2 id="agent-author"></h2>
+          <button type="button" id="agent-peer">发起独立评审</button>
+          <button type="button" id="agent-revise">交回作者修订</button>
+        </div>
+        <details><summary>查看交接使用的原任务</summary><pre id="agent-task"></pre></details>
+        <div class="columns">
+          <div><h3>作者候选</h3><pre id="agent-draft"></pre></div>
+          <div><h3>评审意见</h3><pre id="agent-feedback"></pre></div>
+        </div>
+        <p>评审使用独立上下文，可能使用同一账号。只有作者候选可载入编辑器，仍需人工核对。</p>
       </div>
       <div class="panel"><h2>实时输出</h2><p id="agent-status" role="status">等待提交任务</p>
         <pre id="agent-output" tabindex="0" role="log" aria-label="Agent 输出"></pre>
