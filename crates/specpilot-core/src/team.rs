@@ -65,12 +65,25 @@ pub enum Intent {
         /// 本地宿主核验的正式文件摘要。
         revision: String,
     },
+    /// 给当前指派中的修订追加一条公开给空间成员的评论。
+    Comment {
+        /// 最后核对的审批事件。
+        expected: i64,
+        /// 当前需求原始字节摘要。
+        revision: String,
+        /// 所见最新评论序号，避免重放或遗漏并发回复。
+        seen: i64,
+        /// 用户逐次确认的明文。
+        note: Note,
+    },
     /// 针对已存在的修订指派或决定。
     Review {
         /// 所见最新事件号。
         expected: i64,
         /// 所见正式需求摘要。
         revision: String,
+        /// 决定前需读过所有新评论。
+        seen: i64,
         /// 由服务端按角色校验。
         decision: Decision,
     },
@@ -115,6 +128,54 @@ pub enum Kind {
     Revoked,
 }
 
+/// 评论输入与服务签发的身份和序号分离。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    /// 可选需求条目，缺省讨论整份需求。
+    pub target: Option<String>,
+    /// 单行纯文本，限制 UTF-8 字节与方向控制。
+    pub text: String,
+}
+
+impl Note {
+    /// 服务仅检查编号语法。真实存在且唯一的定义需要由持有正式文件的桌面核验。
+    pub fn valid(&self) -> bool {
+        self.target.as_deref().is_none_or(|id| {
+            id.len() <= 48
+                && id
+                    .strip_prefix("FR-")
+                    .or_else(|| id.strip_prefix("NFR-"))
+                    .is_some_and(|rest| {
+                        rest.split('-')
+                            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+                    })
+        }) && !self.text.trim().is_empty()
+            && self.text.len() <= 480
+            && !self.text.chars().any(|c| {
+                c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+    }
+}
+
+/// 发布事件号区分再次采用相同摘要的两次讨论。
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Comment {
+    /// 空间内的连续评论序号。
+    pub id: i64,
+    /// 本轮发布事件号。
+    pub publication: i64,
+    /// 对应发布的摘要。
+    pub revision: String,
+    /// 经认证的发送人。
+    pub member: String,
+    /// 服务器时间，单位为秒。
+    pub at: i64,
+    /// 不可变的原始意见。
+    pub note: Note,
+}
+
 /// 最近一次核对所得信息，不包含成员秘密或本地路径。
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +186,10 @@ pub struct Workspace {
     pub member: String,
     /// 当前身份在本空间内的职责。
     pub role: Role,
+    /// 最新发布事件号，未发布时为零。
+    pub publication: i64,
+    /// 按独立序号降序的最近二十条讨论。
+    pub comments: Vec<Comment>,
     /// 按版本降序，至多二十项。
     pub entries: Vec<Entry>,
 }
@@ -157,6 +222,40 @@ impl Workspace {
         self.entries.first().map_or(0, |entry| entry.version)
     }
 
+    /// 所见最新评论序号，空讨论使用零作为初始比较值。
+    pub fn seen(&self) -> i64 {
+        self.comments.first().map_or(0, |comment| comment.id)
+    }
+
+    /// 将讨论按连续序号核对，当前发布的评论必须与活动需求一致。
+    pub fn discussion_valid(&self) -> bool {
+        let seen = self.seen();
+        let top = self.version();
+        let recent = self.entries.iter().find(|e| e.kind == Kind::Published);
+        (if top == 0 {
+            self.publication == 0
+        } else {
+            (1..=top).contains(&self.publication)
+        }) && recent.map_or_else(
+            || self.publication == 0 || self.publication <= top - 20,
+            |e| e.version == self.publication,
+        ) && (0..=9_007_199_254_740_991).contains(&seen)
+            && self.comments.len() == seen.min(20) as usize
+            && self.comments.iter().enumerate().all(|(i, c)| {
+                c.id == seen - i as i64
+                    && c.at > 0
+                    && c.note.valid()
+                    && member_name(&c.member)
+                    && (1..=self.publication).contains(&c.publication)
+                    && valid_hex(&c.revision, 64)
+                    && (c.publication != self.publication
+                        || self
+                            .entries
+                            .first()
+                            .is_some_and(|e| e.revision == c.revision))
+            })
+    }
+
     /// 核对身份、完整的尾部窗口及可无损传给网页的版本，拒绝截断或乱序响应。
     pub fn matches(&self, link: &Link) -> bool {
         let top = self.version();
@@ -164,6 +263,7 @@ impl Workspace {
             && self.member == link.member
             && (0..=9_007_199_254_740_991).contains(&top)
             && self.entries.len() == top.min(20) as usize
+            && self.discussion_valid()
             && self.entries.iter().enumerate().all(|(index, e)| {
                 e.version == top - index as i64
                     && e.valid()
@@ -197,6 +297,16 @@ impl Entry {
             Kind::Revoked => reviewer == &self.member || self.author == self.member,
             Kind::Published => false,
         }
+    }
+
+    /// 仅当前指派中的两方可追加评论，决定、撤权或改派后按最新参与者重算。
+    pub fn may_comment(&self, member: &str, role: Role) -> bool {
+        self.valid()
+            && self.kind == Kind::Assigned
+            && match role {
+                Role::Publisher => self.author == member,
+                Role::Reviewer => self.reviewer.as_deref() == Some(member),
+            }
     }
 
     /// 判断当前主体是否能在此事件后追加决定。目标评审人的实际授权由数据库事务查验。

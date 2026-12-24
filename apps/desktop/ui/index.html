@@ -138,7 +138,7 @@
       </details>
       <details class="panel" id="team-panel" hidden>
         <summary>团队空间 · <span id="team-mode">个人离线</span></summary>
-        <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，可选择分享正式需求摘要和完整提交号。草稿和源码留在本机。</p>
+        <p>只在本次打开项目期间连接自托管服务。通过 Git 等渠道交换原文，可选择分享正式需求摘要和完整提交号。评论明文对全空间可见。草稿和源码留在本机。</p>
         <div class="tools">
           <button type="button" id="team-connect">选择连接文件</button>
           <button type="button" id="team-refresh" hidden>重新核对</button>
@@ -162,6 +162,17 @@
             <label>评审人账号 <input id="team-reviewer" maxlength="40" autocomplete="off"></label>
             <button id="team-assign">指派评审</button>
           </div>
+          <section id="team-discussion" hidden aria-labelledby="team-comments-title">
+            <h3 id="team-comments-title">评审评论</h3>
+            <div id="team-compose" hidden>
+              <label>评论位置 <select id="team-target"></select></label>
+              <label for="team-note">单行意见 · 最多 480 字节</label>
+              <input id="team-note" maxlength="480" autocomplete="off" placeholder="空间成员可见，请勿填写敏感信息">
+              <div class="tools"><button id="team-send">发送评论</button><small id="team-bytes"></small></div>
+            </div>
+            <small>最近 20 条 · 标注原发布版本</small>
+            <ol id="team-comments"></ol>
+          </section>
           <div id="team-decision" hidden>
             <h3>待我评审 · 本机正式需求</h3>
             <pre id="team-material" tabindex="0"></pre>

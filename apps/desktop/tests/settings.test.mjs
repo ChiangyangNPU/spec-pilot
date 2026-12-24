@@ -2636,3 +2636,39 @@ test('team Git association is explicit and never supplied by the page', async fu
   await page.click('#team-leave')
   assert.equal(await page.textContent('#team-commit'),'')
 })
+
+/** 同摘要的历史意见仍标记旧版，拒绝超长评论，重读仅恢复同一任务的草稿。 */
+test('team comments keep the original publication and clear private input on leave', async function teamComments(t) {
+  const revision = 'a'.repeat(64)
+  const team = {origin:'https://example.org',local:revision,targets:['FR-1'],workspace:{
+    member:'alice',role:'Publisher',space:'c'.repeat(32),publication:5,
+    entries:[{member:'alice',author:'alice',reviewer:'bob',kind:'Assigned',version:6,revision,at:200}],
+    comments:[{id:1,publication:1,revision,at:100,member:'bob',note:{text:'<b>旧意见</b>',target:null}}]
+  }}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.setViewportSize({width:640,height:560})
+  await page.click('#home-open')
+  await page.click('#team-panel > summary')
+  await page.click('#team-connect')
+  await page.waitForSelector('#team-note')
+  assert.match(await page.textContent('#team-comments'),/历史发布 #1/)
+  assert.equal(await page.locator('#team-comments b').count(),0)
+  await page.fill('#team-note','需'.repeat(161))
+  assert.ok(await page.isDisabled('#team-send'))
+  await page.selectOption('#team-target','FR-1')
+  await page.fill('#team-note','本次意见')
+  await page.evaluate(() => { window.conflict = true })
+  await page.click('#team-send')
+  await page.waitForSelector('#team-view',{state:'hidden'})
+  await page.evaluate(() => { window.conflict = false })
+  await page.click('#team-refresh')
+  await page.waitForSelector('#team-note')
+  assert.equal(await page.inputValue('#team-note'),'本次意见')
+  await page.click('#team-send')
+  assert.deepEqual(await page.evaluate(() => window.teamCalls.at(-1).action),{kind:'Comment',expected:6,revision,note:{target:'FR-1',text:'本次意见'}})
+  assert.equal(await page.inputValue('#team-note'),'')
+  await page.fill('#team-note','本机草稿')
+  await page.click('#team-leave')
+  assert.equal(await page.textContent('#team-comments'),'')
+  assert.equal(await page.inputValue('#team-note'),'')
+})

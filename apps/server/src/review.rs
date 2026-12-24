@@ -1,5 +1,5 @@
 //! 在认证事务内维护追加式空间事件。只读取最近二十项，每项都可独立说明所见状态。
-use crate::{Error, Role};
+use crate::{comments, Error, Role};
 use rusqlite::{params, Connection, Transaction};
 use specpilot_core::{
     audit::valid_hex,
@@ -88,11 +88,25 @@ pub(super) fn apply(
             }
             (revision, member, None, "Published", commit)
         }
+        Intent::Comment {
+            expected,
+            revision,
+            seen,
+            note,
+        } => {
+            let e = latest
+                .filter(|e| e.version == expected && e.revision == revision)
+                .ok_or(Error::Conflict)?;
+            comments::check(tx, seen)?;
+            return comments::append(tx, e, member, role, note);
+        }
         Intent::Review {
             expected,
             revision,
             decision,
+            seen,
         } => {
+            comments::check(tx, seen)?;
             let e = latest
                 .filter(|e| e.version == expected && e.revision == revision)
                 .ok_or(Error::Conflict)?;
@@ -167,7 +181,7 @@ mod tests {
             .unwrap();
         let link: Link = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("ALTER TABLE events DROP COLUMN git_commit; PRAGMA user_version=2;
+        db.execute_batch("DROP TABLE comments; DROP INDEX publications; ALTER TABLE events DROP COLUMN git_commit; PRAGMA user_version=2;
             INSERT INTO events(member,revision,at,author) VALUES('alice',lower(hex(randomblob(32))),123,'alice');").unwrap();
         assert!(Service::open(&path).is_err());
         Service::upgrade(&path).unwrap();
@@ -228,6 +242,7 @@ mod tests {
             revision: text.repeat(64),
         };
         let task = |n, text: &str, decision| Intent::Review {
+            seen: 0,
             expected: n,
             revision: text.repeat(64),
             decision,

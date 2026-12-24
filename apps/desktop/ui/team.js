@@ -26,6 +26,13 @@ function initializeTeam(invoke) {
   const material = document.querySelector('#team-material')
   const approve = document.querySelector('#team-approve')
   const reject = document.querySelector('#team-reject')
+  const discussion = document.querySelector('#team-discussion')
+  const comments = document.querySelector('#team-comments')
+  const compose = document.querySelector('#team-compose')
+  const note = document.querySelector('#team-note')
+  const position = document.querySelector('#team-target')
+  const bytes = document.querySelector('#team-bytes')
+  const send = document.querySelector('#team-send')
   const labels = {Published:'待指派',Assigned:'待评审',Approved:'已通过',Rejected:'已退回',Revoked:'撤权失效'}
   let current
 
@@ -33,6 +40,44 @@ function initializeTeam(invoke) {
   function busy() {
     return !!current?.pending
   }
+
+  /** 按实际 UTF-8 字节反馈剩余容量，服务端复核长度和控制符。 */
+  function countBytes() {
+    const size = new TextEncoder().encode(note.value.trim()).length
+    bytes.textContent = size+' / 480 字节'
+    send.disabled = size === 0 || size > 480
+  }
+
+  /** 保留同一次指派中尚未发出的意见。换项目、退出或更换任务时销毁。 */
+  function renderDiscussion(data) {
+    const workspace = data?.workspace
+    const head = workspace?.entries[0]
+    const items = workspace?.comments ?? []
+    discussion.hidden = !items.length && !data?.targets
+    compose.hidden = !data?.targets
+    position.replaceChildren(new Option('整份需求',''))
+    note.value = ''
+    comments.replaceChildren()
+    if (current && data && current.draft?.version !== head?.version) current.draft = null
+    if (data?.targets) {
+      for (const id of data.targets) position.add(new Option(id,id))
+      if (current.draft) {
+        note.value = current.draft.text
+        position.value = current.draft.target
+      }
+    }
+    countBytes()
+    for (const item of items) {
+      const row = document.createElement('li')
+      const meta = document.createElement('small')
+      const message = document.createElement('p')
+      meta.textContent = (item.publication === workspace.publication ? '当前' : '历史')+'发布 #'+item.publication+' · '+(item.note.target || '整份需求')+' · '+item.member+' · '+new Date(item.at*1000).toLocaleString()
+      message.textContent = item.note.text
+      row.append(meta,message)
+      comments.append(row)
+    }
+  }
+  note.addEventListener('input',countBytes)
 
   /** 断开或发生错误后立即收起旧记录，取消所有旧版本对应的写入入口。 */
   function render() {
@@ -47,6 +92,7 @@ function initializeTeam(invoke) {
     history.replaceChildren()
     task.textContent = reviewer.value = material.textContent = ''
     decision.hidden = assignment.hidden = true
+    renderDiscussion(data)
     view.hidden = !data
     if (!data) return
     const {origin,workspace} = data
@@ -82,9 +128,16 @@ function initializeTeam(invoke) {
     if (!owner || busy()) return
     const target = event.currentTarget
     const action = {kind:target === connect ? 'Connect' : target === leave ? 'Leave' : 'Refresh'}
-    if ([publish,publishGit,assign,approve,reject].includes(target)) {
+    if (!compose.hidden && owner.data) {
+      owner.draft = {version:owner.data.workspace.entries[0].version,text:note.value,target:position.value}
+    }
+    if ([publish,publishGit,assign,approve,reject,send].includes(target)) {
       if (!owner.data?.local) return
       action.kind = target === publishGit ? 'PublishGit' : target === publish ? 'Publish' : 'Review'
+      if (target === send) {
+        action.kind = 'Comment'
+        action.note = {target:position.value || null,text:note.value.trim()}
+      }
       if (target === assign) action.decision = {kind:'Assign',reviewer:reviewer.value.trim()}
       if (target === approve || target === reject) action.decision = {kind:target === approve ? 'Approve' : 'Reject'}
       action.expected = owner.data.workspace.entries[0]?.version ?? 0
@@ -96,6 +149,7 @@ function initializeTeam(invoke) {
     try {
       const data = await invoke('team_sync',{selection:owner.selection,action})
       if (owner !== current) return
+      if (!data || target === send) owner.draft = null
       owner.data = data
       owner.connected = !!data
       status.textContent = ''
@@ -119,6 +173,6 @@ function initializeTeam(invoke) {
     status.textContent = ''
     render()
   }
-  for (const button of [connect,refresh,publish,publishGit,leave,assign,approve,reject]) button.addEventListener('click',request)
+  for (const button of [connect,refresh,publish,publishGit,leave,assign,approve,reject,send]) button.addEventListener('click',request)
   return {select,busy}
 }

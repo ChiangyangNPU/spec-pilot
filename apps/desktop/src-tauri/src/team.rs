@@ -3,7 +3,7 @@ use crate::project::{with_project, ProjectState};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::valid_hex,
-    team::{allowed_origin, member_name, Decision, Intent, Link, Request, Workspace},
+    team::{allowed_origin, member_name, Decision, Intent, Link, Note, Request, Workspace},
 };
 use specpilot_executor::git::Repository;
 use std::{io::Read, path::Path, time::Duration};
@@ -18,6 +18,8 @@ pub(crate) struct Session {
     version: Option<i64>,
     /// 与最后一次响应绑定的完整提交号，窗口不能覆盖。
     commit: Option<String>,
+    /// 最后一次发给此窗口的最新评论序号，用于服务端并发比较。
+    seen: i64,
 }
 
 /// 页面动作不包含端点、令牌、路径或发布者。
@@ -30,6 +32,15 @@ pub(crate) enum Action {
     Refresh,
     /// 释放本机连接，不访问远端。
     Leave,
+    /// 当前指派双方可发送单条公开意见。
+    Comment {
+        /// 所见空间事件。
+        expected: i64,
+        /// 当前本机需求摘要。
+        revision: String,
+        /// 明确撰写的内容和条目。
+        note: Note,
+    },
     /// 对当前任务指派或提交具名决定。
     Review {
         /// 读取时的最新空间事件。
@@ -60,6 +71,8 @@ pub(crate) enum Action {
 pub(crate) struct View {
     /// 仅指定的评审人可在本机核对已匹配的正式文件，绝不进入网络请求。
     material: Option<String>,
+    /// 可评论时返回可选的唯一编号列表，空列表仍能评论整份需求。
+    targets: Option<Vec<String>>,
     /// 已确认的服务原点。
     origin: String,
     /// 认证后的只读状态。
@@ -133,15 +146,15 @@ fn exchange(link: &Link, intent: Intent) -> Result<Workspace, String> {
     match response.status().as_u16() {
         200 => {}
         403 => return Err("凭证已失效或无权限，请联系空间管理员。".into()),
-        409 => return Err("空间已有变化或修订重复，请重新核对并手工合并。".into()),
+        409 => return Err("空间或评论已有变化，或修订重复，请重新核对并手工合并。".into()),
         _ => return Err(offline.into()),
     }
     let mut bytes = Vec::new();
     response
-        .take(16385)
+        .take(49153)
         .read_to_end(&mut bytes)
         .map_err(|_| offline)?;
-    if bytes.len() > 16384 {
+    if bytes.len() > 49152 {
         return Err(invalid.into());
     }
     let workspace: Workspace = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
@@ -251,6 +264,37 @@ impl Session {
                     commit,
                 }
             }
+            Action::Comment {
+                expected,
+                revision,
+                note,
+            } => {
+                if version != Some(expected) || current.as_ref() != Some(&revision) || !note.valid()
+                {
+                    return Err("请核对需求，评论需为非空单行文字，最多 480 字节。".into());
+                }
+                let body = material(root)?;
+                if specpilot_storage::manuscript::digest(&body) != revision
+                    || note.target.as_ref().is_some_and(|id| {
+                        !specpilot_workspace::Documents::requirement_ids(&body).contains(id)
+                    })
+                {
+                    return Err("评论目标已变化，请重新核对。".into());
+                }
+                let target = note.target.as_deref().unwrap_or("整份需求");
+                if !confirm(&self.link,&format!("向空间所有成员发送明文评论？需求事件 #{expected} · {target}\n摘要 {revision}\n评论开始\n{}\n评论结束",note.text)) {
+                    return Err("已取消发送。".into());
+                }
+                if local(root)? != current {
+                    return Err("确认期间需求已变化。".into());
+                }
+                Intent::Comment {
+                    expected,
+                    revision,
+                    seen: self.seen,
+                    note,
+                }
+            }
             Action::Review {
                 expected,
                 revision,
@@ -287,6 +331,7 @@ impl Session {
                     }
                 }
                 Intent::Review {
+                    seen: self.seen,
                     expected,
                     revision,
                     decision,
@@ -295,8 +340,8 @@ impl Session {
             _ => return Err("请重新连接。".into()),
         };
         let workspace = exchange(&self.link, intent)?;
-        let material = if workspace.entries.first().is_some_and(|entry| {
-            entry.allows(&workspace.member, workspace.role, &Decision::Approve)
+        let body = if workspace.entries.first().is_some_and(|entry| {
+            entry.may_comment(&workspace.member, workspace.role)
                 && current.as_ref() == Some(&entry.revision)
         }) {
             let body = material(root)?;
@@ -307,9 +352,15 @@ impl Session {
         } else {
             None
         };
+        let targets = body
+            .as_deref()
+            .map(specpilot_workspace::Documents::requirement_ids);
+        let material = body.filter(|_| workspace.role == specpilot_core::team::Role::Reviewer);
+        self.seen = workspace.seen();
         self.version = Some(workspace.version());
         self.commit = workspace.entries.first().and_then(|e| e.commit.clone());
         Ok(View {
+            targets,
             material,
             origin: self.link.origin.clone(),
             workspace,
@@ -359,6 +410,7 @@ pub(crate) async fn team_sync(
                 let mut session = Session {
                     link,
                     version: None,
+                    seen: 0,
                     commit: None,
                 };
                 let view = session.sync(root, Action::Refresh, |_, _| false)?;
@@ -404,6 +456,7 @@ mod tests {
             let mut session = Session {
                 link,
                 version: None,
+                seen: 0,
                 commit: None,
             };
             let view = session.sync(&root, Action::Refresh, |_, _| false).unwrap();
@@ -556,13 +609,14 @@ mod tests {
                 Session {
                     link,
                     version: None,
+                    seen: 0,
                     commit: None,
                 },
             )
         };
         let (first, mut author) = setup("alice", Role::Publisher);
         let (second, mut reviewer) = setup("bob", Role::Reviewer);
-        let text = "仅在本机显示的正式需求";
+        let text = "仅在本机显示的正式需求\n| FR-1 | 登录 |\n| NFR-2 | 耗时 |\n| FR-2 | 重复 |\n| FR-2 | 重复 |\n~~~\n| FR-3 | 示例 |\n~~~";
         std::fs::write(first.join("docs/01-srs.md"), text).unwrap();
         let revision = author
             .sync(&first, Action::Refresh, |_, _| false)
@@ -650,6 +704,38 @@ mod tests {
             .sync(&second, Action::Refresh, |_, _| false)
             .unwrap();
         assert_eq!(pending.material.as_deref(), Some(text));
+        assert_eq!(pending.targets.unwrap(), ["FR-1", "NFR-2"]);
+        let comment = |id: &str| Action::Comment {
+            expected: 2,
+            revision: revision.clone(),
+            note: Note {
+                target: Some(id.into()),
+                text: "请补充边界".into(),
+            },
+        };
+        assert!(reviewer
+            .sync(&second, comment("FR-2"), |_, _| true)
+            .is_err());
+        reviewer
+            .sync(&second, Action::Refresh, |_, _| false)
+            .unwrap();
+        let posted = reviewer
+            .sync(&second, comment("FR-1"), |_, label| {
+                label.contains("请补充边界")
+            })
+            .unwrap();
+        assert_eq!(posted.workspace.version(), 2);
+        assert_eq!(posted.workspace.comments[0].member, "bob");
+        assert!(author.sync(&first, comment("NFR-2"), |_, _| true).is_err());
+        author.sync(&first, Action::Refresh, |_, _| false).unwrap();
+        author.sync(&first, comment("NFR-2"), |_, _| true).unwrap();
+        // 发布人的回复抢先到达，不能以未读过回复的状态签收。
+        assert!(reviewer
+            .sync(&second, review(2, Decision::Approve), |_, _| true)
+            .is_err());
+        reviewer
+            .sync(&second, Action::Refresh, |_, _| false)
+            .unwrap();
         assert!(!serde_json::to_string(&pending.workspace)
             .unwrap()
             .contains(text));

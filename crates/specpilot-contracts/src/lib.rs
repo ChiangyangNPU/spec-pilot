@@ -207,6 +207,22 @@ fn rows(source: &str) -> Vec<Row> {
 }
 
 impl Documents {
+    /// 列出正式需求表格首列的唯一编号，复用围栏及编号规则，重复定义不能成为评论目标。
+    pub fn requirement_ids(text: &str) -> Vec<String> {
+        let mut counts = BTreeMap::new();
+        for row in rows(text) {
+            let id = row.get(0);
+            if id.len() <= 48 && rules::requirement(id) {
+                *counts.entry(id.to_owned()).or_insert(0usize) += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .filter(|(_, count)| *count == 1)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// SHA-256 按文件分隔计算版本。归一换行，任务实际工时与状态列不参与定义冻结。
     pub fn revision(&self) -> String {
         let mut digest = Sha256::new();

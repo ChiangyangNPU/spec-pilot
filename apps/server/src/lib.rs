@@ -1,5 +1,6 @@
 //! 自托管单项目空间。HTTP 与本机管理命令共享同一事务入口，数据库不与桌面工程库共用。
 #![deny(missing_docs)]
+mod comments;
 mod http;
 mod review;
 pub use http::serve;
@@ -91,11 +92,12 @@ impl Service {
         tx.execute("INSERT INTO space VALUES(?)", [random::<16>()?])?;
         tx.execute_batch(review::UPGRADE)?;
         tx.execute_batch(review::GIT)?;
+        tx.execute_batch(comments::UPGRADE)?;
         tx.commit()?;
         Self::open(path)
     }
 
-    /// 管理员停服备份后显式升级 v1、v2 空间，不更改已有凭据或事件序号。
+    /// 管理员停服备份后显式升级 v1 至 v3 空间，不更改已有凭据或事件序号。
     ///
     /// # Errors
     /// 错误来源、不支持的版本 或结构不兼容时拒绝升级。
@@ -105,7 +107,7 @@ impl Service {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let app: i32 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if app != APP || !matches!(version, 1 | 2) {
+        if app != APP || !matches!(version, 1..=3) {
             return Err(Error::Storage);
         }
         let space: String = tx.query_row(
@@ -119,7 +121,10 @@ impl Service {
         if version == 1 {
             tx.execute_batch(review::UPGRADE)?;
         }
-        tx.execute_batch(review::GIT)?;
+        if version < 3 {
+            tx.execute_batch(review::GIT)?;
+        }
+        tx.execute_batch(comments::UPGRADE)?;
         review::history(&tx)?;
         tx.commit()?;
         Ok(())
@@ -144,7 +149,7 @@ impl Service {
         db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
         let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (app, version) != (APP, 3) {
+        if (app, version) != (APP, 4) {
             return Err(Error::Storage);
         }
         let space: String = db.query_row(
@@ -239,13 +244,19 @@ impl Service {
         };
         review::apply(&tx, &member, role, request.intent)?;
         let entries = review::history(&tx)?;
-        tx.commit()?;
-        Ok(Workspace {
+        let workspace = Workspace {
             space,
             member,
             role,
             entries,
-        })
+            publication: comments::publication(&tx)?,
+            comments: comments::history(&tx)?,
+        };
+        if !workspace.discussion_valid() {
+            return Err(Error::Storage);
+        }
+        tx.commit()?;
+        Ok(workspace)
     }
 }
 
