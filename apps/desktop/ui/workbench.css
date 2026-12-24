@@ -348,3 +348,8 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #team-issues button, #team-comments button { margin: 2px 5px; padding: 4px 9px }
 #team-context { overflow-wrap: anywhere; min-width:0 }
 #team-blocked:empty, #team-issues:empty { display:none }
+/* 调试输入包含完整路径和代码。两列独立滚动，文字允许换行。 */
+#debug-inspector pre { max-height: 32vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+#debug-inspector select { max-width:100% }
+#debug-status, #debug-points label { overflow-wrap:anywhere; min-width:0 }
+#debug-options { margin-block: 12px }

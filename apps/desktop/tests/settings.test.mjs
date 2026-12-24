@@ -182,7 +182,11 @@ function installDesktop(config = {}) {
           names: ['约束', '需求', '设计', '任务', '用例', '说明', '报告', 'README.md', 'src/main.rs'],
           files: ['', '', '', '', '', '', '', '', window.change?.body ?? ''], editable: [5, 7, 8],
           tasks: ['T1'], repair: {phase: 'Empty', failed: []}, behavior: true}
+      case 'debug_resume':
+        window.lastControl = args
+        return true
       case 'run_pipeline':
+        window.debugPlan = args.debug
         window.lastReview = args.review
         args.onStarted.onmessage(0)
         window.pipeStream = args.onText
@@ -2844,4 +2848,41 @@ test('team resubmission uses the original reviewer', async function resubmission
   assert.match(await page.textContent('#team-resubmit'),/Git.*bob/)
   await page.click('#team-resubmit')
   assert.deepEqual(await page.evaluate(() => window.teamCalls.at(-1).action),{kind:'Resubmit',reviewer:'bob',expected:3,revision:team.local})
+})
+/** 调试只有勾选才传路径。暂停号逐次消费，历史切换不改变控制目标，结束后旧通道失效。 */
+test('debug steps and continues by pause id with bounded text views',async function debugControls(t) {
+  const id = '子流程1@v2/Agent(1)'
+  const frozen = {template:3,route:{allowed:true,children:[],outcomes:[],batches:[{nodes:[id]}]}}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),frozen})
+  await page.setViewportSize({width:640,height:560})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.check('#pipe-tasks input')
+  await page.fill('#pipe-note','复核全部任务')
+  await page.check('#debug-enable')
+  await page.check('#debug-points input[value="Execute"]')
+  await page.click('#pipe-start')
+  await page.waitForSelector('#pipe-cancel')
+  assert.deepEqual(await page.evaluate(() => window.debugPlan),{points:['Execute']})
+  await page.evaluate(id => window.pipeStream.onmessage({Inspect:[id,'<b>输入</b>',1]}),id)
+  assert.equal(await page.locator('#debug-input b').count(),0)
+  await page.click('#debug-step')
+  assert.deepEqual(await page.evaluate(() => window.lastControl),{run:0,pause:1,step:true})
+  assert.ok(await page.isDisabled('#debug-step'))
+  /** 模拟上游完成以及根验证前的第二次暂停。 */
+  await page.evaluate(function pauseAgain(id) {
+    window.pipeStream.onmessage({Result:[id,'本次输出']})
+    window.pipeStream.onmessage({Inspect:['Execute','测试 2 项',2]})
+  },id)
+  await page.selectOption('#debug-node',id)
+  assert.equal(await page.textContent('#debug-output'),'本次输出')
+  assert.match(await page.textContent('#debug-status'),/Execute/)
+  await page.click('#debug-continue')
+  assert.deepEqual(await page.evaluate(() => window.lastControl),{run:0,pause:2,step:false})
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.click('#pipe-cancel')
+  await page.waitForSelector('#pipe-cancel',{state:'hidden'})
+  await page.evaluate(() => window.pipeStream.onmessage({Inspect:['旧节点','无效',3]}))
+  assert.ok(await page.isDisabled('#debug-step'))
+  assert.doesNotMatch(await page.textContent('#debug-input'),/无效/)
 })

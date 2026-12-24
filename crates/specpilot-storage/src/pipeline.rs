@@ -476,6 +476,9 @@ pub fn execute(
     let plan = cases(&docs)?;
     let route = crate::recipe::evaluate(&flow.recipe, &flow.library, &docs, &source)?;
     let mut route_summary = format!("流程 v{} · 预演 {}", flow.recipe.version, route.summary());
+    if host.debugging() {
+        route_summary.push_str(" · 逐节点调试");
+    }
     log(&route_summary);
     if !route.allowed {
         return Err(format!("流程检查阻断执行，{route_summary}"));
@@ -504,7 +507,24 @@ pub fn execute(
     }
     // 派发之后的所有失败都随本次节点摘要记账，工作区损坏也不丢失模型调用记录。
     let reload = || load(root).map_err(|reason| format!("{route_summary} · {reason}"));
-    if !route.jobs.is_empty() && reload().as_ref().ok() != Some(&(docs.clone(), source.clone())) {
+    if host.debugging() {
+        let text = format!(
+            "编译与单测 · 行为用例 {} 项\n材料摘要 {}",
+            if behavior { plan.len() } else { 0 },
+            review.revision
+        );
+        if let Err(reason) = host.inspect("Execute", &text, cancel) {
+            journal.finish("Execute", NodeState::Blocked)?;
+            return Err(format!("{route_summary} · {reason}"));
+        }
+    }
+    if cancel.load(Ordering::Acquire) {
+        journal.finish("Execute", NodeState::Cancelled)?;
+        return Err("已取消本轮验证。".into());
+    }
+    if (host.debugging() || !route.jobs.is_empty())
+        && reload().as_ref().ok() != Some(&(docs.clone(), source.clone()))
+    {
         journal.finish("Execute", NodeState::Blocked)?;
         return Err(format!("{route_summary} · 材料已变化，未编译。"));
     }

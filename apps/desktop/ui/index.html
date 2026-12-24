@@ -35,6 +35,7 @@
   <script src="profiles.js" defer></script>
   <script src="agent.js" defer></script>
   <script src="canvas.js" defer></script>
+  <script src="debugger.js" defer></script>
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
   <script src="git.js" defer></script>
@@ -726,6 +727,11 @@
           <h2>本机执行 · Rust CLI</h2>
           <p>支持标准库单文件、含已锁定 vendor 库的 Cargo 单包和仅含本地依赖的多包工作区。请审阅源码、任务、工时与非功能要求。执行具备当前用户权限，只运行可信代码。</p>
           <div id="pipe-tasks" class="tools"></div>
+          <label><input type="checkbox" id="debug-enable"> 调试本轮 · 首节点前暂停</label>
+          <div id="debug-options" hidden>
+            <p>按冻结顺序逐个执行真实节点，仍需授权。勾选要暂停的节点，复用的结果会跳过。每次暂停最多 10 分钟。</p>
+            <div class="tools" id="debug-points" role="group" aria-label="暂停断点"></div>
+          </div>
           <input id="pipe-cause" type="text" maxlength="120" placeholder="修复根因编号" aria-label="修复根因编号" hidden>
           <textarea id="pipe-note" rows="2" maxlength="500" placeholder="填写技术审阅意见，暂停时填写新的修复指引" aria-label="技术审阅意见"></textarea>
           <div class="tools">
@@ -735,6 +741,19 @@
         </div>
       </div>
       <button type="button" id="pipe-cancel" hidden>取消执行</button>
+      <section class="panel" id="debug-inspector" aria-label="节点调试" hidden>
+        <div class="tools">
+          <h2>节点调试</h2>
+          <span id="debug-status" role="status"></span>
+          <button id="debug-step" class="primary">单步执行</button>
+          <button id="debug-continue">继续到断点</button>
+        </div>
+        <label>查看节点 <select id="debug-node"></select></label>
+        <div class="columns">
+          <div><h3>输入</h3><pre id="debug-input" tabindex="0"></pre></div>
+          <div><h3>输出</h3><pre id="debug-output" tabindex="0"></pre></div>
+        </div>
+      </section>
       <section class="panel" id="pipe-canvas" hidden>
         <div class="tools"><h2>运行画布</h2><span id="canvas-phase"></span></div>
         <div id="canvas-graphs"></div>

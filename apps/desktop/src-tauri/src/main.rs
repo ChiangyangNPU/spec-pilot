@@ -5,6 +5,7 @@
 
 mod codex;
 mod commands;
+mod debug;
 mod environment;
 mod git;
 mod knowledge;
@@ -36,6 +37,7 @@ fn main() {
         .manage(std::sync::Mutex::new(git::GitState::default()))
         .manage(probe::ProbeState::default())
         .manage(pipeline::PipelineState::default())
+        .manage(debug::DebugState::default())
         .manage(templates::ImportState::default())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
@@ -86,6 +88,7 @@ fn main() {
             pipeline::pipeline,
             pipeline::clear_resume,
             pipeline::run_pipeline,
+            debug::debug_resume,
             pipeline::cancel_pipeline,
             project::requirement,
             project::requirement_revision,

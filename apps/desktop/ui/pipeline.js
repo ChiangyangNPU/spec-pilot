@@ -7,6 +7,7 @@
 function initializePipeline(bridge, published) {
   const canvas = initializeRunCanvas()
   const activity = initializeActivity('pipeline', '流水线')
+  const inspector = initializeDebugger(bridge,activity)
   const recovery = document.querySelector('#pipe-resume')
   const target = document.querySelector('#resume-target')
   const keep = document.querySelector('#resume-keep')
@@ -125,6 +126,7 @@ function initializePipeline(bridge, published) {
       log.hidden = true
       log.textContent = ''
     }
+    inspector.configure(data,!!session.attempt)
     showRecovery(data)
     session.data = data
     panel.hidden = false
@@ -415,6 +417,7 @@ function initializePipeline(bridge, published) {
     const onStarted = new window.__TAURI__.core.Channel()
     const onText = new window.__TAURI__.core.Channel()
     const attempt = {outputs:new Map()}
+    const debug = inspector.begin(attempt)
     nodes.replaceChildren()
     canvas.reset(view.data,true)
     view.attempt = attempt
@@ -429,6 +432,7 @@ function initializePipeline(bridge, published) {
     /** 诊断只在当前窗口显示，限制保留量并避免输出被解释为 HTML。 */
     onText.onmessage = function append(message) {
       if (view.attempt !== attempt || session !== view) return
+      if (inspector.receive(message)) return
       canvas.update(message)
       if (message.Detail || message.State?.[0] === 'Execute') return
       if (message.Agent || message.Diagnostic || message.State) {
@@ -465,7 +469,7 @@ function initializePipeline(bridge, published) {
     log.textContent = ''
     status.textContent = '请核对本次执行授权。'
     try {
-      const result = await bridge('run_pipeline', {selection: view.selection, ticket: ticket(), review, onStarted, onText})
+      const result = await bridge('run_pipeline', {debug,selection: view.selection, ticket: ticket(), review, onStarted, onText})
       log.append(result)
       const data = await bridge('pipeline', {selection: view.selection})
       show(data)
@@ -486,6 +490,7 @@ function initializePipeline(bridge, published) {
       }
     } finally {
       activity.clear()
+      inspector.finish()
       canvas.finish()
       view.attempt = null
       lock(false)
@@ -528,6 +533,7 @@ function initializePipeline(bridge, published) {
   /** 清空跨项目不能复用的文件、任务、诊断与审阅意见。 */
   function select(selection) {
     canvas.reset()
+    inspector.configure(null,false)
     targets.textContent = ''
     drafting.open = false
     drafting.hidden = true

@@ -46,6 +46,24 @@ pub enum NodeState {
 pub trait NodeHost: Sync {
     /// 单次派发消费的已核对程序。
     type Permit: Send;
+    /// 只有经用户授权的调试尝试才拆分并行批次，缺省不发送输入正文。
+    fn debugging(&self) -> bool {
+        false
+    }
+
+    /// 就绪后、实际授权前检查真实输入。调试等待必须响应取消。
+    ///
+    /// # Errors
+    /// 用户中止、通道断开或控制失效时禁止派发。
+    fn inspect(&self, _id: &str, _input: &str, _cancel: &AtomicBool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 仅向本次调试窗口报告有效回复。窗口不可用时返回假，协调线程将停止继续派发。
+    fn result(&self, _id: &str, _text: &str) -> bool {
+        true
+    }
+
     /// 将指定节点的状态送回本次窗口。无界面时默认接收，返回假表示监督已失效。
     fn state(&self, _id: &str, _state: NodeState) -> bool {
         true
@@ -307,6 +325,10 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
         self.audit
             .push_str(&format!(" · 输入 {}", digest(&call.prompt)));
         active(self.cancel)?;
+        if self.host.debugging() {
+            self.host.inspect(&job.id, &call.prompt, self.cancel)?;
+            self.unchanged()?;
+        }
         let permit = self.host.authorize(&call)?;
         Ok((call, permit))
     }
@@ -339,6 +361,14 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
             Action::Test => ("单测".into(), Some(CommandMode::Test)),
         };
         self.audit.push_str(&format!("\n{id} · {label}"));
+        if self.host.debugging() {
+            let input = match action {
+                Action::Approval(question) => format!("人工审批 · {question}"),
+                _ => format!("{label} · 冻结的本机源码"),
+            };
+            self.host.inspect(id, &input, self.cancel)?;
+            self.unchanged()?;
+        }
         if !self.host.state(id, NodeState::Running) {
             self.cancel.store(true, Ordering::Release)
         }
@@ -425,6 +455,9 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
             if let Some(text) = self.resume.as_deref().and_then(|r| r.reuse(id)) {
                 self.audit
                     .push_str(&format!(" · 已复用 · 输出 {}", digest(text)));
+                if self.host.debugging() && !self.host.result(id, text) {
+                    self.cancel.store(true, Ordering::Release);
+                }
                 self.replies.insert(id.clone(), text.into());
                 self.journal.entry(id)?.output = Some(digest(text));
                 self.finish(id, NodeState::Reused)?;
@@ -442,6 +475,9 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
             }
         }
         active(self.cancel)?;
+        if self.host.debugging() {
+            self.unchanged()?;
+        }
         let results = wait_all(self.host, calls, self.cancel);
         let mut failure = None;
         for ((id, input), (result, elapsed)) in sent.into_iter().zip(results) {
@@ -466,6 +502,9 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
                             failure.get_or_insert(reason);
                             continue;
                         }
+                    }
+                    if self.host.debugging() && !self.host.result(id, &text) {
+                        self.cancel.store(true, Ordering::Release);
                     }
                     self.finish(id, NodeState::Succeeded)?;
                     self.replies.insert(id.clone(), text);
@@ -524,7 +563,20 @@ pub(crate) fn dispatch<'db>(
             index + 1,
             batch.nodes.len()
         ));
-        if let Err(reason) = state.batch(batch, &route.jobs) {
+        // 按冻结批次中的顺序拆分，保证单步期间不会启动同批的另一个任务。
+        let result = if host.debugging() {
+            batch.nodes.iter().try_for_each(|id| {
+                state.batch(
+                    &Batch {
+                        nodes: vec![id.clone()],
+                    },
+                    &route.jobs,
+                )
+            })
+        } else {
+            state.batch(batch, &route.jobs)
+        };
+        if let Err(reason) = result {
             for id in std::mem::take(&mut state.pending) {
                 state.audit.push_str(&format!("\n{id} · 未启动"));
                 state.finish(&id, NodeState::Blocked)?;

@@ -70,6 +70,12 @@ fn approve(root: &Path, store: &mut ProjectStore) {
 /// 测试只允许显式配置模拟服务，普通执行绝不连接真实模型。
 #[derive(Default)]
 struct FakeNodes {
+    /// 是否请求逐节点真实派发。
+    debug: bool,
+    /// 记录调试通道的输入、成功输出与先后顺序。
+    frames: std::sync::Mutex<Vec<(String, String)>>,
+    /// 仅在调试暂停时改动源码，复核失败必须发生在授权之前。
+    edit_on_pause: Option<PathBuf>,
     /// 记录原生确认顺序，拒绝时不能有后续调用。
     actions: std::sync::Mutex<Vec<String>>,
     /// 记录实际获准发送的提示，供核对交接来源。
@@ -93,6 +99,30 @@ struct FakeNodes {
 }
 impl NodeHost for FakeNodes {
     type Permit = ();
+    /// 只有调试相关回归改变派发策略。
+    fn debugging(&self) -> bool {
+        self.debug
+    }
+    /// 在派发前记录真实输入，可模拟外部编辑打断本轮。
+    ///
+    /// # Errors
+    /// 夹具文件不可访问时测试失败。
+    fn inspect(&self, id: &str, input: &str, _: &AtomicBool) -> Result<(), String> {
+        self.frames.lock().unwrap().push((id.into(), input.into()));
+        if let Some(root) = &self.edit_on_pause {
+            let old = artifact(root, 8).unwrap();
+            publish(root, 8, &old, &format!("{old}\n")).unwrap();
+        }
+        Ok(())
+    }
+    /// 只用于验证调试窗口可见的成功输出，不参与运行结论。
+    fn result(&self, id: &str, text: &str) -> bool {
+        self.frames
+            .lock()
+            .unwrap()
+            .push((format!("out:{id}"), text.into()));
+        true
+    }
     /// 以测试用户确认临时目录内的固定命令，模拟拒绝和确认中材料漂移。
     ///
     /// # Errors
@@ -1518,11 +1548,17 @@ fn controlled_commands_and_approval() {
         );
         assert!(store.head().unwrap().1.unwrap().proof.is_none());
         let host = FakeNodes {
+            debug: !cargo,
             keep: true,
             resume: Some("Continue".into()),
             ..Default::default()
         };
         let result = verify_with(root, &mut store, false, &host).unwrap();
+        if !cargo {
+            let frames = host.frames.lock().unwrap();
+            assert_eq!(frames.len(), 5);
+            assert!(frames[1].1.contains("兼容性"));
+        }
         assert!(
             result.contains("人工同意") && result.contains("退出码") && !result.contains("兼容性")
         );
@@ -1786,4 +1822,54 @@ fn vendored_delivery_after_interruption() {
         .unwrap()
         .contains("vendor/itoa/src/lib.rs"));
     assert!(store.trace(root, Some(event)).unwrap().execution.is_some());
+}
+/// 真实调度下依次检查并行兄弟和下游的交接。暂停后漂移、拒绝和成功均复用原审批与编译边界。
+#[test]
+fn inspect_serial_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut store = ProjectStore::open(root, root).unwrap();
+    let mut graph = agent_graph();
+    graph.parallel = 2;
+    let mut sibling = graph.steps[1].clone();
+    sibling.kind = specpilot_core::recipe::Kind::Agent(3);
+    graph.steps[2].needs.push(sibling.kind);
+    graph.steps.push(sibling);
+    store.recipe(root, Some(graph), true).unwrap();
+    drop(store);
+    let mut store = prepare(root, Strategy::Automatic);
+    let old = artifact(root, 8).unwrap();
+    let changed = FakeNodes {
+        debug: true,
+        edit_on_pause: Some(root.into()),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &changed)
+        .unwrap_err()
+        .contains("变化"));
+    assert!(changed.sent.lock().unwrap().is_empty());
+    publish(root, 8, &artifact(root, 8).unwrap(), &old).unwrap();
+    let denied = FakeNodes {
+        debug: true,
+        deny: true,
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &denied)
+        .unwrap_err()
+        .contains("拒绝"));
+    assert!(denied.sent.lock().unwrap().is_empty());
+    let host = FakeNodes {
+        debug: true,
+        distinguish: true,
+        ..Default::default()
+    };
+    let audit = verify_with(root, &mut store, false, &host).unwrap();
+    assert!(audit.contains("逐节点调试") && !audit.contains("私有回复"));
+    let frames = host.frames.lock().unwrap();
+    assert_eq!(frames.len(), 7);
+    assert_eq!(frames[1].0, format!("out:{}", frames[0].0));
+    assert_eq!(frames[3].0, format!("out:{}", frames[2].0));
+    assert!(frames[4].1.contains("私有回复-Agent(1)") && frames[4].1.contains("私有回复-Agent(3)"));
+    assert_eq!(frames[6].0, "Execute");
+    assert!(store.head().unwrap().1.unwrap().proof.is_some());
 }

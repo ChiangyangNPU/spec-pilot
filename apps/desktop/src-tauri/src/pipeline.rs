@@ -44,14 +44,22 @@ pub(crate) async fn pipeline(
 #[tauri::command]
 pub(crate) async fn run_pipeline(
     window: WebviewWindow,
-    state: State<'_, PipelineState>,
+    debug: Option<crate::debug::DebugPlan>,
     selection: u32,
     ticket: Ticket,
     review: Review,
     on_started: Channel<u32>,
     on_text: Channel<crate::nodes::Output>,
 ) -> Result<String, String> {
-    let run = state.0.begin()?;
+    let run = window.state::<PipelineState>().0.begin()?;
+    let debugger = debug
+        .map(|plan| {
+            window
+                .state::<crate::debug::DebugState>()
+                .start(run.id, plan)
+        })
+        .transpose()?;
+    let checking = debugger.clone();
     let app = window.app_handle().clone();
     let expected = ticket.expected;
     let revision = review.revision.clone();
@@ -60,10 +68,25 @@ pub(crate) async fn run_pipeline(
     // 构造授权摘要只读所选项目，真正派发仍重新获取锁并复核版本。
     let notice = with_project(app.clone(), selection, move |root, store| {
         let p = store.pipeline(root)?;
-        execution_notice(root, p, expected, revision, keep, resume)
+        let mut extra = String::new();
+        if let Some(controller) = checking {
+            controller.plan.validate(&p.route)?;
+            extra = format!(
+                "真实调试 · 首节点前暂停，按序执行。输入与回复预览显示在本机窗口。断点 {}\n",
+                controller
+                    .plan
+                    .points
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("、")
+            );
+        }
+        Ok(extra + &execution_notice(root, p, expected, revision, keep, resume)?)
     })
     .await?;
     let host = crate::nodes::DesktopNodes {
+        debugger,
         window: window.clone(),
         output: on_text.clone(),
     };

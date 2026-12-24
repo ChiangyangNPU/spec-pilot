@@ -8,6 +8,10 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 /// 同一尝试内用类型区分命令行和节点增量，杜绝将模型文本解释为命令结果。
 #[derive(serde::Serialize)]
 pub(crate) enum Output {
+    /// 当前节点的输入与可选暂停号，限本次调试。
+    Inspect(String, String, Option<u32>),
+    /// 当前节点完成后返回的有界正文。
+    Result(String, String),
     /// 运行器诊断。
     Command(String),
     /// 临时副本中某个独占命令的可见输出。
@@ -22,6 +26,8 @@ pub(crate) enum Output {
 
 /// 一次本机执行借用的窗口和输出通道。
 pub(crate) struct DesktopNodes {
+    /// 本次授权的调试器，普通运行无控制入口。
+    pub(crate) debugger: Option<std::sync::Arc<crate::debug::Controller>>,
     /// 与本轮运行绑定的父窗口。
     pub(crate) window: WebviewWindow,
     /// 增量按节点标识分流，不能用于生成证明。
@@ -33,6 +39,39 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 
 impl NodeHost for DesktopNodes {
     type Permit = Installation;
+    /// 仅启用调试时关闭批内并发。
+    fn debugging(&self) -> bool {
+        self.debugger.is_some()
+    }
+
+    /// 发送到当前窗口，停在授权之前，等待该暂停号对应的一次性操作。
+    ///
+    /// # Errors
+    /// 用户取消、超时或窗口丢失时拒绝当前节点。
+    fn inspect(&self, id: &str, input: &str, cancel: &AtomicBool) -> Result<(), String> {
+        let Some(controller) = &self.debugger else {
+            return Ok(());
+        };
+        controller.before(id, cancel, |pause| {
+            self.output
+                .send(Output::Inspect(
+                    id.into(),
+                    crate::debug::preview(input),
+                    pause,
+                ))
+                .is_ok()
+        })
+    }
+
+    /// 返回完整回复的有界预览，普通执行不复制正文。
+    fn result(&self, id: &str, text: &str) -> bool {
+        self.debugger.is_none()
+            || self
+                .output
+                .send(Output::Result(id.into(), crate::debug::preview(text)))
+                .is_ok()
+    }
+
     /// 按冻结路径发送进度，窗口失去监督时请协调线程撤销所有会话。
     fn state(&self, id: &str, state: NodeState) -> bool {
         self.output
