@@ -10,6 +10,14 @@ use std::{net::Ipv4Addr, path::Path};
 fn main() -> Result<(), Error> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
+        [cmd, db] if cmd == "upgrade" => Service::upgrade(Path::new(db)),
+        [cmd, db, member, origin, file] if cmd == "reviewer" => Service::open(Path::new(db))?
+            .grant(
+                member,
+                origin,
+                Path::new(file),
+                specpilot_core::team::Role::Reviewer,
+            ),
         [cmd, db] if cmd == "init" => Service::init(Path::new(db)).map(drop),
         [cmd, db, member, origin, file] if cmd == "issue" => {
             Service::open(Path::new(db))?.issue(member, origin, Path::new(file))
@@ -32,7 +40,7 @@ fn main() -> Result<(), Error> {
                 })
         }
         _ => {
-            eprintln!("specpilot-server init DB | issue DB MEMBER ORIGIN FILE | revoke DB MEMBER | serve DB PORT");
+            eprintln!("specpilot-server init DB | upgrade DB | issue DB MEMBER ORIGIN FILE | reviewer DB MEMBER ORIGIN FILE | revoke DB MEMBER | serve DB PORT");
             Err(Error::Invalid)
         }
     }

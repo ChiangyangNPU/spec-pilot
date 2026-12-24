@@ -314,3 +314,8 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #custom-summary, #custom-feedback, #custom-status { overflow-wrap: anywhere; }
 #custom-use { margin: 12px 0; }
 #recipe-map button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 保持长需求文本可键盘滚动，窗口窄时评审控件可换行。 */
+#team-material { max-height: 36vh; overflow: auto; }
+#team-reviewer { max-width: 100%; }
+#team-view > details { margin-top: 14px; }

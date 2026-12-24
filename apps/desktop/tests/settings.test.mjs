@@ -2540,7 +2540,7 @@ test('custom definition conflict retains unsaved fields',async function customCo
 /** 个人模式不主动访问服务，失败时丢弃旧结论，断开后不残留历史和身份。 */
 test('optional team space requires explicit project connection and reread', async function optionalTeam(t) {
   const team = {origin:'https://example.org',local:'b'.repeat(64),workspace:{
-    member:'alice',space:'c'.repeat(32),entries:[{member:'bob',version:9,revision:'a'.repeat(64),at:1000}]
+    member:'alice',role:'Publisher',space:'c'.repeat(32),entries:[{member:'bob',kind:'Published',author:'bob',version:9,revision:'a'.repeat(64),at:1000}]
   }}
   const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
   await page.setViewportSize({width:640,height:540})
@@ -2566,4 +2566,37 @@ test('optional team space requires explicit project connection and reread', asyn
   await page.waitForSelector('#team-connect')
   assert.equal(await page.textContent('#team-history'),'')
   assert.equal(await page.textContent('#team-mode'),'个人离线')
+})
+
+/** 双人面板分开呈现指派与决定，本机原文只作为文本阅读且不随动作发送。 */
+test('team task is assigned and reviewed against a matching local revision', async function reviewTeam(t) {
+  for (const role of ['Publisher','Reviewer']) {
+    const author = role === 'Publisher'
+    const revision = 'd'.repeat(64)
+    const entry = {member:'alice',author:'alice',kind:author?'Published':'Assigned',reviewer:author?null:'bob',revision,version:2,at:200}
+    const team = {origin:'https://example.org',local:revision,material:author?null:'<b>本机需求</b>',
+      workspace:{member:author?'alice':'bob',space:'c'.repeat(32),role,entries:[entry]}}
+    const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+    await page.click('#home-open')
+    await page.click('#team-panel > summary')
+    await page.click('#team-connect')
+    await page.waitForSelector('#team-view')
+    assert.equal(await page.isVisible('#team-publish'),false)
+    assert.equal(await page.isVisible('#team-assignment'),author)
+    assert.equal(await page.isVisible('#team-decision'),!author)
+    if (author) {
+      await page.fill('#team-reviewer','bob')
+      await page.click('#team-assign')
+    } else {
+      assert.equal(await page.locator('#team-material b').count(),0)
+      assert.match(await page.textContent('#team-material'),/本机需求/)
+      await page.click('#team-approve')
+    }
+    const decision = author ? {kind:'Assign',reviewer:'bob'} : {kind:'Approve'}
+    assert.deepEqual(await page.evaluate(() => window.teamCalls[1].action),{kind:'Review',decision,expected:2,revision})
+    await page.click('a[href="#project"]')
+    await page.click('#clear-project')
+    await page.waitForFunction(() => document.querySelector('#team-panel').hidden)
+    assert.equal(await page.textContent('#team-material'),'')
+  }
 })

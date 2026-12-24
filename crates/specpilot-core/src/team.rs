@@ -58,6 +58,54 @@ pub enum Intent {
         /// 本地宿主核验的正式文件摘要。
         revision: String,
     },
+    /// 针对已存在的修订指派或决定。
+    Review {
+        /// 所见最新事件号。
+        expected: i64,
+        /// 所见正式需求摘要。
+        revision: String,
+        /// 由服务端按角色校验。
+        decision: Decision,
+    },
+}
+
+/// 具名任务，指派或针对当前任务作决定。
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum Decision {
+    /// 发布人选择另一名有效评审人。
+    Assign {
+        /// 由管理员登记的成员名。
+        reviewer: String,
+    },
+    /// 指定的评审人同意此修订。
+    Approve,
+    /// 拒绝此修订，需先提交新修订。
+    Reject,
+}
+
+/// 成员持有互斥的单一职责。
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Role {
+    /// 可发布，负责为自己的修订分配任务。
+    Publisher,
+    /// 只读和处理分配给本人的任务。
+    Reviewer,
+}
+
+/// 事件同时表达当前团队修订的有效状态。
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// 等待作者指派。
+    Published,
+    /// 等待指定评审人。
+    Assigned,
+    /// 同意最新修订。
+    Approved,
+    /// 需要修改。
+    Rejected,
+    /// 原指派或通过结果因当事人撤权失效。
+    Revoked,
 }
 
 /// 最近一次核对所得信息，不包含成员秘密或本地路径。
@@ -68,6 +116,8 @@ pub struct Workspace {
     pub space: String,
     /// 服务认证的实际操作者。
     pub member: String,
+    /// 当前身份在本空间内的职责。
+    pub role: Role,
     /// 按版本降序，至多二十项。
     pub entries: Vec<Entry>,
 }
@@ -76,6 +126,12 @@ pub struct Workspace {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
+    /// 本次变更后的有效状态。
+    pub kind: Kind,
+    /// 发布正式修订的成员。
+    pub author: String,
+    /// 已指派的评审人。
+    pub reviewer: Option<String>,
     /// 空间内单调事件号。
     pub version: i64,
     /// 操作者。
@@ -101,9 +157,56 @@ impl Workspace {
             && self.entries.len() == top.min(20) as usize
             && self.entries.iter().enumerate().all(|(index, e)| {
                 e.version == top - index as i64
-                    && member_name(&e.member)
+                    && e.valid()
                     && valid_hex(&e.revision, 64)
                     && e.at > 0
             })
+    }
+}
+
+impl Entry {
+    /// 复核当前事件的参与者关系。撤权事件记录的是失效成员。
+    pub fn valid(&self) -> bool {
+        if !member_name(&self.member) || !member_name(&self.author) {
+            return false;
+        }
+        if self.kind == Kind::Published {
+            return self.author == self.member && self.reviewer.is_none();
+        }
+        let Some(reviewer) = &self.reviewer else {
+            return false;
+        };
+        if reviewer == &self.author || !member_name(reviewer) {
+            return false;
+        }
+        match self.kind {
+            Kind::Assigned => self.author == self.member,
+            Kind::Approved | Kind::Rejected => reviewer == &self.member,
+            Kind::Revoked => reviewer == &self.member || self.author == self.member,
+            Kind::Published => false,
+        }
+    }
+
+    /// 判断当前主体是否能在此事件后追加决定。目标评审人的实际授权由数据库事务查验。
+    pub fn allows(&self, member: &str, role: Role, decision: &Decision) -> bool {
+        if !self.valid() {
+            return false;
+        }
+        match decision {
+            Decision::Assign { reviewer } => {
+                role == Role::Publisher
+                    && self.author == member
+                    && member_name(reviewer)
+                    && reviewer != member
+                    && (matches!(self.kind, Kind::Published | Kind::Revoked)
+                        || self.kind == Kind::Assigned && self.reviewer.as_ref() != Some(reviewer))
+            }
+            Decision::Approve | Decision::Reject => {
+                role == Role::Reviewer
+                    && self.kind == Kind::Assigned
+                    && self.reviewer.as_deref() == Some(member)
+                    && self.author != member
+            }
+        }
     }
 }

@@ -16,6 +16,15 @@ function initializeTeam(invoke) {
   const local = document.querySelector('#team-local')
   const remote = document.querySelector('#team-remote')
   const history = document.querySelector('#team-history')
+  const task = document.querySelector('#team-task')
+  const reviewer = document.querySelector('#team-reviewer')
+  const assignment = document.querySelector('#team-assignment')
+  const assign = document.querySelector('#team-assign')
+  const decision = document.querySelector('#team-decision')
+  const material = document.querySelector('#team-material')
+  const approve = document.querySelector('#team-approve')
+  const reject = document.querySelector('#team-reject')
+  const labels = {Published:'待指派',Assigned:'待评审',Approved:'已通过',Rejected:'已退回',Revoked:'撤权失效'}
   let current
 
   /** 只在原生操作期间阻止切换所选项目。 */
@@ -32,19 +41,29 @@ function initializeTeam(invoke) {
     mode.textContent = connected ? (data ? data.workspace.member : '待重新核对') : '个人离线'
     source.textContent = local.textContent = remote.textContent = ''
     history.replaceChildren()
+    task.textContent = reviewer.value = material.textContent = ''
+    decision.hidden = assignment.hidden = true
     view.hidden = !data
     if (!data) return
     const {origin,workspace} = data
     const head = workspace.entries[0]
-    source.textContent = origin+' · 空间 '+workspace.space+' · 版本 #'+(head?.version ?? 0)
+    const author = workspace.role === 'Publisher'
+    source.textContent = (author ? '发布人' : '评审人')+' · '+origin+' · 空间 '+workspace.space+' · 版本 #'+(head?.version ?? 0)
     local.textContent = data.local || '尚未发布正式需求'
     remote.textContent = head?.revision || '尚无分享记录'
-    publish.hidden = !data.local || data.local === head?.revision
+    const matches = !!data.local && data.local === head?.revision
+    publish.hidden = !author || !data.local || matches
+    if (head) {
+      task.textContent = '上次核对 · '+labels[head.kind]+' · 作者 '+head.author+(head.reviewer ? ' · 评审人 '+head.reviewer : '')
+      assignment.hidden = !author || !matches || head.author !== workspace.member || !['Published','Assigned','Revoked'].includes(head.kind)
+      decision.hidden = author || !matches || !data.material || head.kind !== 'Assigned' || head.reviewer !== workspace.member
+      if (!decision.hidden) material.textContent = data.material
+    }
     status.textContent = !data.local ? '请先在本机发布需求。' : !head ? '本次核对未上传需求。' :
-      publish.hidden ? '本机和空间的需求摘要一致。' : '摘要不同，请先取得原文核对并合并。分享会建立新的空间修订。'
+      matches ? '本机和空间的需求摘要一致。' : '摘要不同，请先取得原文核对并合并。'
     for (const entry of workspace.entries) {
       const row = document.createElement('li')
-      row.textContent = '#'+entry.version+' · '+entry.member+' · '+new Date(entry.at*1000).toLocaleString()+' · '+entry.revision
+      row.textContent = '#'+entry.version+' · '+labels[entry.kind]+' · '+entry.member+(entry.reviewer ? ' · 评审人 '+entry.reviewer : '')+' · '+new Date(entry.at*1000).toLocaleString()+' · '+entry.revision
       history.append(row)
     }
   }
@@ -55,9 +74,11 @@ function initializeTeam(invoke) {
     if (!owner || busy()) return
     const target = event.currentTarget
     const action = {kind:target === connect ? 'Connect' : target === leave ? 'Leave' : 'Refresh'}
-    if (target === publish) {
+    if ([publish,assign,approve,reject].includes(target)) {
       if (!owner.data?.local) return
-      action.kind = 'Publish'
+      action.kind = target === publish ? 'Publish' : 'Review'
+      if (target === assign) action.decision = {kind:'Assign',reviewer:reviewer.value.trim()}
+      if (target === approve || target === reject) action.decision = {kind:target === approve ? 'Approve' : 'Reject'}
       action.expected = owner.data.workspace.entries[0]?.version ?? 0
       action.revision = owner.data.local
     }
@@ -90,6 +111,6 @@ function initializeTeam(invoke) {
     status.textContent = ''
     render()
   }
-  for (const button of [connect,refresh,publish,leave]) button.addEventListener('click',request)
+  for (const button of [connect,refresh,publish,leave,assign,approve,reject]) button.addEventListener('click',request)
   return {select,busy}
 }

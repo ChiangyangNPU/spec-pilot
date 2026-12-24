@@ -153,6 +153,16 @@
             <div><h3>空间最新修订</h3><pre id="team-remote"></pre></div>
           </div>
           <button type="button" id="team-publish" class="primary">分享本机需求摘要</button>
+          <p id="team-task"></p>
+          <div class="tools" id="team-assignment" hidden>
+            <label>评审人账号 <input id="team-reviewer" maxlength="40" autocomplete="off"></label>
+            <button id="team-assign">指派评审</button>
+          </div>
+          <div id="team-decision" hidden>
+            <h3>待我评审 · 本机正式需求</h3>
+            <pre id="team-material" tabindex="0"></pre>
+            <div class="tools"><button id="team-approve" class="primary">通过此修订</button><button id="team-reject">退回修订</button></div>
+          </div>
           <details><summary>最近 20 条空间记录</summary><ol id="team-history"></ol></details>
         </div>
       </details>

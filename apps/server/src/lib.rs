@@ -1,12 +1,13 @@
 //! 自托管单项目空间。HTTP 与本机管理命令共享同一事务入口，数据库不与桌面工程库共用。
 #![deny(missing_docs)]
 mod http;
+mod review;
 pub use http::serve;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use specpilot_core::{
     audit::valid_hex,
-    team::{allowed_origin, member_name, Entry, Intent, Link, Request, Workspace},
+    team::{allowed_origin, member_name, Link, Request, Role, Workspace},
 };
 use std::{
     fs::File,
@@ -88,8 +89,36 @@ impl Service {
             CREATE TABLE members(name TEXT PRIMARY KEY NOT NULL, credential TEXT UNIQUE);
             CREATE TABLE events(version INTEGER PRIMARY KEY,member TEXT NOT NULL REFERENCES members(name),revision TEXT NOT NULL,at INTEGER NOT NULL);")?;
         tx.execute("INSERT INTO space VALUES(?)", [random::<16>()?])?;
+        tx.execute_batch(review::UPGRADE)?;
         tx.commit()?;
         Self::open(path)
+    }
+
+    /// 管理员停服备份后显式升级 v1 空间，不更改已有凭据或事件序号。
+    ///
+    /// # Errors
+    /// 错误来源、非 v1 或结构不兼容时拒绝升级。
+    pub fn upgrade(path: &Path) -> Result<(), Error> {
+        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let app: i32 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if (app, version) != (APP, 1) {
+            return Err(Error::Storage);
+        }
+        let space: String = tx.query_row(
+            "SELECT id FROM space WHERE (SELECT count(*) FROM space)=1",
+            [],
+            |r| r.get(0),
+        )?;
+        if !valid_hex(&space, 32) {
+            return Err(Error::Storage);
+        }
+        tx.execute_batch(review::UPGRADE)?;
+        review::history(&tx)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// 验证现有库，启动和每次访问都不会隐式创建或迁移。
@@ -111,7 +140,7 @@ impl Service {
         db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
         let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if (app, version) != (APP, 1) {
+        if (app, version) != (APP, 2) {
             return Err(Error::Storage);
         }
         let space: String = db.query_row(
@@ -130,6 +159,14 @@ impl Service {
     /// # Errors
     /// 地址、成员名不合规或文件写入失败时不改变原授权。
     pub fn issue(&self, member: &str, origin: &str, path: &Path) -> Result<(), Error> {
+        self.grant(member, origin, path, Role::Publisher)
+    }
+
+    /// 按固定角色发行凭据，同名成员只允许原角色轮换。
+    ///
+    /// # Errors
+    /// 跨角色覆盖、文件冲突或地址非法时不改变既有授权。
+    pub fn grant(&self, member: &str, origin: &str, path: &Path, role: Role) -> Result<(), Error> {
         let url = url::Url::parse(origin).map_err(|_| Error::Invalid)?;
         if !member_name(member) || !allowed_origin(origin, &url.origin().ascii_serialization()) {
             return Err(Error::Invalid);
@@ -137,7 +174,7 @@ impl Service {
         let (mut db, space) = self.connection()?;
         let token = random::<32>()?;
         let tx = db.transaction()?;
-        tx.execute("INSERT INTO members(name,credential) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET credential=excluded.credential",params![member,hash(&token)])?;
+        if tx.execute("INSERT INTO members(name,credential,reviewer) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET credential=excluded.credential WHERE reviewer=excluded.reviewer",params![member,hash(&token),role==Role::Reviewer])?!=1{return Err(Error::Denied)}
         let link = Link {
             format: 1,
             space,
@@ -159,14 +196,17 @@ impl Service {
     /// # Errors
     /// 目标无有效授权或数据库不可写时拒绝。
     pub fn revoke(&self, member: &str) -> Result<(), Error> {
-        let (db, _) = self.connection()?;
-        if db.execute(
+        let (mut db, _) = self.connection()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute(
             "UPDATE members SET credential=NULL WHERE name=? AND credential IS NOT NULL",
             [member],
         )? != 1
         {
             return Err(Error::Invalid);
         }
+        review::invalidate(&tx, member)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -180,52 +220,26 @@ impl Service {
             return Err(Error::Denied);
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let member: String = tx
+        let (member, reviewer): (String, bool) = tx
             .query_row(
-                "SELECT name FROM members WHERE credential=?",
+                "SELECT name,reviewer FROM members WHERE credential=?",
                 [hash(token)],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or(Error::Denied)?;
-        if let Intent::Publish { expected, revision } = request.intent {
-            if !valid_hex(&revision, 64) {
-                return Err(Error::Invalid);
-            }
-            let latest: Option<(i64, String)> = tx
-                .query_row(
-                    "SELECT version,revision FROM events ORDER BY version DESC LIMIT 1",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            if latest.as_ref().map_or(0, |e| e.0) != expected
-                || latest.is_some_and(|e| e.1 == revision)
-            {
-                return Err(Error::Conflict);
-            }
-            tx.execute(
-                "INSERT INTO events(member,revision,at) VALUES(?,?,unixepoch())",
-                params![member, revision],
-            )?;
-        }
-        let entries = tx
-            .prepare(
-                "SELECT version,member,revision,at FROM events ORDER BY version DESC LIMIT 20",
-            )?
-            .query_map([], |r| {
-                Ok(Entry {
-                    version: r.get(0)?,
-                    member: r.get(1)?,
-                    revision: r.get(2)?,
-                    at: r.get(3)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let role = if reviewer {
+            Role::Reviewer
+        } else {
+            Role::Publisher
+        };
+        review::apply(&tx, &member, role, request.intent)?;
+        let entries = review::history(&tx)?;
         tx.commit()?;
         Ok(Workspace {
             space,
             member,
+            role,
             entries,
         })
     }
@@ -234,6 +248,7 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use specpilot_core::team::Intent;
 
     /// 同一基线的两个写者只允许一个成功，跨空间、丢失旧凭证和未知版本不得写入。
     #[test]

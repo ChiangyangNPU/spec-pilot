@@ -3,7 +3,7 @@ use crate::project::{with_project, ProjectState};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::valid_hex,
-    team::{allowed_origin, member_name, Intent, Link, Request, Workspace},
+    team::{allowed_origin, member_name, Decision, Intent, Link, Request, Workspace},
 };
 use std::{io::Read, path::Path, time::Duration};
 use tauri::{Manager, WebviewWindow};
@@ -27,6 +27,15 @@ pub(crate) enum Action {
     Refresh,
     /// 释放本机连接，不访问远端。
     Leave,
+    /// 对当前任务指派或提交具名决定。
+    Review {
+        /// 读取时的最新空间事件。
+        expected: i64,
+        /// 本机与空间共同的摘要。
+        revision: String,
+        /// 交给服务端按身份复核。
+        decision: Decision,
+    },
     /// 发布当前正式需求版本。
     Publish {
         /// 最近一次核对得到的事件号。
@@ -39,6 +48,8 @@ pub(crate) enum Action {
 /// 页面仅获得服务原点、团队历史和本机摘要。
 #[derive(Serialize)]
 pub(crate) struct View {
+    /// 仅指定的评审人可在本机核对已匹配的正式文件，绝不进入网络请求。
+    material: Option<String>,
     /// 已确认的服务原点。
     origin: String,
     /// 认证后的只读状态。
@@ -135,9 +146,16 @@ fn exchange(link: &Link, intent: Intent) -> Result<Workspace, String> {
 /// # Errors
 /// 不可安全读取文件时禁止发送。
 fn local(root: &Path) -> Result<Option<String>, String> {
-    let text =
-        specpilot_workspace::requirement(root).map_err(|_| "无法读取正式需求，请检查文件。")?;
+    let text = material(root)?;
     Ok((!text.trim().is_empty()).then(|| specpilot_storage::manuscript::digest(&text)))
+}
+
+/// 读取固定需求文件，用于本机预览和决定前的最后一次核对。
+///
+/// # Errors
+/// 读取失败时不以草稿或上次内容代替。
+fn material(root: &Path) -> Result<String, String> {
+    specpilot_workspace::requirement(root).map_err(|_| "无法读取正式需求，请检查文件。".into())
 }
 
 /// 人工确认前展示实际项目、目标及身份。无法确认时不发送请求。
@@ -187,11 +205,55 @@ impl Session {
                 }
                 Intent::Publish { expected, revision }
             }
+            Action::Review {
+                expected,
+                revision,
+                decision,
+            } => {
+                if version != Some(expected) || current.as_ref() != Some(&revision) {
+                    return Err("材料或任务已变化，请重新核对。".into());
+                }
+                let label = match &decision {
+                    Decision::Assign { reviewer } if member_name(reviewer) => {
+                        format!("指派给 {reviewer}")
+                    }
+                    Decision::Approve => "通过".into(),
+                    Decision::Reject => "退回".into(),
+                    _ => return Err("请填写有效的评审人账号。".into()),
+                };
+                if !confirm(
+                    &self.link,
+                    &format!("需求 #{expected} · {label}？\n{revision}"),
+                ) {
+                    return Err("已取消决定。".into());
+                }
+                if local(root)? != current {
+                    return Err("确认期间需求已变化，请重新核对。".into());
+                }
+                Intent::Review {
+                    expected,
+                    revision,
+                    decision,
+                }
+            }
             _ => return Err("请重新连接。".into()),
         };
         let workspace = exchange(&self.link, intent)?;
+        let material = if workspace.entries.first().is_some_and(|entry| {
+            entry.allows(&workspace.member, workspace.role, &Decision::Approve)
+                && current.as_ref() == Some(&entry.revision)
+        }) {
+            let body = material(root)?;
+            if current != Some(specpilot_storage::manuscript::digest(&body)) {
+                return Err("本机材料有变化，请重新核对。".into());
+            }
+            Some(body)
+        } else {
+            None
+        };
         self.version = Some(workspace.version());
         Ok(View {
+            material,
             origin: self.link.origin.clone(),
             workspace,
             local: current,
@@ -380,6 +442,108 @@ mod tests {
         assert_eq!(saved.draft.as_deref(), Some("本机草稿"));
         assert_eq!(store.manuscript(root).unwrap().draft, saved.draft);
         restarted.abort();
+    }
+
+    /// 真实回环向两个角色返回不同的本机视图，未匹配的需求和确认期间的编辑不能获得审批。
+    #[test]
+    fn two_member_review() {
+        use specpilot_core::team::{Kind, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let service = Service::init(&base.join("review.db")).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let socket = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let origin = format!("http://{}", socket.local_addr().unwrap());
+        let running = runtime.spawn(specpilot_server::serve(socket, service.clone()));
+        let setup = |member: &str, role: Role| {
+            let root = base.join(member);
+            std::fs::create_dir_all(root.join("docs")).unwrap();
+            let file = base.join(format!("{member}.spteam"));
+            service.grant(member, &origin, &file, role).unwrap();
+            let link = read_link(&file, &root).unwrap();
+            (
+                root,
+                Session {
+                    link,
+                    version: None,
+                },
+            )
+        };
+        let (first, mut author) = setup("alice", Role::Publisher);
+        let (second, mut reviewer) = setup("bob", Role::Reviewer);
+        let text = "仅在本机显示的正式需求";
+        std::fs::write(first.join("docs/01-srs.md"), text).unwrap();
+        let revision = author
+            .sync(&first, Action::Refresh, |_, _| false)
+            .unwrap()
+            .local
+            .unwrap();
+        author
+            .sync(
+                &first,
+                Action::Publish {
+                    expected: 0,
+                    revision: revision.clone(),
+                },
+                |_, _| true,
+            )
+            .unwrap();
+        let review = |expected, decision| Action::Review {
+            expected,
+            revision: revision.clone(),
+            decision,
+        };
+        let sent = author
+            .sync(
+                &first,
+                review(
+                    1,
+                    Decision::Assign {
+                        reviewer: "bob".into(),
+                    },
+                ),
+                |_, label| label.contains("bob"),
+            )
+            .unwrap();
+        assert!(sent.material.is_none());
+        assert!(reviewer
+            .sync(&second, Action::Refresh, |_, _| false)
+            .unwrap()
+            .material
+            .is_none());
+        assert!(reviewer
+            .sync(&second, review(2, Decision::Approve), |_, _| true)
+            .is_err());
+        let path = second.join("docs/01-srs.md");
+        std::fs::write(&path, text).unwrap();
+        let pending = reviewer
+            .sync(&second, Action::Refresh, |_, _| false)
+            .unwrap();
+        assert_eq!(pending.material.as_deref(), Some(text));
+        assert!(!serde_json::to_string(&pending.workspace)
+            .unwrap()
+            .contains(text));
+        assert!(reviewer
+            .sync(&second, review(2, Decision::Approve), |_, _| {
+                std::fs::write(&path, "已修改").unwrap();
+                true
+            })
+            .is_err());
+        std::fs::write(&path, text).unwrap();
+        reviewer
+            .sync(&second, Action::Refresh, |_, _| false)
+            .unwrap();
+        reviewer
+            .sync(&second, review(2, Decision::Approve), |_, label| {
+                label.contains("通过")
+            })
+            .unwrap();
+        let result = author.sync(&first, Action::Refresh, |_, _| false).unwrap();
+        assert_eq!(result.workspace.entries[0].kind, Kind::Approved);
+        assert_eq!(result.workspace.entries[0].member, "bob");
+        running.abort();
     }
 
     /// 拒绝额外路径、用户信息、明文远端和伪造的非规范回环原点。
