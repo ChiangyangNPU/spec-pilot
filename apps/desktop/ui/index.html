@@ -24,6 +24,7 @@
   <script src="agent.js" defer></script>
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
+  <script src="git.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -74,6 +75,22 @@
         </svg>
       </div>
       <p id="home-status" role="status"></p>
+      <details class="panel" id="git-panel" hidden>
+        <summary>Git 工作区 · 分支、变更与提交</summary>
+        <div class="tools"><button id="git-refresh">检查工作区</button><b id="git-head"></b></div>
+        <p id="git-status" role="status">仅操作可信仓库。检查与每次修改均需在原生窗口确认。</p>
+        <div id="git-body" hidden>
+          <div class="tools"><select id="git-branches" aria-label="本地分支"></select><button id="git-switch">切换分支</button></div>
+          <div class="tools"><input id="git-name" aria-label="新分支名" placeholder="新分支名，例如 feature/login" maxlength="64"><button id="git-create">新建并切换</button><button id="git-tree">创建独立工作树</button></div>
+          <details><summary>工作树列表</summary><pre id="git-trees"></pre></details>
+          <h3>文件状态</h3><p>每次只暂存一项。未跟踪文件仅列路径，暂存后请核对完整差异。</p>
+          <div id="git-files"></div>
+          <h3>未暂存差异</h3><pre id="git-unstaged"></pre>
+          <h3>待提交差异</h3><pre id="git-staged"></pre>
+          <label><input id="git-reviewed" type="checkbox"> 已审阅全部暂存内容</label>
+          <div class="tools"><input id="git-message" aria-label="提交说明" placeholder="单行提交说明" maxlength="300"><button id="git-commit" class="primary" disabled>本地提交</button></div>
+        </div>
+      </details>
       <ol class="route" aria-label="研发阶段"><li><b>01</b>需求</li><li><b>02</b>设计</li><li><b>03</b>编码</li><li><b>04</b>测试</li></ol>
       <div class="columns">
         <div id="home-welcome" class="panel">

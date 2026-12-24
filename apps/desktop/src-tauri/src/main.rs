@@ -6,6 +6,7 @@
 mod codex;
 mod commands;
 mod environment;
+mod git;
 mod knowledge;
 mod pipeline;
 mod probe;
@@ -29,6 +30,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(codex::CodexState::default())
         .manage(project::ProjectState::default())
+        .manage(std::sync::Mutex::new(git::GitState::default()))
         .manage(probe::ProbeState::default())
         .manage(pipeline::PipelineState::default())
         .manage(updater::UpdateState::default())
@@ -47,6 +49,7 @@ fn main() {
             probe::run_probe,
             probe::cancel_probe,
             probe::probe_history,
+            git::git_workspace,
             project::choose_project,
             project::project_runs,
             project::workflow,

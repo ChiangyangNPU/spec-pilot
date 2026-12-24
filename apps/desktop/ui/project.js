@@ -24,6 +24,11 @@ function initializeProject(invoke) {
     selected.missing = selected.missing.filter(file => file !== name)
     render(selected)
   }
+  /** 切换分支前核对当前项目的输入，切换成功后重新选择同一代次。 */
+  async function canSwitch() {
+    return !button.disabled && await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard()
+  }
+  const gitPanel = initializeGit(invoke, canSwitch, render)
   const recipe = initializeRecipe(invoke)
   const knowledge = initializeKnowledge(invoke)
   const pipeline = initializePipeline(invoke, published)
@@ -46,6 +51,7 @@ function initializeProject(invoke) {
   /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
   function clear() {
     selected = null
+    gitPanel(null)
     recipe.select(null)
     knowledge.select(null)
     pipeline.select(null)
@@ -72,6 +78,7 @@ function initializeProject(invoke) {
     display(snapshot)
     if (selected !== snapshot) {
       selected = snapshot
+      gitPanel(snapshot.selection)
       recipe.select(snapshot.selection)
       knowledge.select(snapshot.selection)
       pipeline.select(snapshot.selection)

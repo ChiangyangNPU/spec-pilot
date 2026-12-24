@@ -91,6 +91,14 @@ function installDesktop(config = {}) {
         const added = args.after.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0
         return {removed, added, spans: [{kind: 'Remove', length: removed}, {kind: 'Add', length: added}].filter(span => span.length)}
       }
+      case 'git_workspace': {
+        window.gitCalls ??= []
+        window.gitCalls.push(args)
+        if (args.action?.Commit) throw '暂存内容已改变。'
+        const staged = args.action?.Stage === 0
+        return {token:window.gitCalls.length,message:'已检查',snapshot:{branch:'main',head:'123456789abcdef',
+          branches:['main','topic'],files:[[staged?'A ':'??','<b>文件']],worktrees:'worktree /demo',staged:staged?'+<img>':'',unstaged:''}}
+      }
       case 'recipe': {
         window.graph ??= {version:0,steps:[{kind:'Source',needs:[],when:'Passed'},{kind:'Execute',needs:['Source'],when:'Passed'}]}
         if (args.save) window.graph = {...args.draft,version:window.graph.version+1}
@@ -1209,4 +1217,24 @@ test('recipe editor keeps previews separate from saved versions', async function
   await page.click('#recipe-save')
   await page.waitForFunction(() => window.graph.version===1)
   assert.deepEqual(await page.evaluate(() => window.graph.steps.at(-1).needs),['Source','Cargo'])
+})
+
+/** 只传状态序号，暂存后需要重新审阅，宿主拒绝后锁住旧操作。 */
+test('git review pins snapshot and requires explicit commit', async function gitReview(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('#git-panel summary')
+  assert.equal(await page.evaluate(() => window.gitCalls),undefined)
+  await page.click('#git-refresh')
+  await page.click('#git-files button')
+  assert.equal(await page.textContent('#git-staged'),'+<img>')
+  assert.equal(await page.locator('#git-panel img,#git-files b').count(),0)
+  assert.deepEqual(await page.evaluate(() => window.gitCalls[1]),{selection:0,token:1,action:{Stage:0}})
+  await page.fill('#git-message','修复')
+  assert.equal(await page.isDisabled('#git-commit'),true)
+  await page.check('#git-reviewed')
+  await page.click('#git-commit')
+  assert.equal(await page.isVisible('#git-body'),false)
+  assert.match(await page.textContent('#git-status'),/已改变/)
+  assert.deepEqual(await page.evaluate(() => window.gitCalls[2]),{selection:0,token:2,action:{Commit:'修复'}})
 })

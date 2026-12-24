@@ -124,3 +124,10 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-map button { position: absolute; display: block; width: 144px; height: 60px; background: var(--bg); }
 #recipe-map button[aria-pressed=true] { border-color: var(--accent); background: var(--soft); color: var(--accent); }
 #recipe-map small { margin: 0; }
+
+/* 补丁与文件名保留空格，长差异只在面板内滚动。 */
+#git-panel .tools { margin: 12px 0; }
+#git-panel input:not([type=checkbox]) { flex: 1; min-width: min(220px,100%); background: var(--nav); color: var(--text); padding: 8px; border-radius: 8px; border: 1px solid var(--line); cursor: text; }
+#git-panel pre, #git-files { max-height: 36vh; overflow: auto; white-space: pre-wrap; }
+#git-files > div { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 6px; border-bottom: 1px solid var(--line); }
+#git-files button { flex-shrink: 0; }
