@@ -124,7 +124,7 @@ pub(crate) async fn export_template(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("导出模板包 · 包含任务和审批问题")
+            .set_title("导出模板包 · 包含任务、节点参数和审批问题")
             .add_filter("模板包", &["json"])
             .set_file_name(format!("specpilot-v{version}.json"))
             .blocking_save_file();

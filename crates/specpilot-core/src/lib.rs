@@ -4,6 +4,7 @@
 //! 这里不依赖窗口、语言环境、文件系统或具体的 Agent。
 
 #![deny(missing_docs)]
+pub mod custom;
 pub mod diff;
 pub mod flow;
 pub mod node;

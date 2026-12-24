@@ -16,6 +16,7 @@
   <script src="runs.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="custom.js" defer></script>
   <script src="registry.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="layout.js" defer></script>
@@ -193,7 +194,7 @@
             <button id="templates-diff">查看差异</button>
             <button id="templates-pick">导入模板包</button>
           </div>
-          <small>包内包含任务和审批问题，请在分享前核对。导入会先预览所有引用版本。</small>
+          <small>包内包含任务、节点参数和审批问题，请在分享前核对。导入会先预览所有引用版本。</small>
           <p id="templates-status" role="status"></p>
           <pre id="templates-detail" hidden></pre>
           <button id="templates-apply" class="primary" hidden>确认导入并设为新运行模板</button>
@@ -217,6 +218,38 @@
             <button id="recipe-add">添加节点</button>
           </div>
           <small id="recipe-description" role="status"></small>
+          <details id="custom">
+            <summary>自定义节点 · 项目内复用</summary>
+            <div class="tools">
+              <select id="custom-list" aria-label="自定义节点"></select>
+              <button id="custom-new">新建定义</button><button id="custom-refresh">刷新</button>
+              <button id="custom-delete">删除定义</button>
+            </div>
+            <details id="custom-definition">
+              <summary>编辑定义</summary>
+              <div class="tools">
+                <input id="custom-name" aria-label="节点名称" placeholder="节点名称" maxlength="40">
+                <select id="custom-provider" aria-label="自定义执行器"></select>
+                <select id="custom-role" aria-label="自定义角色"></select>
+              </div>
+              <textarea id="custom-template" aria-label="任务模板" placeholder="例如，列出 {{limit}} 项兼容性风险" maxlength="2048"></textarea>
+              <small>用 {{参数名}} 引用参数。参数名和端口名以英文字母开头，后接字母、数字或下划线，最多 32 个字符。默认值留空表示必填。</small>
+              <div id="custom-parameters"></div>
+              <div class="tools"><button id="custom-param">＋ 参数</button></div>
+              <div class="tools">
+                <label>输入名 <input id="custom-inputs" placeholder="可选，逗号分隔" maxlength="240"></label>
+                <label>输出名 <input id="custom-output" maxlength="32" value="reply"></label>
+              </div>
+              <small>每个输入接收一份上游回复。输出为本节点的完整文本回复。模板和实参会明文保存并随模板导出，请勿填写密钥。</small>
+              <div class="tools"><button id="custom-save">保存定义</button><button id="custom-copy">另存为新定义</button></div>
+            </details>
+            <div id="custom-use" hidden>
+              <small id="custom-summary"></small>
+              <div id="custom-arguments" class="tools"></div>
+              <button id="custom-add">添加自定义节点</button>
+            </div>
+            <small id="custom-status" role="status"></small>
+          </details>
         </section>
         <div id="recipe-tools" hidden>
           <div class="tools">
@@ -265,6 +298,17 @@
             </div>
             <textarea id="recipe-task" aria-label="节点任务" maxlength="2048" placeholder="描述要分析的问题，最多 2048 字节"></textarea>
             <small>任务随模板保存，请勿填写密钥。每次调用单独授权，禁止工具。回复仅供审阅或交给后续节点。</small>
+          </div>
+          <div id="custom-instance" hidden>
+            <pre id="custom-preview"></pre>
+            <div id="custom-values" class="tools"></div>
+            <div class="tools">
+              <button id="custom-apply">应用参数与映射</button>
+              <button id="custom-cancel" hidden>还原实例</button>
+              <button id="custom-reuse">复制定义到节点库</button>
+            </div>
+            <small>应用后再保存模板。映射的连线由输入配置维护，其余依赖只控制顺序。已被映射的节点需先解除下游引用才能移除。</small>
+            <small id="custom-feedback" role="status"></small>
           </div>
           <div id="recipe-needs" class="tools"></div>
         </div>

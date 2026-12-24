@@ -152,6 +152,9 @@ impl Recipe {
         let mut used = BTreeSet::new();
         for s in &self.steps {
             s.validate_config(self.version)?;
+            if let Some(instance) = s.agent.as_ref().and_then(|a| a.custom.as_deref()) {
+                instance.verify(s, &self.steps)?;
+            }
             let deps: BTreeSet<_> = s.needs.iter().copied().collect();
             if deps.len() != s.needs.len()
                 || !deps.is_subset(&kinds)
@@ -304,18 +307,26 @@ impl Recipe {
                 plan.children.push((slot, version, child));
             }
             if let Some(task) = step.task()? {
-                let sources = if step
-                    .agent
-                    .as_ref()
-                    .is_some_and(|spec| spec.material == Material::Upstream)
-                {
-                    step.needs
-                        .iter()
-                        .map(|k| format!("{prefix}{k:?}"))
-                        .collect()
-                } else {
-                    vec![]
-                };
+                // 自定义任务只传递显式命名的回复，额外依赖仍参与调度顺序。
+                let sources =
+                    if let Some(instance) = step.agent.as_ref().and_then(|a| a.custom.as_deref()) {
+                        instance
+                            .bindings
+                            .iter()
+                            .map(|b| format!("{prefix}Agent({})", b.slot))
+                            .collect()
+                    } else if step
+                        .agent
+                        .as_ref()
+                        .is_some_and(|spec| spec.material == Material::Upstream)
+                    {
+                        step.needs
+                            .iter()
+                            .map(|k| format!("{prefix}{k:?}"))
+                            .collect()
+                    } else {
+                        vec![]
+                    };
                 let id = format!("{prefix}{:?}", step.kind);
                 plan.jobs.push(Job {
                     id: id.clone(),

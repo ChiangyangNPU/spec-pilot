@@ -91,7 +91,7 @@ function initializeNodeLibrary(field,current) {
   /** 同步已选实例与适用控件，禁止把其他面板的输入带入当前配置。 */
   function render(active,version) {
     const item = nodeIndex.get(active.kind)
-    field('name').textContent = item.title
+    field('name').textContent = instanceTitle(active)
     field('contract').textContent = [item.category,'输入 · '+item.input,'输出 · '+item.output,item.permission].join('   /   ')
     field('remove').disabled = active.kind === 'Execute'
     field('child').hidden = item.panel !== 'Subflow'
@@ -102,7 +102,7 @@ function initializeNodeLibrary(field,current) {
     field('question').hidden = item.panel !== 'Approval'
     field('mode').value = typeof active.action === 'string' ? active.action : 'Check'
     field('approval').value = active.action?.Approval ?? ''
-    field('agent').hidden = item.panel !== 'Agent'
+    field('agent').hidden = item.panel !== 'Agent' || !!active.agent?.custom
     if (active.agent) for (const key of ['provider','role','material','task']) field(key).value = active.agent[key]
     list()
   }

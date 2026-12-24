@@ -69,6 +69,8 @@ fn main() {
             pipeline::trace_matrix,
             pipeline::recipe,
             pipeline::node_registry,
+            pipeline::compile_instance,
+            pipeline::blueprints,
             pipeline::save_layout,
             templates::template_page,
             templates::export_template,

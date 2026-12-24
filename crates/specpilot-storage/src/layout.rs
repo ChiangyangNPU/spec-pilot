@@ -193,7 +193,7 @@ mod tests {
         let path = root.path();
         let db = ProjectStore::open(path, path).unwrap();
         db.db
-            .execute_batch("DROP TABLE layouts; PRAGMA user_version=13;")
+            .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; PRAGMA user_version=13;")
             .unwrap();
         drop(db);
         let mut db = ProjectStore::open(path, path).unwrap();

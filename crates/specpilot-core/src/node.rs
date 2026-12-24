@@ -54,6 +54,9 @@ pub struct AgentSpec {
     pub task: String,
     /// 发送前须逐次授权的附加材料。
     pub material: Material,
+    /// 仅自定义实例携带完整声明，缺省时保持既有序列化结果和证据摘要。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<Box<crate::custom::Instance>>,
 }
 
 /// 独占本机操作，不接受文件名、参数、环境变量或可执行路径。

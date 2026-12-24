@@ -272,3 +272,27 @@ pub(crate) async fn save_layout(
 pub(crate) fn node_registry() -> Result<&'static [specpilot_core::registry::Definition], String> {
     specpilot_core::registry::definitions()
 }
+
+/// 在当前选择的项目管理自定义声明，仅返回本机目录。
+///
+/// # Errors
+/// 选择已变化、声明无效、修订冲突或项目库异常时拒绝。
+#[tauri::command]
+pub(crate) async fn blueprints(
+    app: AppHandle,
+    selection: u32,
+    request: Option<specpilot_storage::blueprints::Request>,
+) -> Result<Vec<specpilot_storage::blueprints::Entry>, String> {
+    with_project(app, selection, move |_, store| store.blueprints(request)).await
+}
+
+/// 无副作用编译实例，实际来源和执行资格仍在保存、预演及运行时按图复核。
+///
+/// # Errors
+/// 任务、参数或端口不合规时返回不含正文的提示。
+#[tauri::command]
+pub(crate) fn compile_instance(
+    instance: specpilot_core::custom::Instance,
+) -> Result<specpilot_core::node::AgentSpec, String> {
+    instance.compile()
+}

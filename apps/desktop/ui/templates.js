@@ -9,12 +9,16 @@ function describeTemplate(graph,includeVersion = true) {
   const lines = [heading+(graph.name || '未命名')+' · 并发上限 '+(graph.parallel ?? 1)]
   for (const step of convertGraph(graph,nodeKey).steps) {
     const before = step.needs.map(key => stepTitle(key)).join('、')
-    const name = stepTitle(step.kind)+(step.subflow ? ' · v'+step.subflow : '')
+    const name = instanceTitle(step)+(step.subflow ? ' · v'+step.subflow : '')
     lines.push(name+' · '+(before ? before+' '+conditions[step.when] : '起点'))
     if (step.action) lines.push('  '+JSON.stringify(actionName(step.action)))
     if (step.agent) {
       const {provider,role,material,task} = step.agent
       lines.push('  '+[provider,role,material,JSON.stringify(task)].join(' · '))
+      if (step.agent.custom) {
+        lines.push('  '+mappingSummary(step.agent.custom))
+        lines.push('  定义及参数 · '+JSON.stringify(step.agent.custom))
+      }
     }
   }
   return lines.join('\n')
@@ -26,9 +30,10 @@ function describeTemplate(graph,includeVersion = true) {
  * @param {Function} current 返回当前编辑会话。
  * @param {Function} apply 仅复制或导入成功时交付完整图。
  * @param {Function} flush 替换版本前等待布局持久化。
+ * @param {Function} unapplied 检查尚未应用的实例配置。
  * @returns {object} 供选择项目和保存时清理预览。
  */
-function initializeCatalog(bridge,current,apply,flush) {
+function initializeCatalog(bridge,current,apply,flush,unapplied) {
   /** 同一页面只存在一个模板中心。 */
   function field(key) { return document.querySelector('#templates'+(key ? '-'+key : '')) }
   const panel = field()
@@ -95,6 +100,10 @@ function initializeCatalog(bridge,current,apply,flush) {
     if (action !== 'apply') clearPreview()
     view.busy = editor.inert = true
     try {
+      if (['copy','apply'].includes(action) && unapplied()) {
+        status.textContent = unapplied()
+        return
+      }
       if (['copy','apply'].includes(action) && !await flush() &&
           !await confirmAction('布局未能保存，仍要放弃本地布局？')) return
       if (current() !== view) return
@@ -117,7 +126,7 @@ function initializeCatalog(bridge,current,apply,flush) {
         const graph = await bridge('import_template',{selection,id})
         if (current() === view) apply(graph,false)
       } else if (action === 'export') {
-        if (!await confirmAction('导出已保存的 v'+version+' 及引用版本？文件包含任务和审批问题，请核对敏感内容。') || current() !== view) return
+        if (!await confirmAction('导出已保存的 v'+version+' 及引用版本？文件包含任务、节点参数和审批问题，请核对敏感内容。') || current() !== view) return
         const saved = await bridge('export_template',{selection,version})
         if (current() === view) status.textContent = saved ? '已导出模板包。' : '已取消导出。'
       } else {

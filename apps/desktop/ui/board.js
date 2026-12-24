@@ -73,7 +73,8 @@ function initializeBoard(field,current,draw,bridge) {
     const members = field('members')
     const selected = new Set(Array.from(members.querySelectorAll(':checked'),box => box.value))
     members.replaceChildren()
-    for (const {kind} of view.graph.steps) {
+    for (const step of view.graph.steps) {
+      const {kind} = step
       const owner = view.groups.find(g => g.members.includes(kind))
       const label = document.createElement('label')
       const box = document.createElement('input')
@@ -81,7 +82,7 @@ function initializeBoard(field,current,draw,bridge) {
       box.value = kind
       box.disabled = !!owner
       box.checked = !owner && selected.has(kind)
-      label.append(box,stepTitle(kind)+(owner ? ' · '+owner.name : ''))
+      label.append(box,instanceTitle(step)+(owner ? ' · '+owner.name : ''))
       members.append(label)
     }
     field('ungroup').disabled = !view.groups.some(g => g.members.includes(view.focus))
@@ -155,6 +156,11 @@ function initializeBoard(field,current,draw,bridge) {
       source = null
       const step = view.graph.steps.find(item => item.kind === target)
       const index = step.needs.indexOf(start)
+      if (mappedKeys(step).includes(start)) {
+        status.textContent = '这条连线用于输入映射，请在节点配置中调整。'
+        toolbar()
+        return
+      }
       if (index < 0 && circularEdge(view.graph.steps,start,target)) {
         status.textContent = '无法连接，会形成循环依赖。'
         toolbar()

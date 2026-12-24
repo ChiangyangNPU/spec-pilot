@@ -44,6 +44,7 @@ function initializeRecipe(bridge) {
   function currentView() { return view }
   /** 只在明确复制或确认导入成功时替换编辑器，复制仍需用户手工保存。 */
   function applyTemplate(graph, dirty) {
+    custom.clearInstances()
     view.graph = convertGraph(graph,nodeKey)
     view.focus = 'Execute'
     view.dirty = dirty
@@ -54,7 +55,8 @@ function initializeRecipe(bridge) {
   }
   const library = initializeNodeLibrary(field,currentView)
   const board = initializeBoard(field,currentView,draw,bridge)
-  const catalog = initializeCatalog(bridge,currentView,applyTemplate,board.flush)
+  const custom = initializeCustom(bridge,currentView,board,draw)
+  const catalog = initializeCatalog(bridge,currentView,applyTemplate,board.flush,custom.unapplied)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
 
   /** 依赖列向右排列。未完成或带环的图也允许点击和修正。 */
@@ -67,6 +69,9 @@ function initializeRecipe(bridge) {
     field('edit').hidden = false
     field('library').hidden = false
     library.render(active,view.graph.version)
+    custom.render(active)
+    when.disabled = mappedKeys(active).length > 0
+    if (steps.some(s => mappedKeys(s).includes(active.kind))) field('remove').disabled = true
     when.value = active.when
     field('needs').replaceChildren('依赖')
     for (const s of steps.filter(s => canLink(s.kind) && s !== active)) {
@@ -74,17 +79,19 @@ function initializeRecipe(bridge) {
       const box = document.createElement('input')
       box.type = 'checkbox'
       box.checked = active.needs.includes(s.kind)
+      box.disabled = mappedKeys(active).includes(s.kind)
       box.value = s.kind
-      label.append(box,stepTitle(s.kind))
+      label.append(box,instanceTitle(s))
       field('needs').append(label)
     }
   }
 
   /** 保留草稿直到用户明确允许丢弃，提交过程中不允许切换。 */
-  async function discard() {
+  async function discard(leaving = true) {
     const current = view
     if (!current) return true
-    if (current.busy || current.dirty && !await confirmAction('丢弃尚未保存的流水线修改？')) return false
+    if (current.busy || leaving && !await custom.discard()) return false
+    if (view !== current || current.busy || (current.dirty || custom.unapplied()) && !await confirmAction('丢弃尚未保存的流水线修改？')) return false
     return (await board.flush() || await confirmAction('布局未能保存，仍要放弃本地布局？')) && view === current
   }
 
@@ -144,7 +151,7 @@ function initializeRecipe(bridge) {
     if (key === 'title') view.graph.name = value.trim()
     else if (key === 'mode' && nodeIndex.get(step.kind).panel === 'Command') step.action = value
     else if (key === 'approval' && nodeIndex.get(step.kind).panel === 'Approval') step.action = {Approval:value}
-    else if (step.agent) step.agent[key] = value
+    else if (step.agent && !step.agent.custom) step.agent[key] = value
     else return
     view.dirty = true
     status.textContent = '基于 v' + view.graph.version + ' · 尚未保存'
@@ -178,8 +185,12 @@ function initializeRecipe(bridge) {
     if (!current || current.busy || !nodeIndex.size) return
     const save = event?.currentTarget === field('save')
     const read = !event || event.currentTarget === field('reload')
-    if (read && !(await discard()) || view !== current || current.busy) return
+    if (read && !(await discard(false)) || view !== current || current.busy) return
     if (!read && !current.graph) return
+    if (!read && custom.unapplied()) {
+      status.textContent = custom.unapplied()
+      return
+    }
     panel.inert = current.busy = true
     try {
       if (!read) await board.flush()
@@ -189,6 +200,7 @@ function initializeRecipe(bridge) {
       current.graph = convertGraph(graph,nodeKey)
       current.focus = read ? 'Execute' : current.focus
       if (!route) {
+        custom.clearInstances()
         current.dirty = false
         board.reset(saved)
         catalog.reset(true)
@@ -221,12 +233,13 @@ function initializeRecipe(bridge) {
     map.replaceChildren()
     status.textContent = ''
     library.reset()
+    custom.reset()
   }
   /** 将角色配置作为一次可撤销编辑写入选中的 Agent，保留材料策略和依赖。 */
   function applyProfile(profile,selection) {
     if (view?.selection !== selection || !view.graph || view.busy) return false
     const step = view.graph.steps.find(item => item.kind === view.focus)
-    if (!step?.agent) return false
+    if (!step?.agent || step.agent.custom) return false
     board.record()
     Object.assign(step.agent,{role:profile.role,provider:profile.provider,task:profile.prompt})
     view.dirty = true
@@ -271,7 +284,8 @@ function drawGraph(map, steps, focus, positions = {}, scale = 1, groups = []) {
       hint.textContent = cluster.name+' · '+hint.textContent
       button.title = hint.textContent
     }
-    button.append(stepTitle(step.kind)+(step.subflow ? ' · v'+step.subflow : ''),hint)
+    if (step.agent?.custom) button.title = instanceTitle(step)
+    button.append(instanceTitle(step)+(step.subflow ? ' · v'+step.subflow : ''),hint)
     board.append(button)
   }
   const width = Math.max(...Array.from(points.values(),p => p.x)) + 152

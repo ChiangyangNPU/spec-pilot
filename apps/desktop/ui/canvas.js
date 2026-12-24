@@ -56,7 +56,7 @@ function initializeRunCanvas() {
       const value = route.outcomes.find(item => nodeKey(item[0]) === key)?.[1]
       const depends = step.needs.length ? step.needs.map(dep => stepTitle(dep)).join('、')+' · '+conditions[step.when] : '起点'
       const task = step.agent
-      const content = task ? [task.provider,task.role,materials[task.material],task.task].join(' · ') :
+      const content = task ? [task.provider,task.role,task.custom ? mappingSummary(task.custom) : materials[task.material],task.task].join(' · ') :
         step.action ? actionName(step.action) : step.subflow ? '子流程 v'+step.subflow : prefix && key === 'Execute' ? '返回父图' : nodeIndex.get(key)?.input ?? key
       const scheduled = task || step.action || (!prefix && key === 'Execute')
       const state = value == null ? 'Skipped' : scheduled ? 'Pending' : key === 'Block' ? '命中阻断' :

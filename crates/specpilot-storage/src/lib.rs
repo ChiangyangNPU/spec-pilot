@@ -3,6 +3,7 @@
 
 #![deny(missing_docs)]
 pub mod approval;
+pub mod blueprints;
 mod changes;
 pub mod collaboration;
 pub mod dashboard;

@@ -117,7 +117,7 @@ function initializeProfiles(bridge,applyNode) {
     if (active !== view || active.busy || provider.disabled) return
     if (node) {
       if (!applyNode(profile,active.selection)) {
-        status.textContent = '请先在运行中心的流程编辑器中选中一个 Agent 节点。'
+        status.textContent = '请先在运行中心的流程编辑器中选中一个普通 Agent 节点。自定义实例使用定义中的角色。'
         return
       }
       location.hash = 'center'

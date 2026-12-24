@@ -114,8 +114,20 @@ pub(crate) fn prepare(
             data.insert("设计", &docs.0[2]);
         }
         Material::Upstream => {
-            for key in &job.sources {
-                data.insert(key.as_str(), replies.get(key).ok_or("缺少本轮上游回复。")?);
+            // 来源路径由冻结图生成，映射只改材料键，不能从表单取得正文。
+            if spec
+                .custom
+                .as_ref()
+                .is_some_and(|i| i.bindings.len() != job.sources.len())
+            {
+                return Err("上游映射与计划不符。".into());
+            }
+            for (index, key) in job.sources.iter().enumerate() {
+                let name = spec
+                    .custom
+                    .as_ref()
+                    .map_or(key.as_str(), |i| i.bindings[index].input.as_str());
+                data.insert(name, replies.get(key).ok_or("缺少本轮上游回复。")?);
             }
         }
     }

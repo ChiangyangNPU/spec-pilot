@@ -76,6 +76,8 @@ struct FakeNodes {
     reject: Option<String>,
     /// 模拟用户拒绝本轮。
     deny: bool,
+    /// 为映射测试区分不同上游的真实返回内容。
+    distinguish: bool,
     /// 模拟无效或超限输出。
     reply: Option<String>,
     /// 在模型运行期间外部修改正式文件的临时目录。
@@ -122,6 +124,9 @@ impl NodeHost for FakeNodes {
         if let Some(root) = &self.drift {
             let old = artifact(root, 8).unwrap();
             publish(root, 8, &old, &format!("{old}\n")).unwrap();
+        }
+        if self.distinguish {
+            return Ok(format!("私有回复-{}", call.id));
         }
         Ok(self.reply.clone().unwrap_or_else(|| "本轮私有答复".into()))
     }
@@ -986,7 +991,7 @@ fn recover_after_host_exit() {
         .path();
     rusqlite::Connection::open(project.join("runs.sqlite3"))
         .unwrap()
-        .execute_batch("DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=9;")
+        .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=9;")
         .unwrap();
     let mut store = prepare(root, Strategy::Automatic);
     assert!(std::fs::read_dir(&project)
@@ -1193,4 +1198,58 @@ fn nested_approval_is_never_cached() {
         ["子流程1@v1/Approval(1)", "子流程1@v1/Approval(2)"]
     );
     assert!(recover.sent.lock().unwrap().is_empty());
+}
+
+/// 两个控制依赖中只映射一个命名输出，目录删除后重开依然按冻结定义执行并脱敏留痕。
+#[test]
+fn named_node_delivery() {
+    use serde_json::json;
+    use specpilot_core::custom::{Blueprint, Instance};
+    use specpilot_storage::blueprints::Request as Change;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    let def:Blueprint=serde_json::from_value(json!({"name":"风险提取","provider":"Claude","role":"Analyst","template":"找出 {{limit}} 个风险",
+        "parameters":[{"name":"limit","kind":"Integer","fallback":"3"}],"inputs":[],"output":"risks"})).unwrap();
+    let entry = db
+        .blueprints(Some(Change::Create { blueprint: def }))
+        .unwrap()
+        .remove(0);
+    let first: Instance = serde_json::from_value(
+        json!({"blueprint":entry.blueprint,"values":{"limit":"7"},"bindings":[]}),
+    )
+    .unwrap();
+    let second:Instance=serde_json::from_value(json!({"blueprint":{"name":"评审","provider":"Gemini","role":"Tester","template":"检查本轮结果",
+        "parameters":[],"inputs":["evidence"],"output":"review"},"values":{},"bindings":[{"input":"evidence","slot":1,"output":"risks"}]})).unwrap();
+    let mut graph = agent_graph();
+    graph.steps[1].agent = Some(first.compile().unwrap());
+    graph.steps[2].agent = Some(second.compile().unwrap());
+    let mut unrelated = graph.steps[1].clone();
+    unrelated.kind = specpilot_core::recipe::Kind::Agent(3);
+    graph.steps[2].needs.push(unrelated.kind);
+    graph.steps.push(unrelated);
+    db.recipe(root, Some(graph), true).unwrap();
+    db.blueprints(Some(Change::Delete {
+        id: entry.id,
+        revision: entry.revision,
+    }))
+    .unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    assert!(verify(root, &mut store, false)
+        .unwrap_err()
+        .contains("拒绝"));
+    let host = FakeNodes {
+        distinguish: true,
+        ..Default::default()
+    };
+    verify_with(root, &mut store, false, &host).unwrap();
+    let sent = host.sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0].contains("找出 7 个风险"));
+    assert!(sent[2].contains(r#""evidence":"私有回复-Agent(1)""#));
+    assert!(!sent[2].contains("私有回复-Agent(3)"));
+    assert!(store.head().unwrap().1.unwrap().proof.is_some());
+    let logs = serde_json::to_string(&store.node_logs(Filter::default()).unwrap()).unwrap();
+    assert!(!logs.contains("私有回复") && !logs.contains("找出 7 个风险"));
 }

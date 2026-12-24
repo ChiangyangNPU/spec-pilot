@@ -80,6 +80,25 @@ function installDesktop(config = {}) {
    */
   async function invoke(name, args = {}) {
     switch (name) {
+      case 'blueprints': {
+        window.blueprints ??= []
+        const req = args.request
+        if (req && config.customError) throw '自定义节点已更新或移除，请保留输入并刷新。'
+        if (req?.kind === 'Create') window.blueprints.unshift({id:window.blueprints.length+1,revision:1,blueprint:req.blueprint})
+        if (req?.kind === 'Delete') window.blueprints = window.blueprints.filter(row => row.id !== req.id)
+        if (req?.kind === 'Update') {
+          const row = window.blueprints.find(item => item.id === req.id)
+          row.blueprint = req.blueprint
+          row.revision++
+        }
+        return structuredClone(window.blueprints)
+      }
+      case 'compile_instance': {
+        const custom = structuredClone(args.instance)
+        window.compiled = custom
+        const {provider,role,template} = custom.blueprint
+        return {custom,provider,role,task:template.replace('{{limit}}',custom.values.limit ?? '3'),material:custom.bindings.length ? 'Upstream' : 'Task'}
+      }
       case 'node_registry':
         if (config.noRegistry) throw '目录不可用'
         return structuredClone(config.registry)
@@ -2202,4 +2221,92 @@ test('node registry failure disables editing without blocking projects',async fu
   assert.equal(await page.isDisabled('#recipe-save'),true)
   assert.equal(await page.isVisible('#recipe-library'),false)
   assert.equal(await page.isVisible('#center-panel'),true)
+})
+
+/** 通过真实表单验证节点复用、撤销、映射连线保护以及目录删除后的完整实例快照。 */
+test('custom instances reuse declarations and protect mapped dependencies',async function customNodes(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.click('#custom > summary')
+  await page.fill('#custom-name','提取风险')
+  await page.fill('#custom-template','找出 {{limit}} 个风险')
+  await page.click('#custom-param')
+  await page.fill('#custom-parameters input[aria-label="参数名"]','limit')
+  await page.selectOption('#custom-parameters select','Integer')
+  await page.fill('#custom-parameters input[aria-label="默认值"]','3')
+  await page.fill('#custom-output','risks')
+  await page.click('#custom-save')
+  await page.fill('#custom-arguments [data-parameter=limit]','5')
+  await page.click('#custom-add')
+  assert.match(await page.textContent('#custom-preview'),/找出 5 个风险/)
+  await page.fill('#custom-values input','7')
+  await page.click('#recipe-map [data-kind=Source]')
+  await page.click('#recipe-save')
+  assert.match(await page.textContent('#recipe-status'),/应用或还原/)
+  await page.click('#recipe-map [data-kind=Agent1]')
+  assert.equal(await page.inputValue('#custom-values input'),'7')
+  await page.click('#custom-apply')
+  assert.match(await page.textContent('#custom-preview'),/找出 7 个风险/)
+  await page.click('#recipe-undo')
+  assert.match(await page.textContent('#custom-preview'),/找出 5 个风险/)
+  await page.click('#custom-new')
+  await page.fill('#custom-name','评审 <img>')
+  await page.fill('#custom-template','核对边界')
+  await page.fill('#custom-inputs','evidence')
+  await page.click('#custom-save')
+  await page.click('#custom-add')
+  assert.match(await page.textContent('#custom-status'),/选择上游/)
+  await page.selectOption('#custom-arguments select','1')
+  await page.click('#custom-add')
+  assert.deepEqual(await page.evaluate(() => window.compiled.bindings),[{input:'evidence',slot:1,output:'risks'}])
+  assert.equal(await page.isDisabled('#recipe-needs input[value=Agent1]'),true)
+  assert.equal(await page.isDisabled('#recipe-when'),true)
+  assert.equal(await page.isVisible('#recipe-task'),false)
+  await page.click('#recipe-map [data-kind=Agent1]')
+  assert.equal(await page.isDisabled('#recipe-remove'),true)
+  await page.click('#recipe-link')
+  await page.click('#recipe-map [data-kind=Agent2]')
+  assert.match(await page.textContent('#recipe-status'),/输入映射/)
+  await page.click('#recipe-map [data-kind=Agent2]')
+  await page.click('#recipe-link')
+  await page.click('#recipe-map [data-kind=Execute]')
+  await page.click('#custom-delete')
+  await page.click('#decision [value=accept]')
+  await page.click('#recipe-save')
+  await page.click('#recipe-reload')
+  await page.click('#recipe-map [data-kind=Agent2]')
+  assert.match(await page.textContent('#custom-preview'),/evidence ← Agent 1.risks/)
+  assert.equal(await page.locator('#recipe img').count(),0)
+  const graph = await page.evaluate(() => window.graph)
+  assert.deepEqual(graph.steps[3].needs,[{Agent:1}])
+  assert.equal(graph.steps[2].agent.task,'找出 5 个风险')
+  await page.click('#custom-reuse')
+  assert.equal(await page.inputValue('#custom-name'),'评审 <img> 副本')
+  await page.click('#custom-save')
+  await page.selectOption('#custom-arguments select','1')
+  await page.click('#custom-add')
+  assert.equal(await page.locator('#recipe-map [data-kind=Agent3]').count(),1)
+})
+
+/** 目录写入冲突不清空作者输入，切项目时未保存定义也须确认。 */
+test('custom definition conflict retains unsaved fields',async function customConflict(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),customError:true})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.click('#custom > summary')
+  await page.fill('#custom-name','保留定义')
+  await page.fill('#custom-template','核对测试')
+  await page.click('#custom-save')
+  assert.match(await page.textContent('#custom-status'),/刷新/)
+  await page.click('#custom-refresh')
+  await page.click('#decision [value=cancel]')
+  assert.equal(await page.inputValue('#custom-name'),'保留定义')
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  await page.click('#decision [value=cancel]')
+  await page.click('a[href="#center"]')
+  assert.equal(await page.inputValue('#custom-template'),'核对测试')
 })

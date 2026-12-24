@@ -93,7 +93,7 @@ fn load() -> Result<Vec<Definition>, String> {
 ///
 /// # Errors
 /// 未登记的编号和损坏的目录均拒绝。
-fn lookup(kind: Kind) -> Result<&'static Definition, String> {
+pub(crate) fn lookup(kind: Kind) -> Result<&'static Definition, String> {
     definitions()?
         .iter()
         .find(|entry| entry.kinds.contains(&kind))
@@ -129,7 +129,8 @@ impl Step {
                 {
                     return Err("Agent 任务不能为空或超过 2048 字节。".into());
                 }
-                if config.material == Material::Upstream
+                if config.custom.is_none()
+                    && config.material == Material::Upstream
                     && (self.needs.is_empty()
                         || self.when != When::Passed
                         || !self.needs.iter().all(|k| matches!(k, Kind::Agent(_))))

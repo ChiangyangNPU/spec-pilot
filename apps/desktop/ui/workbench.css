@@ -283,3 +283,14 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-edit { margin-top: 14px; }
 #recipe-search { flex: 1; min-width: min(160px,100%); padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 #recipe-contract, #recipe-description { line-height: 1.65; }
+
+/* 自定义声明与实例分别显示，紧凑窗口内输入项允许换行。 */
+#custom, #custom-instance { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+#custom input, #custom-instance input { max-width: 100%; min-width: 0; padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#custom select, #custom-instance select, #custom label, #custom-instance label { max-width: 100%; overflow-wrap: anywhere; }
+#custom-list { flex: 1 1 190px; min-width: 0; }
+#custom-template { min-height: 88px; }
+#custom-preview { max-height: 220px; overflow: auto; }
+#custom-summary, #custom-feedback, #custom-status { overflow-wrap: anywhere; }
+#custom-use { margin: 12px 0; }
+#recipe-map button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
