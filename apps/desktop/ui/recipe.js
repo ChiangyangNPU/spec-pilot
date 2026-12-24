@@ -25,6 +25,9 @@ function routeDescription(route) {
   for (const [slot,version,child] of route.children ?? []) {
     results.push('子流程 '+slot+' · v'+version+'〔'+routeDescription(child)+'〕')
   }
+  for (const [i,batch] of (route.batches ?? []).entries()) {
+    results.push('第 '+(i+1)+' 批 · '+batch.nodes.join(' + '))
+  }
   return (route.allowed ? '可继续核对' : '执行被阻断') + ' · ' + results.join(' / ')
 }
 
@@ -48,6 +51,7 @@ function initializeRecipe(bridge) {
 
   /** 依赖列向右排列。未完成或带环的图也允许点击和修正。 */
   function draw() {
+    field('parallel').value = String(view.graph.parallel ?? 1)
     const steps = view.graph.steps
     const columns = new Map()
     const counts = new Map()
@@ -148,7 +152,9 @@ function initializeRecipe(bridge) {
     const graph = view.graph
     const step = graph.steps.find(s => s.kind === view.focus)
     switch (event.currentTarget.id) {
+      case 'recipe-parallel': graph.parallel = Number(field('parallel').value); break
       case 'recipe-use': {
+        graph.parallel = 1
         const mode = field('template').value
         const checks = mode==='basic' ? ['Source'] : mode==='cargo' ? ['Source','Cargo','Cases'] : ['Source','Docs','Trace','Cases']
         graph.steps = checks.map(kind => ({kind,needs:[],when:'Passed'}))
@@ -201,7 +207,7 @@ function initializeRecipe(bridge) {
     try {
       const [graph] = await bridge('recipe',{selection:current.selection,version,draft:null,save:false})
       if (view !== current) return
-      const lines = ['项目模板 v'+graph.version]
+      const lines = ['项目模板 v'+graph.version+' · 并发上限 '+(graph.parallel ?? 1)]
       for (const step of convertGraph(graph,nodeKey).steps) {
         const before = step.needs.map(key => stepNames[key]).join('、')
         const name = stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : '')
@@ -244,7 +250,7 @@ function initializeRecipe(bridge) {
     }
   }
   for (const key of ['add','remove','use']) field(key).addEventListener('click',change)
-  for (const key of ['when','needs','version']) field(key).addEventListener('change',change)
+  for (const key of ['when','needs','version','parallel']) field(key).addEventListener('change',change)
   for (const key of ['save','preview','reload']) field(key).addEventListener('click',request)
   /** 按需读取，避免和项目首页的自动查询争用项目锁。 */
   panel.addEventListener('toggle', function open() { if (panel.open && !view?.graph) request() })

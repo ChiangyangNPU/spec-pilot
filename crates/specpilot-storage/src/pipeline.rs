@@ -435,14 +435,16 @@ pub fn execute(
     if !route.allowed {
         return Err(format!("流程检查阻断执行，{route_summary}"));
     }
-    crate::nodes::dispatch(&route.jobs, &docs, cancel, host, &mut route_summary)
+    crate::nodes::dispatch(&route, &docs, cancel, host, &mut route_summary)
         .map_err(|reason| format!("{route_summary} · 中止 · {reason}"))?;
-    if !route.jobs.is_empty() && load(root)? != (docs.clone(), source.clone()) {
+    // 派发之后的所有失败都随本次节点摘要记账，工作区损坏也不丢失模型调用记录。
+    let reload = || load(root).map_err(|reason| format!("{route_summary} · {reason}"));
+    if !route.jobs.is_empty() && reload()? != (docs.clone(), source.clone()) {
         return Err(format!("{route_summary} · 材料已变化，未编译。"));
     }
     let result = RustRunner::verify(&source, if behavior { &plan } else { &[] }, cancel, log)
         .map_err(|reason| format!("{route_summary} · {reason}"))?;
-    if cancel.load(Ordering::Acquire) || load(root)? != (docs.clone(), source.clone()) {
+    if cancel.load(Ordering::Acquire) || reload()? != (docs.clone(), source.clone()) {
         return Err(format!(
             "{route_summary} · 执行已取消或材料发生变化，结果未采用。"
         ));
@@ -454,9 +456,11 @@ pub fn execute(
         review.note.trim()
     );
     if behavior {
-        let state = settle_repair(flow, &result, &id, &patch, &review, &docs)?;
+        let state = settle_repair(flow, &result, &id, &patch, &review, &docs)
+            .map_err(|reason| format!("{route_summary} · {reason}"))?;
         let body = report(&docs, &result, &id);
-        publish(root, 6, &docs.0[6], &body).map_err(|_| "报告写入失败，请重新核对。")?;
+        publish(root, 6, &docs.0[6], &body)
+            .map_err(|_| format!("{route_summary} · 报告写入失败，请重新核对。"))?;
         docs.0[6] = body;
         let phase = match state.phase {
             Phase::Empty => "未发现缺陷",
@@ -492,8 +496,8 @@ pub fn execute(
         flow.stage = Stage::Test;
     }
     let revision = candidate(&docs, &source);
-    if load(root)? != (docs.clone(), source) {
-        return Err("候选版本发生变化，请重新核对。".into());
+    if reload()? != (docs.clone(), source) {
+        return Err(format!("{route_summary} · 候选版本发生变化，请重新核对。"));
     }
     flow.observations = None;
     flow.proof = Some(Proof {

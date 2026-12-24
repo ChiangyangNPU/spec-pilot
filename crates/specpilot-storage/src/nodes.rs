@@ -1,10 +1,13 @@
 //! 冻结图中的角色任务。正文只在本次任务内传递，项目时间线只接收摘要。
 use crate::{collaboration::Assignment, manuscript::digest};
-use specpilot_core::node::{Job, Material, Provider};
+use specpilot_core::node::{Batch, Job, Material, Provider};
+use specpilot_core::recipe::Route;
 use specpilot_workspace::Documents;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
 };
 
 /// 经宿主从冻结配置和同次执行的真实材料构造的请求。无法从窗口反序列化。
@@ -19,10 +22,31 @@ pub struct Invocation {
     pub prompt: String,
 }
 
+/// 当前尝试的节点进度，仅由宿主推送。模型正文无法改变状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum NodeState {
+    /// 等待上游或本批授权。
+    Pending,
+    /// 独立会话已获授权。
+    Running,
+    /// 本节点返回完整有效正文，整批仍须汇合。
+    Succeeded,
+    /// 授权、模型或协议失败。
+    Failed,
+    /// 已取消，禁止采用迟到输出。
+    Cancelled,
+    /// 本批或上游失败导致未启动。
+    Blocked,
+}
+
 /// 原生环境实现授权与独立会话，调度器负责依赖和校验。
 pub trait NodeHost: Sync {
     /// 单次派发消费的已核对程序。
     type Permit: Send;
+    /// 将指定节点的状态送回本次窗口。无界面时默认接收，返回假表示监督已失效。
+    fn state(&self, _id: &str, _state: NodeState) -> bool {
+        true
+    }
     /// 就完整提示向用户申请本轮发送权限。
     ///
     /// # Errors
@@ -108,37 +132,217 @@ fn active(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-/// 按冻结的拓扑顺序派发。成功和失败均保留已执行节点摘要，不污染审批和作者交接。
+/// 单个线程只持有已授权的任务和自己的取消位，不取得项目写锁或数据库连接。
 ///
 /// # Errors
-/// 任一任务未完整结束即中止，后继和本机编译不能提前运行。
+/// 超限、取消和不完整的协议结果不能交给其他节点。
+fn worker<H: NodeHost>(
+    host: &H,
+    permit: H::Permit,
+    call: Invocation,
+    stop: &AtomicBool,
+) -> Result<String, String> {
+    active(stop)?;
+    if !host.state(&call.id, NodeState::Running) {
+        stop.store(true, Ordering::Release);
+        return Err("窗口已关闭。".into());
+    }
+    let text = host.run(permit, call, stop)?;
+    active(stop)?;
+    if text.trim().is_empty() || text.contains('\0') || text.len() > 8192 {
+        return Err("回复为空、无效或超过 8192 字节。".into());
+    }
+    Ok(text)
+}
+
+/// 任一通道失效或整组取消时传播给每个 CLI。各执行器独立清理自己的进程树。
+fn propagate(cancel: &AtomicBool, flags: &[AtomicBool]) {
+    if cancel.load(Ordering::Acquire) || flags.iter().any(|flag| flag.load(Ordering::Acquire)) {
+        cancel.store(true, Ordering::Release);
+        for flag in flags {
+            flag.store(true, Ordering::Release)
+        }
+    }
+}
+
+/// 执行一批全部获准的任务，等待全部退出后按输入顺序返回。线程创建失败和异常同样参与汇总。
+fn wait_all<H: NodeHost>(
+    host: &H,
+    calls: Vec<(Invocation, H::Permit)>,
+    cancel: &AtomicBool,
+) -> Vec<Result<String, String>> {
+    let flags = Vec::from_iter((0..calls.len()).map(|_| AtomicBool::new(false)));
+    // 使用作用域线程保证所有执行器已结束才交还项目锁。仅协调线程负责广播整组取消。
+    thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for ((call, permit), stop) in calls.into_iter().zip(&flags) {
+            propagate(cancel, &flags);
+            handles.push(
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || worker(host, permit, call, stop)),
+            );
+        }
+        while handles.iter().flatten().any(|h| !h.is_finished()) {
+            propagate(cancel, &flags);
+            thread::sleep(Duration::from_millis(10));
+        }
+        propagate(cancel, &flags);
+        let mut results = Vec::new();
+        for handle in handles {
+            let value = match handle {
+                Ok(h) => h
+                    .join()
+                    .unwrap_or_else(|_| Err("执行器线程意外中断。".into())),
+                Err(_) => Err("无法启动执行器线程。".into()),
+            };
+            results.push(value)
+        }
+        results
+    })
+}
+
+/// 单次尝试的协调状态只存在项目服务线程上，执行器无法取得其他节点的正文。
+struct Dispatch<'a, H> {
+    /// 固定的角色授权和执行服务。
+    host: &'a H,
+    /// 用户或输出通道触发的整次撤销。
+    cancel: &'a AtomicBool,
+    /// 来自已核对快照的正式材料。
+    docs: &'a Documents,
+    /// 只在本次尝试可复用的回复。
+    replies: BTreeMap<String, String>,
+    /// 未收到终态的任务，失败时全部标记阻断。
+    pending: BTreeSet<String>,
+    /// 最终随 operation 一起持久化的脱敏摘要。
+    audit: &'a mut String,
+}
+
+impl<H: NodeHost> Dispatch<'_, H> {
+    /// 推送节点终态，同时撤销其待执行资格。失去监督时阻止下一步。
+    fn finish(&mut self, id: &str, state: NodeState) {
+        self.pending.remove(id);
+        if !self.host.state(id, state) {
+            self.cancel.store(true, Ordering::Release)
+        }
+    }
+
+    /// 记录输入摘要后核对并取得本轮许可，取消时不继续显示新的授权框。
+    ///
+    /// # Errors
+    /// 缺少材料、取消、用户拒绝或程序不可用时不返回执行资格。
+    fn authorize(&mut self, job: &Job) -> Result<(Invocation, H::Permit), String> {
+        let call = prepare(job, self.docs, &self.replies)?;
+        self.audit
+            .push_str(&format!(" · 输入 {}", digest(&call.prompt)));
+        active(self.cancel)?;
+        let permit = self.host.authorize(&call)?;
+        Ok((call, permit))
+    }
+
+    /// 逐个构造授权，任何拒绝都不能启动本批中已获得许可的兄弟任务。
+    ///
+    /// # Errors
+    /// 缺少材料、取消、拒绝、无有效输出或线程失败均阻断后继。
+    fn batch(&mut self, batch: &Batch, jobs: &[Job]) -> Result<(), String> {
+        let mut calls = Vec::new();
+        for id in &batch.nodes {
+            active(self.cancel)?;
+            let job = jobs
+                .iter()
+                .find(|j| &j.id == id)
+                .ok_or("冻结计划缺少节点。")?;
+            self.audit.push_str(&format!(
+                "\n{id} · {} · {}",
+                job.spec.provider.name(),
+                job.spec.role.name()
+            ));
+            match self.authorize(job) {
+                Ok(job) => calls.push(job),
+                Err(reason) => {
+                    self.finish(id, NodeState::Failed);
+                    return Err(format!("{id} · {reason}"));
+                }
+            }
+        }
+        active(self.cancel)?;
+        let results = wait_all(self.host, calls, self.cancel);
+        let mut failure = None;
+        for (id, result) in batch.nodes.iter().zip(results) {
+            self.audit.push_str(&format!("\n{id}"));
+            if self.cancel.load(Ordering::Acquire) {
+                self.finish(id, NodeState::Cancelled);
+                self.audit.push_str(" · 已取消");
+                continue;
+            }
+            match result {
+                Ok(text) => {
+                    self.audit
+                        .push_str(&format!(" · 完成 · 输出 {}", digest(&text)));
+                    self.finish(id, NodeState::Succeeded);
+                    self.replies.insert(id.clone(), text);
+                }
+                Err(reason) => {
+                    self.audit.push_str(&format!(" · 失败 · {reason}"));
+                    self.finish(id, NodeState::Failed);
+                    failure.get_or_insert(format!("{id} · {reason}"));
+                }
+            }
+        }
+        active(self.cancel)?;
+        if let Some(reason) = failure {
+            return Err(reason);
+        }
+        Ok(())
+    }
+}
+
+/// 只调度已命中的只读 Agent。任一批未完整结束，后继和本机编译都不能启动。
+///
+/// # Errors
+/// 预演被阻断、授权失败、取消或无完整结果时返回脱敏原因，正文随本次尝试销毁。
 pub(crate) fn dispatch(
-    jobs: &[Job],
+    route: &Route,
     docs: &Documents,
     cancel: &AtomicBool,
     host: &impl NodeHost,
     audit: &mut String,
 ) -> Result<(), String> {
-    let mut replies = BTreeMap::new();
-    for job in jobs {
-        active(cancel)?;
-        audit.push_str(&format!(
-            "\n{} · {} · {}",
-            job.id,
-            job.spec.provider.name(),
-            job.spec.role.name()
-        ));
-        let call = prepare(job, docs, &replies)?;
-        audit.push_str(&format!(" · 输入 {}", digest(&call.prompt)));
-        let permit = host.authorize(&call)?;
-        active(cancel)?;
-        let text = host.run(permit, call, cancel)?;
-        active(cancel)?;
-        if text.trim().is_empty() || text.contains('\0') || text.len() > 8192 {
-            return Err("回复为空、无效或超过 8192 字节。".into());
+    if !route.allowed {
+        return Err("流程已阻断。".into());
+    }
+    let mut state = Dispatch {
+        host,
+        cancel,
+        docs,
+        audit,
+        pending: BTreeSet::new(),
+        replies: BTreeMap::new(),
+    };
+    for job in &route.jobs {
+        state.pending.insert(job.id.clone());
+        if !host.state(&job.id, NodeState::Pending) {
+            cancel.store(true, Ordering::Release)
         }
-        audit.push_str(&format!(" · 完成 · 输出 {}", digest(&text)));
-        replies.insert(job.id.clone(), text);
+    }
+    for (index, batch) in route.batches.iter().enumerate() {
+        state.audit.push_str(&format!(
+            "\n批次 {} · {} 个节点",
+            index + 1,
+            batch.nodes.len()
+        ));
+        if let Err(reason) = state.batch(batch, &route.jobs) {
+            for id in std::mem::take(&mut state.pending) {
+                state.audit.push_str(&format!("\n{id} · 未启动"));
+                state.finish(&id, NodeState::Blocked);
+            }
+            return Err(reason);
+        }
+    }
+    if !state.pending.is_empty() {
+        return Err("仍有节点未完成。".into());
     }
     active(cancel)
 }
+
+#[cfg(test)]
+mod tests;

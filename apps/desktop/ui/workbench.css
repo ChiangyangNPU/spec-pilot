@@ -147,3 +147,10 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-child { margin: 12px 0; }
 #recipe-version { width: 92px; padding: 6px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 #recipe-history { max-height: 230px; overflow: auto; }
+
+#pipe-nodes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(290px,100%),1fr)); gap: 12px; }
+#pipe-nodes section { border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+#pipe-nodes pre { margin-bottom: 0; }
+#pipe-nodes pre:empty { display: none; }
+#pipe-nodes [data-state=Running] { border-color: var(--accent); }
+#pipe-nodes [data-state=Failed] strong { color: var(--remove); }

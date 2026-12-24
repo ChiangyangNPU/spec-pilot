@@ -1,6 +1,6 @@
 //! 流程图节点专属的原生授权边界。界面只接收节点文本，不能指定程序或提交终态。
 use specpilot_executor::providers::Installation;
-use specpilot_storage::nodes::{Invocation, NodeHost};
+use specpilot_storage::nodes::{Invocation, NodeHost, NodeState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{ipc::Channel, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -12,6 +12,8 @@ pub(crate) enum Output {
     Command(String),
     /// 节点标识及其文本片段。
     Agent(String, String),
+    /// 标识与独立的调度状态，不解析模型文字。
+    State(String, NodeState),
 }
 
 /// 一次本机执行借用的窗口和输出通道。
@@ -27,6 +29,12 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 
 impl NodeHost for DesktopNodes {
     type Permit = Installation;
+    /// 按冻结路径发送进度，窗口失去监督时请协调线程撤销所有会话。
+    fn state(&self, id: &str, state: NodeState) -> bool {
+        self.output
+            .send(Output::State(id.to_owned(), state))
+            .is_ok()
+    }
     /// 在任何模型调用前固定程序，展示材料全文和所用凭据名。
     ///
     /// # Errors

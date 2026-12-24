@@ -130,9 +130,12 @@
         <p>调整编译前的附加检查。点击图中节点配置前置依赖与分支。保存只影响新建运行，审批和测试仍须通过。</p>
         <div class="tools">
           <select id="recipe-template" aria-label="流程模板"><option value="basic">基础</option><option value="strict">严格追踪</option><option value="cargo">仅 Cargo</option></select>
-          <button id="recipe-use">套用模板</button><button id="recipe-reload">重新加载</button>
+          <button id="recipe-use">套用模板</button>
+          <label>Agent 并发上限 <select id="recipe-parallel"><option value="1">1 · 串行</option><option>2</option><option>3</option><option>4</option></select></label>
+          <button id="recipe-reload">重新加载</button>
           <button id="recipe-preview">只读预演</button><button id="recipe-save" class="primary">保存为新版本</button>
         </div>
+        <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
         <div id="recipe-map"></div>
         <div id="recipe-edit" hidden>

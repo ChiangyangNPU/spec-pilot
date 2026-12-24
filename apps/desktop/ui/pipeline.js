@@ -282,13 +282,13 @@ function initializePipeline(bridge, published) {
       if (view.attempt !== attempt) return
       attempt.id = id
       stop.disabled = stop.hidden = false
-      status.textContent = '正在执行，请在下方查看真实命令输出。'
+      status.textContent = '执行中，可在下方查看节点进度和命令输出。取消将停止本次全部任务。'
     }
     /** 诊断只在当前窗口显示，限制保留量并避免输出被解释为 HTML。 */
     onText.onmessage = function append(message) {
       if (view.attempt !== attempt || session !== view) return
-      if (message.Agent) {
-        const [id,part] = message.Agent
+      if (message.Agent || message.State) {
+        const [id,part] = message.Agent ?? message.State
         if (!attempt.outputs.has(id)) {
           const area = document.createElement('section')
           const title = document.createElement('strong')
@@ -297,9 +297,15 @@ function initializePipeline(bridge, published) {
           body.setAttribute('role','log')
           area.append(title,body)
           nodes.append(area)
-          attempt.outputs.set(id,body)
+          attempt.outputs.set(id,{area,body,title})
         }
-        const body = attempt.outputs.get(id)
+        const {area,body,title} = attempt.outputs.get(id)
+        if (message.State) {
+          const labels = {Pending:'等待',Running:'执行中',Succeeded:'已完成',Failed:'失败',Cancelled:'已取消',Blocked:'未启动'}
+          title.textContent = id+' · '+labels[part]
+          area.dataset.state = part
+          return
+        }
         body.append(part)
         body.scrollTop = body.scrollHeight
         return

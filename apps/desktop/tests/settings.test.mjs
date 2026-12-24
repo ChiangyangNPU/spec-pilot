@@ -107,7 +107,8 @@ function installDesktop(config = {}) {
           window.graph = {...args.draft,version:window.graph.version+1}
           window.versions[window.graph.version] = structuredClone(window.graph)
         }
-        return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? {allowed:false,outcomes:[['Cargo',false]]} : null])
+        const preview = config.preview ?? {allowed:false,outcomes:[['Cargo',false]]}
+        return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? preview : null])
       }
       case 'pipeline':
         if (args.changes) window.batch = args.changes
@@ -120,6 +121,7 @@ function installDesktop(config = {}) {
       case 'run_pipeline':
         window.review = args.review
         args.onStarted.onmessage(0)
+        window.pipeStream = args.onText
         args.onText.onmessage({Command:'<b>命令</b>'})
         return new Promise((resolve, reject) => { window.cancelExecution = reject })
       case 'cancel_pipeline':
@@ -1353,4 +1355,52 @@ test('subflow picker pins an existing project recipe',async function subflow(t) 
   await page.waitForFunction(() => window.graph.version===2)
   assert.deepEqual(await page.evaluate(() => window.graph.steps.at(-1)),{kind:{Subflow:1},when:'Passed',needs:[],subflow:1})
   assert.equal(await page.evaluate(() => window.versions[1].steps.length),2)
+})
+
+/** 主图保存上限，预演只显示宿主返回的并发批次，重载后保留限额。 */
+test('parallel preview renders the frozen batch plan', async function parallelPlan(t) {
+  const preview = {allowed:true,outcomes:[[{Agent:1},true],[{Agent:2},true]],batches:[{nodes:['Agent(1)','Agent(2)']}]}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),preview})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe summary')
+  await page.waitForSelector('#recipe-map button')
+  assert.equal(await page.inputValue('#recipe-parallel'),'1')
+  await page.selectOption('#recipe-parallel','2')
+  await page.click('#recipe-preview')
+  await page.waitForFunction(() => document.querySelector('#recipe-status').textContent.includes('第 1 批'))
+  assert.match(await page.textContent('#recipe-status'),/待授权.*Agent\(1\) \+ Agent\(2\)/)
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.parallel===2)
+  await page.click('#recipe-reload')
+  assert.equal(await page.inputValue('#recipe-parallel'),'2')
+  await page.click('#recipe-use')
+  assert.equal(await page.inputValue('#recipe-parallel'),'1')
+})
+
+/** 乱序增量按节点分开，只能按文本展示，取消结束后迟到通知不改写视图。 */
+test('parallel output follows node identity and cancellation',async function parallelOutput(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.setViewportSize({width:640,height:560})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  await page.check('#pipe-tasks input')
+  await page.fill('#pipe-note','复核全部任务')
+  await page.click('#pipe-start')
+  await page.waitForSelector('#pipe-cancel')
+  /** 模拟同一次尝试的共享通道，按真实到达顺序交错两个独立工作区的消息。 */
+  await page.evaluate(function interleave() {
+    const a='子流程1@v1/Agent(1)'
+    const b='子流程2@v1/Agent(1)'
+    for (const message of [{State:[a,'Pending']},{State:[b,'Pending']},{State:[b,'Running']},
+      {Agent:[b,'乙']},{Agent:[a,'<img>甲']},{Agent:[b,'尾']},{State:[a,'Succeeded']}]) window.pipeStream.onmessage(message)
+  })
+  assert.deepEqual(await page.locator('#pipe-nodes pre').allTextContents(),['<img>甲','乙尾'])
+  assert.equal(await page.locator('#pipe-nodes img').count(),0)
+  assert.match(await page.locator('#pipe-nodes strong').first().textContent(),/已完成/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.click('#pipe-cancel')
+  await page.waitForSelector('#pipe-cancel',{state:'hidden'})
+  await page.evaluate(() => window.pipeStream.onmessage({Agent:['其他','过期']}))
+  assert.equal(await page.locator('#pipe-nodes section').count(),2)
 })

@@ -718,3 +718,74 @@ fn nested_block() {
     let plan = root.expand(&library, |k| k == Kind::Source).unwrap();
     assert!(plan.allowed && plan.children.is_empty());
 }
+
+/// 冻结父子并发上限并运行真实示例。未显式开启的子图内部仍然串行。
+#[test]
+fn parallel_subflows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    let mut child = agent_graph();
+    assert_eq!(child.parallel, 1);
+    child.steps[2].needs = child.steps[1].needs.clone();
+    child.steps[2].agent.as_mut().unwrap().material = specpilot_core::node::Material::Task;
+    let first = child.steps[1].kind;
+    child.steps[3].needs.push(first);
+    db.recipe(root, Some(child), true).unwrap();
+    let mut graph = parent(1, 2);
+    for cap in [0, 5] {
+        graph.parallel = cap;
+        assert!(db.recipe(root, Some(graph.clone()), true).is_err());
+    }
+    graph.parallel = 3;
+    db.recipe(root, Some(graph), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    let route = store.pipeline(root).unwrap().route;
+    assert_eq!(route.batches.len(), 2);
+    for b in route.batches {
+        assert_eq!(b.nodes.len(), 2);
+        assert!(b.nodes[0].starts_with("子流程1@v1/"));
+        assert!(b.nodes[1].starts_with("子流程2@v1/"));
+    }
+    let host = FakeNodes::default();
+    let summary = verify_with(root, &mut store, false, &host).unwrap();
+    assert!(summary.contains("批次 2 · 2 个节点"));
+    assert_eq!(host.sent.lock().unwrap().len(), 4);
+    assert!(store.pipeline(root).unwrap().ready);
+}
+
+/// 跨普通检查和子图传递依赖，即便没有显式传正文，也不能把上下游排进同一批。
+#[test]
+fn transitive_dependencies() {
+    use specpilot_core::node::Material;
+    use specpilot_core::recipe::{Kind, Step, When};
+    let mut graph = agent_graph();
+    graph.parallel = 4;
+    graph.version = 2;
+    graph.steps[2].agent.as_mut().unwrap().material = Material::Task;
+    graph.steps[2].needs = vec![Kind::Subflow(1)];
+    graph.steps.push(Step {
+        kind: Kind::Docs,
+        needs: vec![Kind::Agent(1)],
+        when: When::Passed,
+        agent: None,
+        subflow: None,
+    });
+    graph.steps.push(Step {
+        kind: Kind::Subflow(1),
+        needs: vec![Kind::Docs],
+        when: When::Passed,
+        agent: None,
+        subflow: Some(1),
+    });
+    let mut child = agent_graph();
+    child.version = 1;
+    child.parallel = 4;
+    let library = graph.resolve(|_| Ok(child.clone())).unwrap();
+    let route = graph.expand(&library, |_| true).unwrap();
+    assert_eq!(route.batches.len(), 4);
+    assert_eq!(route.batches[0].nodes, vec!["Agent(1)"]);
+    assert_eq!(route.batches[3].nodes, vec!["Agent(2)"]);
+    assert!(route.jobs[3].sources.is_empty());
+}

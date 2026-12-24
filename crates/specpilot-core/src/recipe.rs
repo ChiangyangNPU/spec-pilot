@@ -1,5 +1,5 @@
 //! 无副作用的流程图编译和条件求值。类型唯一，节点编号与界面排列顺序无关。
-use crate::node::{AgentSpec, Job, Material};
+use crate::node::{AgentSpec, Batch, Job, Material};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,12 +55,20 @@ pub struct Step {
     pub when: When,
 }
 
+/// 旧模板不隐式增加并发请求或费用。
+fn serial() -> u8 {
+    1
+}
+
 /// 不可变的项目模板快照。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     /// 保存时是上版号，冻结时是实际版本。
     pub version: i64,
+    /// 当前实例内同时运行的最大角色任务数，范围 1 至 4。
+    #[serde(default = "serial")]
+    pub parallel: u8,
     /// 节点与边，不包含任何命令行。
     pub steps: Vec<Step>,
 }
@@ -76,6 +84,8 @@ pub struct Route {
     /// 已命中的角色任务仅供宿主派发，界面预演不接收材料。
     #[serde(skip)]
     pub jobs: Vec<Job>,
+    /// 仅根图生成发送计划，不含提示正文。
+    pub batches: Vec<Batch>,
     /// 命中的子流程按调用位置展示，包含引用号和各自的预演。
     pub children: Vec<(u8, i64, Route)>,
     /// 按依赖排列的每个结果，空值表示未命中条件。
@@ -86,6 +96,7 @@ impl Default for Recipe {
     fn default() -> Self {
         Self {
             version: 0,
+            parallel: serial(),
             steps: vec![
                 Step {
                     kind: Kind::Source,
@@ -112,6 +123,9 @@ impl Recipe {
     /// 拒绝重复节点、终点出边、孤立检查、环、悬空引用及无效出口。
     pub fn validate(&self) -> Result<Vec<&Step>, String> {
         use Kind::*;
+        if !(1..=4).contains(&self.parallel) {
+            return Err("Agent 并发上限须在 1 至 4 之间。".into());
+        }
         let kinds: BTreeSet<_> = self.steps.iter().map(|s| s.kind).collect();
         if self.version < 0 || kinds.len() != self.steps.len() || !kinds.contains(&Execute) {
             return Err("节点不能重复，必须保留执行出口。".into());
@@ -245,7 +259,11 @@ impl Recipe {
                 .cloned()
                 .ok_or_else(|| format!("缺少冻结子流程 v{v}。"))
         })?;
-        self.plan(&verified, "", &mut check)
+        let mut plan = self.plan(&verified, "", &mut check)?;
+        if plan.allowed {
+            plan.batches = Batch::compile(&plan.jobs)?;
+        }
+        Ok(plan)
     }
 
     /// 为已验证的图计算本地条件。子出口只返回布尔值，所有角色任务合并到根计划一次派发。
@@ -272,13 +290,25 @@ impl Recipe {
             Kind::Subflow(slot) => children[&slot].1.allowed,
             other => check(other),
         });
+        let mut prior: BTreeMap<Kind, BTreeSet<String>> = BTreeMap::new();
         for (step, (_, result)) in sorted.iter().zip(&plan.outcomes) {
+            // 纯检查不占用并发名额，仍要传递之前尚未实际执行的角色依赖。
+            let mut upstream: BTreeSet<String> = step
+                .needs
+                .iter()
+                .flat_map(|k| prior[k].iter().cloned())
+                .collect();
             if result.is_none() {
+                prior.insert(step.kind, upstream);
                 continue;
             }
             if let Kind::Subflow(slot) = step.kind {
                 let (version, mut child) = children.remove(&slot).ok_or("子流程缺失。")?;
                 plan.allowed &= child.allowed;
+                for job in &mut child.jobs {
+                    job.after.extend(upstream.iter().cloned());
+                }
+                upstream.extend(child.jobs.iter().map(|job| job.id.clone()));
                 plan.jobs.append(&mut child.jobs);
                 plan.children.push((slot, version, child));
             }
@@ -291,12 +321,20 @@ impl Recipe {
                 } else {
                     vec![]
                 };
+                let id = format!("{prefix}{:?}", step.kind);
                 plan.jobs.push(Job {
-                    id: format!("{prefix}{:?}", step.kind),
+                    id: id.clone(),
+                    after: std::mem::take(&mut upstream),
+                    limits: vec![],
                     sources,
                     spec: spec.clone(),
                 });
+                upstream.insert(id);
             }
+            prior.insert(step.kind, upstream);
+        }
+        for job in &mut plan.jobs {
+            job.limits.push((prefix.to_owned(), self.parallel));
         }
         Ok(plan)
     }
@@ -340,6 +378,7 @@ fn route(steps: &[&Step], mut check: impl FnMut(Kind) -> bool) -> Route {
             && facts.get(&Kind::Block) != Some(&Some(true)),
         outcomes,
         jobs: vec![],
+        batches: vec![],
         children: vec![],
     }
 }

@@ -300,6 +300,23 @@ mod tests {
         if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
             return;
         }
+        roundtrip(1, "本机回复")
+    }
+
+    /// 在两个真实临时目录分别连接本机测试服务。不同输出用于检测会话交叉和环境串用。
+    #[test]
+    fn concurrent_local_streams() {
+        if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
+            return;
+        }
+        let first = thread::spawn(|| roundtrip(2, "独立回复甲"));
+        let second = thread::spawn(|| roundtrip(3, "独立回复乙"));
+        first.join().unwrap();
+        second.join().unwrap();
+    }
+
+    /// 为给定编号分配独立的回环端口和临时目录，核对真实 CLI 只收到当前测试服务的正文。
+    fn roundtrip(id: u64, reply: &'static str) {
         use serde_json::json;
         use std::net::TcpListener;
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -323,11 +340,11 @@ mod tests {
             }
             let mut body = vec![0; size];
             reader.read_exact(&mut body).unwrap();
-            let item = json!({"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"本机回复","annotations":[]}],"status":"completed"});
+            let item = json!({"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":reply,"annotations":[]}],"status":"completed"});
             let events = [
                 json!({"type":"response.created","response":{"id":"resp1","status":"in_progress"}}),
                 json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}}),
-                json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"本机回复"}),
+                json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":reply}),
                 json!({"type":"response.output_item.done","output_index":0,"item":item}),
                 json!({"type":"response.completed","response":{"id":"resp1","status":"completed","output":[item]}}),
             ];
@@ -346,7 +363,7 @@ mod tests {
             }
         });
         let work = Plan {
-            id: 1,
+            id,
             required: Permission::Model,
             isolated: false,
             inputs: vec![],
@@ -371,7 +388,7 @@ mod tests {
         )
         .unwrap();
         responder.join().unwrap();
-        assert_eq!(output, "本机回复");
+        assert_eq!(output, reply);
         assert_eq!(report.status, Status::Completed);
     }
     /// 超长帧不截成合法消息，损坏的末尾不被签收。

@@ -1,5 +1,6 @@
 //! 流程节点和独立角色任务共享的声明式配置。这里不查找或运行任何 CLI。
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 窗口只能选择已知协议，历史任务按 Codex 解释。
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +63,10 @@ pub struct Job {
     pub id: String,
     /// 需要作为正文传递的直接上游标识。
     pub sources: Vec<String>,
+    /// 所有必须先完成的角色节点，包括经纯检查和子流程传递的依赖。
+    pub after: BTreeSet<String>,
+    /// 从当前实例到根图的各级并发配额，空路径表示整次运行。
+    pub limits: Vec<(String, u8)>,
     /// 冻结的任务配置。
     pub spec: AgentSpec,
 }
@@ -105,5 +110,49 @@ impl Role {
             Self::Developer => "严格按接口与用例实现，保留中文文档注释，不声称未经执行的结果。",
             Self::Tester => "独立推导正反例、边界、期望输出和退出码，指出未覆盖需求。",
         }
+    }
+}
+
+/// 同时获得执行资格的节点集合。预演只暴露标识，顺序与窗口时序无关。
+#[derive(Debug, Serialize)]
+pub struct Batch {
+    /// 任务路径，执行时只能回查本次计划。
+    pub nodes: Vec<String>,
+}
+
+impl Batch {
+    /// 按拓扑顺序从就绪节点选取当前批次。先前批次全部结束后才释放配额。
+    ///
+    /// # Errors
+    /// 身份重复、依赖缺失或配额使调度无法推进时拒绝整张图。
+    pub(crate) fn compile(jobs: &[Job]) -> Result<Vec<Self>, String> {
+        let mut done = BTreeSet::new();
+        let mut batches = Vec::new();
+        while done.len() < jobs.len() {
+            let mut used = BTreeMap::new();
+            let mut nodes = Vec::new();
+            for job in jobs {
+                if done.contains(&job.id) || !job.after.is_subset(&done) {
+                    continue;
+                }
+                if job
+                    .limits
+                    .iter()
+                    .any(|(scope, limit)| used.get(scope).unwrap_or(&0) >= limit)
+                {
+                    continue;
+                }
+                for (scope, _) in &job.limits {
+                    *used.entry(scope.clone()).or_insert(0u8) += 1;
+                }
+                nodes.push(job.id.clone());
+            }
+            if nodes.is_empty() {
+                return Err("存在无法调度的 Agent 依赖或并发限制。".into());
+            }
+            done.extend(nodes.iter().cloned());
+            batches.push(Self { nodes });
+        }
+        Ok(batches)
     }
 }
