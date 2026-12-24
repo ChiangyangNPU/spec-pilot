@@ -195,8 +195,12 @@ impl ProjectStore {
                 return Err(StoreError::Unsupported);
             }
             if let Some(key) = self.pending(&req.command, req.expected, &req.control)? {
-                let next = Flow::transition(self.head()?.1.as_ref(), req.expected + 1, req.control)
-                    .ok_or(StoreError::Unsupported)?;
+                let mut next =
+                    Flow::transition(self.head()?.1.as_ref(), req.expected + 1, req.control)
+                        .ok_or(StoreError::Unsupported)?;
+                if matches!(req.control, Control::Create(_)) {
+                    next.knowledge = self.knowledge_version()?;
+                }
                 let label = match req.control {
                     Control::Create(_) => "创建运行",
                     Control::Pause => "暂停",
@@ -248,7 +252,7 @@ mod tests {
         let store = open();
         store
             .db
-            .execute_batch("DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
+            .execute_batch("DROP TABLE knowledge; DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
             .unwrap();
         drop(store);
         let mut store = open();

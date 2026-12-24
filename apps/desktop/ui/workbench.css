@@ -103,3 +103,15 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 .trace-scroll .gap { color: var(--remove); }
 .trace-scroll .pending { background: var(--track); color: var(--muted); }
 #trace-issues { max-height: 30vh; overflow: auto; }
+
+/* 长标题、代码和历史内容仅在当前面板换行，保持窄窗口中的控件可达。 */
+#knowledge .columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
+#knowledge input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--nav); color: var(--text); border: 1px solid var(--line); border-radius: 8px; cursor: text; }
+#knowledge .tools { margin-block: 12px; }
+#knowledge-list, #agent-choices { max-height: 42vh; overflow: auto; }
+#knowledge-list button { display: block; text-align: left; width: 100%; margin-bottom: 6px; padding: 10px; }
+#knowledge-list button[aria-current] { border-color: var(--accent); background: var(--nav); }
+#knowledge-list small { display: block; margin-top: 6px; color: var(--muted); }
+#agent-choices pre { margin-block: 6px 16px; max-height: 20vh; overflow: auto; }
+#agent-selected { color: var(--accent); }
+#agent-selected:empty { display: none; }

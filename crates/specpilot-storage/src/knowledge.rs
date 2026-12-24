@@ -1,0 +1,463 @@
+//! 项目知识的不可变修订、运行快照与实际引用。所有操作都在项目独占锁内进行。
+use crate::{
+    collaboration::{Assignment, Role},
+    manuscript::digest,
+    operation::Ticket,
+    project::ProjectStore,
+    StoreError,
+};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use specpilot_core::flow::Life;
+
+/// 人工维护的项目知识。明文只进入项目库、窗口预览与授权后的模型请求。
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    /// 标题供本地检索。
+    pub title: String,
+    /// 可为空格分段的纯文本，禁止空白条目和空字符。
+    pub body: String,
+    /// 无限定时所有作者角色均可选择。
+    pub role: Option<Role>,
+    /// 禁用后历史可查，禁止继续发送。
+    pub enabled: bool,
+}
+
+/// 一份不可变修订。序号为项目级单调版本，前驱用于逐版回看。
+#[derive(Serialize)]
+pub struct Revision {
+    /// 条目标识，等于初版序号。
+    pub item: i64,
+    /// 当前修订号。
+    pub seq: i64,
+    /// 上一版的项目修订号。
+    pub previous: Option<i64>,
+    /// 标识、前驱与原文的摘要。
+    pub hash: String,
+    /// 经校验的角色、标题和正文。
+    pub material: Material,
+}
+
+/// 窗口主动选择的引用，不允许提交知识正文。
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    /// 用户预览的实际版本。
+    pub seq: i64,
+    /// 所见条目的完整摘要。
+    pub hash: String,
+}
+
+/// 在同一项目锁下投影的最新条目与运行可选条目。
+#[derive(Serialize)]
+pub struct Knowledge {
+    /// 最新项目知识版本。
+    pub version: i64,
+    /// 当前活动运行号。
+    pub run: Option<i64>,
+    /// 运行冻结的知识上界。
+    pub baseline: i64,
+    /// 同步快照前需要比较的研发事件号。
+    pub expected: i64,
+    /// 本地检索及维护的全部最新条目，包含停用项。
+    pub items: Vec<Revision>,
+    /// 本次运行固定且仍有发送资格的条目，尚未按作者筛选。
+    pub pinned: Vec<Revision>,
+}
+
+/// 单条编辑和运行快照切换分开提交，防止编辑时影响当前运行。
+#[derive(Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum Request {
+    /// 旧版号为空表示创建，非空必须为条目最新修订。
+    Save {
+        /// 当前预览的项目知识版本。
+        version: i64,
+        /// 被替换的条目版本。
+        previous: Option<i64>,
+        /// 新内容及角色。
+        material: Material,
+    },
+    /// 主动接受已展示的知识库版本，仅影响后续任务。
+    Apply {
+        /// 用户核对过的知识库序号。
+        version: i64,
+        /// 活动运行的命令号与事件版本。
+        ticket: Ticket,
+    },
+}
+
+/// 用稳定的元数据、修订关系与实际持久化内容绑定引用，禁止按标题猜测身份。
+fn fingerprint(item: i64, seq: i64, previous: Option<i64>, text: &str) -> String {
+    digest(&format!(
+        "knowledge-1:{item}:{seq}:{}:{text}",
+        previous.unwrap_or(0)
+    ))
+}
+
+impl Material {
+    /// 写入和反序列化后使用相同的字节预算，避免把损坏内容带入授权框。
+    fn valid(&self) -> bool {
+        !self.title.trim().is_empty()
+            && !self.body.trim().is_empty()
+            && self.title.len() <= 160
+            && self.body.len() <= 4096
+            && !self.title.chars().any(char::is_control)
+            && !self.body.contains('\0')
+    }
+}
+
+impl ProjectStore {
+    /// 取得运行快照可绑定的知识上界，旧项目默认零条目。
+    ///
+    /// # Errors
+    /// 序号缺失或查询失败时拒绝新建运行。
+    pub(crate) fn knowledge_version(&self) -> Result<i64, StoreError> {
+        let (count, last): (i64, i64) = self.db.query_row(
+            "SELECT count(*),coalesce(max(seq),0) FROM knowledge",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if count != last {
+            return Err(StoreError::Unsupported);
+        }
+        Ok(last)
+    }
+
+    /// 按项目修订号回读并复核摘要，历史正文只在本地显示。
+    ///
+    /// # Errors
+    /// 未知版本、启用标记与正文不一致或正文损坏时拒绝返回。
+    pub fn knowledge_revision(&self, seq: i64) -> Result<Revision, String> {
+        let (item, previous, enabled, text, hash): (i64, Option<i64>, bool, String, String) = self
+            .db
+            .query_row(
+                "SELECT item,previous,enabled,material,hash FROM knowledge WHERE seq=?",
+                [seq],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .map_err(|_| "知识版本不存在。")?;
+        let material: Material = serde_json::from_str(&text).map_err(|_| "知识格式无效。")?;
+        if !material.valid()
+            || material.enabled != enabled
+            || fingerprint(item, seq, previous, &text) != hash
+        {
+            return Err("知识版本校验失败。".into());
+        }
+        Ok(Revision {
+            item,
+            seq,
+            previous,
+            hash,
+            material,
+        })
+    }
+
+    /// 以每条知识在上界内的最后一版构造列表。已停用过的旧引用不会因重启用自动恢复。
+    ///
+    /// # Errors
+    /// 存储损坏或无法完整读取时拒绝部分列表。
+    fn revisions(&self, limit: i64, active: bool) -> Result<Vec<Revision>, String> {
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT k.seq FROM knowledge k WHERE k.seq IN
+            (SELECT max(seq) FROM knowledge WHERE seq<=? GROUP BY item)
+            AND (?=0 OR (k.enabled=1 AND NOT EXISTS
+            (SELECT 1 FROM knowledge n WHERE n.item=k.item AND n.seq>k.seq AND n.enabled=0)))
+            ORDER BY k.seq DESC",
+            )
+            .map_err(|_| "无法查询项目知识。")?;
+        let rows = stmt
+            .query_map(params![limit, active], |row| row.get::<_, i64>(0))
+            .map_err(|_| "知识列表不可用。")?;
+        rows.map(|seq| self.knowledge_revision(seq.map_err(|_| "知识序号无效。")?))
+            .collect()
+    }
+
+    /// 在核对旧版本和总量后追加一条修订，更新与停用均保留完整历史。
+    ///
+    /// # Errors
+    /// 过期、无变化、无效正文或写入失败时不覆盖既有条目。
+    fn save_knowledge(
+        &self,
+        version: i64,
+        previous: Option<i64>,
+        material: Material,
+    ) -> Result<(), String> {
+        if !material.valid() {
+            return Err("请输入有效标题和正文，分别不超过 160 和 4096 字节。".into());
+        }
+        let entries = self.revisions(version, false)?;
+        let seq = version + 1;
+        let item = if let Some(prior) = previous {
+            let current = entries
+                .iter()
+                .find(|e| e.seq == prior)
+                .ok_or("该条目已有更新，请刷新。")?;
+            if current.material == material {
+                return Err("本次没有修改。".into());
+            }
+            current.item
+        } else {
+            if entries.len() >= 128 {
+                return Err("当前项目最多 128 条知识。".into());
+            }
+            seq
+        };
+        let text = serde_json::to_string(&material).map_err(|_| "无法编码知识。")?;
+        let hash = fingerprint(item, seq, previous, &text);
+        self.db.execute("INSERT INTO knowledge(seq,item,previous,enabled,material,hash) VALUES(?,?,?,?,?,?)",
+            params![seq,item,previous,material.enabled,text,hash]).map_err(|_|"无法保存知识版本。")?;
+        Ok(())
+    }
+
+    /// 在项目独占锁中提交可选意图，再返回更新后的知识及运行基线。
+    ///
+    /// # Errors
+    /// 数据不完整、版本冲突或运行不可更新时保留原版本。
+    pub fn knowledge(&mut self, request: Option<Request>) -> Result<Knowledge, String> {
+        let mut version = self.knowledge_version().map_err(|_| "知识库版本异常。")?;
+        let (mut expected, current) = self.head().map_err(|_| "无法核对运行。")?;
+        let mut active = current.filter(|f| f.status == Life::Active && f.pending.is_empty());
+        match request {
+            Some(Request::Save {
+                version: seen,
+                previous,
+                material,
+            }) if seen == version => {
+                self.save_knowledge(version, previous, material)?;
+                version += 1;
+            }
+            Some(Request::Apply {
+                version: seen,
+                ticket,
+            }) if seen == version => {
+                let flow = active.as_mut().ok_or("请先恢复或新建运行。")?;
+                let key = self
+                    .pending(&ticket.command, ticket.expected, &("knowledge", version))
+                    .map_err(|_| "运行版本已变化。")?;
+                if let Some(key) = key {
+                    if version <= flow.knowledge {
+                        return Err("没有更新的知识。".into());
+                    }
+                    flow.knowledge = version;
+                    flow.handoff = None;
+                    self.record(
+                        &ticket.command,
+                        expected,
+                        &key,
+                        flow,
+                        &format!("应用项目知识快照 v{version}"),
+                    )
+                    .map_err(|_| "无法更新知识快照。")?;
+                    expected += 1;
+                }
+            }
+            Some(_) => return Err("知识库已有更新，请保留修改并刷新后合并。".into()),
+            None => {}
+        }
+        let baseline = active.as_ref().map_or(0, |f| f.knowledge);
+        if !(0..=version).contains(&baseline) {
+            return Err("运行知识快照无效。".into());
+        }
+        Ok(Knowledge {
+            version,
+            run: active.map(|f| f.run),
+            baseline,
+            expected,
+            items: self.revisions(version, false)?,
+            pinned: self.revisions(baseline, true)?,
+        })
+    }
+
+    /// 只将运行快照允许、摘要匹配且属于作者角色的条目交给任务。
+    ///
+    /// # Errors
+    /// 失效、重复、越权或过多引用一律在原生授权前拒绝。
+    pub fn resolve_knowledge(&self, job: &mut Assignment) -> Result<(), String> {
+        job.knowledge.clear();
+        if job.references.is_empty() {
+            return Ok(());
+        }
+        if job.references.len() > 4 {
+            return Err("每次最多引用四条知识。".into());
+        }
+        let flow = self
+            .head()
+            .map_err(|_| "无法读取运行。")?
+            .1
+            .filter(|f| f.status == Life::Active)
+            .ok_or("需要活动运行。")?;
+        let mut allowed = self.revisions(flow.knowledge, true)?;
+        for reference in &job.references {
+            let index = allowed
+                .iter()
+                .position(|entry| {
+                    entry.seq == reference.seq
+                        && entry.hash == reference.hash
+                        && entry.material.role.is_none_or(|role| role == job.role)
+                })
+                .ok_or("知识已停用、版本过期、重复或不适用于当前角色。")?;
+            job.knowledge.push(allowed.remove(index));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workflow;
+    use specpilot_core::{flow::Control, Strategy};
+    use std::sync::atomic::AtomicBool;
+
+    /// 从测试中上一次知识版本构造保存意图，每次编辑都产生独立修订。
+    fn save(version: i64, body: &str, enabled: bool) -> Option<Request> {
+        Some(Request::Save {
+            version,
+            previous: (version > 0).then_some(version),
+            material: Material {
+                title: "项目规范".into(),
+                body: body.into(),
+                role: Some(Role::Developer),
+                enabled,
+            },
+        })
+    }
+
+    /// 创建时固定知识上界，恢复、修订与交接不可静默提升到更新的材料。
+    #[test]
+    fn freeze_and_authorize() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        let before = store.knowledge(save(0, "资料甲", true)).unwrap();
+        assert!(before.pinned.is_empty());
+        store
+            .workflow(
+                Some(workflow::Request {
+                    command: "new".into(),
+                    expected: 0,
+                    control: Control::Create(Strategy::Automatic),
+                }),
+                None,
+            )
+            .unwrap();
+        let view = store.knowledge(save(1, "资料乙", true)).unwrap();
+        assert_eq!(view.baseline, 1);
+        assert_eq!(view.items[0].previous, Some(1));
+        assert_eq!(view.pinned[0].material.body, "资料甲");
+        assert!(store.knowledge(save(1, "过期修改", true)).is_err());
+        let hash = view.pinned[0].hash.clone();
+        let task = |role| Assignment {
+            task: "核对输出".into(),
+            candidate: None,
+            feedback: None,
+            role,
+            references: vec![Reference {
+                seq: 1,
+                hash: hash.clone(),
+            }],
+            knowledge: vec![],
+        };
+        assert!(store.resolve_knowledge(&mut task(Role::Tester)).is_err());
+        let mut wrong = task(Role::Developer);
+        wrong.references[0].hash = "伪造".into();
+        assert!(store.resolve_knowledge(&mut wrong).is_err());
+        let mut duplicate = task(Role::Developer);
+        duplicate.references.push(Reference {
+            seq: 1,
+            hash: hash.clone(),
+        });
+        assert!(store.resolve_knowledge(&mut duplicate).is_err());
+        let result = store
+            .schedule(
+                Ticket {
+                    command: "roles".into(),
+                    expected: 1,
+                },
+                task(Role::Developer),
+                &AtomicBool::new(false),
+                |_, prompt| {
+                    assert!(prompt.contains("资料甲") && !prompt.contains("资料乙"));
+                    Ok(())
+                },
+                |_, prompt| {
+                    assert!(prompt.contains("资料甲"));
+                    Ok("有效结果".into())
+                },
+            )
+            .unwrap();
+        assert_eq!(result.completed, 3);
+        let history = store.workflow(None, None).unwrap();
+        assert!(history.events[0].detail.contains(&hash));
+        assert!(!serde_json::to_string(&history).unwrap().contains("资料甲"));
+        drop(store);
+        let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        let update = |version| {
+            Some(Request::Apply {
+                version,
+                ticket: Ticket {
+                    command: "switch".into(),
+                    expected: 7,
+                },
+            })
+        };
+        assert!(store.knowledge(update(1)).is_err());
+        assert_eq!(store.knowledge(update(2)).unwrap().baseline, 2);
+        assert_eq!(store.knowledge(update(2)).unwrap().expected, 8);
+        let flow = store.head().unwrap().1.unwrap();
+        assert!(flow.handoff.is_none());
+        assert_eq!(flow.revise().unwrap().knowledge, 2);
+        assert!(store.resolve_knowledge(&mut task(Role::Developer)).is_err());
+        assert!(store
+            .knowledge(save(2, "资料乙", false))
+            .unwrap()
+            .pinned
+            .is_empty());
+        assert!(store
+            .knowledge(save(3, "资料乙", true))
+            .unwrap()
+            .pinned
+            .is_empty());
+        assert_eq!(store.knowledge_revision(1).unwrap().material.body, "资料甲");
+    }
+
+    /// 旧项目升级为空知识库。非法输入、伪造正文、损坏的修订及跨项目引用不能使用。
+    #[test]
+    fn invalid_knowledge() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        store
+            .db
+            .execute_batch("DROP TABLE knowledge; PRAGMA user_version=6;")
+            .unwrap();
+        drop(store);
+        let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        assert_eq!(store.knowledge(None).unwrap().version, 0);
+        assert!(store.knowledge(save(0, "  ", true)).is_err());
+        assert!(store.knowledge(save(0, &"大".repeat(1400), true)).is_err());
+        assert!(serde_json::from_str::<Assignment>(
+            r#"{"role":"Developer","task":"test","knowledge":[]}"#
+        )
+        .is_err());
+        store.knowledge(save(0, "资料", true)).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut local = ProjectStore::open(dir.path(), other.path()).unwrap();
+        assert!(local.knowledge(None).unwrap().items.is_empty());
+        store
+            .db
+            .execute("UPDATE knowledge SET hash='broken'", [])
+            .unwrap();
+        assert!(store.knowledge(None).is_err());
+    }
+}

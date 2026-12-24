@@ -5,6 +5,7 @@
  * @returns {Function} 将运行中心快照投影到输入区。
  */
 function initializeAgent(bridge, refresh) {
+  const library = initializeReferences(bridge)
   const prompt = document.querySelector('#agent-input')
   const output = document.querySelector('#agent-output')
   const send = document.querySelector('#agent-send')
@@ -30,7 +31,8 @@ function initializeAgent(bridge, refresh) {
     handoff.hidden = !next
     draft.textContent = next?.candidate ?? ''
     draft.dataset.target = next?.target ?? ''
-    document.querySelector('#agent-task').textContent = next?.task ?? ''
+    document.querySelector('#agent-task').textContent = (next?.task ?? '') +
+      (next?.references.length ? '\n引用项目知识 · ' + next.references.map(ref => 'v' + ref.seq).join('、') : '')
     document.querySelector('#agent-feedback').textContent = next?.feedback ?? '等待独立评审'
     document.querySelector('#agent-author').textContent = next ? next.author + ' · ' + (next.target || '自由任务') : ''
     peer.hidden = !next || !!next.feedback
@@ -42,6 +44,7 @@ function initializeAgent(bridge, refresh) {
     for (const button of document.querySelectorAll('#choose-project,#home-open,#clear-project')) button.disabled = busy
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#pipeline').inert = busy
+    document.querySelector('#agent-library').inert = busy
     prompt.disabled = role.disabled = busy
     peer.disabled = revise.disabled = busy || current?.flow?.status !== 'Active'
     schedule.disabled = send.disabled = busy || current?.flow?.status !== 'Active'
@@ -56,12 +59,13 @@ function initializeAgent(bridge, refresh) {
     if (following && !last) return
     const task = following ? last : {
       role: role.value, task: prompt.value, target: prompt.dataset.target, author: role.selectedOptions[0].textContent,
-      candidate: null, feedback: null
+      candidate: null, feedback: null, references: library.chosen()
     }
     if (!task.task.trim()) {
       status.textContent = '请输入任务。'
       return
     }
+    if (!following) library.reset()
     const request = {id: null}
     active = request
     const ticket = {command: crypto.randomUUID(), expected: current.version}
@@ -86,7 +90,7 @@ function initializeAgent(bridge, refresh) {
     output.replaceChildren()
     status.textContent = '请在系统窗口核对发送内容。'
     try {
-      const assignment = {role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback}
+      const assignment = {role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback, references: task.references}
       if (button === schedule) {
         const group = await bridge('agent_schedule', {selection: current.selection, ticket, assignment, onStarted, onText})
         if (active !== request) return
@@ -138,6 +142,7 @@ function initializeAgent(bridge, refresh) {
   /** 仅在项目、运行或阶段发生变化时清空输出，刷新同一运行保留最后一轮回复。 */
   return function select(selection, snapshot) {
     const flow = snapshot?.current
+    library.select(selection, flow)
     if (current?.selection !== selection || current?.flow?.run !== flow?.run || current?.flow?.stage !== flow?.stage) {
       present(null)
       role.value = 'General'
@@ -147,6 +152,7 @@ function initializeAgent(bridge, refresh) {
       prompt.value = ''
       status.textContent = '等待提交任务'
     }
+    if (current?.flow?.knowledge !== flow?.knowledge) present(null)
     current = {selection, flow, version: snapshot?.version}
     schedule.disabled = send.disabled = peer.disabled = revise.disabled = !!active || flow?.status !== 'Active'
     title.textContent = flow?.status === 'Active' ? '当前运行 #' + flow.run : '请在运行中心创建或恢复运行。'
@@ -170,6 +176,7 @@ async function prepareAgent(prompt, status, role, target) {
   input.value = prompt
   input.dataset.target = target
   document.querySelector('#agent-role').value = role
+  document.querySelector('#agent-role').dispatchEvent(new Event('change'))
   location.hash = 'agent'
 }
 

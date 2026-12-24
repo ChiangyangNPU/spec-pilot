@@ -24,6 +24,7 @@ function initializeProject(invoke) {
     selected.missing = selected.missing.filter(file => file !== name)
     render(selected)
   }
+  const knowledge = initializeKnowledge(invoke)
   const pipeline = initializePipeline(invoke, published)
   const editor = initializeEditor(invoke, published)
   const selectApproval = initializeApproval(invoke)
@@ -44,6 +45,7 @@ function initializeProject(invoke) {
   /** 从当前页面移除全部上次选择的结果，不发送命令或删除磁盘内容。 */
   function clear() {
     selected = null
+    knowledge.select(null)
     pipeline.select(null)
     editor.select(null)
     display(null)
@@ -68,6 +70,7 @@ function initializeProject(invoke) {
     display(snapshot)
     if (selected !== snapshot) {
       selected = snapshot
+      knowledge.select(snapshot.selection)
       pipeline.select(snapshot.selection)
       editor.select(snapshot.selection)
       selectApproval(snapshot.selection)
@@ -104,7 +107,7 @@ function initializeProject(invoke) {
    * @returns {Promise<void>} 对话框和本次预检均已结束。
    */
   async function choose() {
-    if (button.disabled || !(await editor.discard()) || !(await pipeline.discard())) return
+    if (button.disabled || !(await editor.discard()) || !(await pipeline.discard()) || !(await knowledge.discard())) return
     open.disabled = button.disabled = remove.disabled = true
     hint.textContent = '正在等待选择…'
     const previous = status.textContent
@@ -126,7 +129,7 @@ function initializeProject(invoke) {
   button.addEventListener('click', choose)
   /** 清除预检也会撤销编辑授权。 */
   async function forget() {
-    if (await editor.discard() && await pipeline.discard()) clear()
+    if (await editor.discard() && await pipeline.discard() && await knowledge.discard()) clear()
   }
   remove.addEventListener('click', forget)
   button.hidden = false

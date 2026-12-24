@@ -49,6 +49,9 @@ pub struct Flow {
     /// 正在执行的宿主任务名，仅作中断恢复标记。
     #[serde(default)]
     pub pending: String,
+    /// 运行创建或显式更新时固定的项目知识上界。旧运行默认不注入。
+    #[serde(default)]
+    pub knowledge: i64,
     /// 最近一次已完成的作者或评审交接摘要。旧事件默认无可复用交接。
     #[serde(default)]
     pub handoff: Option<String>,
@@ -80,6 +83,7 @@ impl Flow {
                 confirmed: String::new(),
                 frozen: String::new(),
                 pending: String::new(),
+                knowledge: 0,
                 handoff: None,
                 observations: None,
                 proof: None,
@@ -128,7 +132,9 @@ impl Flow {
         if self.status != Life::Active {
             return None;
         }
-        Self::transition(None, self.run, Control::Create(self.strategy))
+        let mut next = Self::transition(None, self.run, Control::Create(self.strategy))?;
+        next.knowledge = self.knowledge;
+        Some(next)
     }
 }
 

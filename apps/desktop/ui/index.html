@@ -19,6 +19,7 @@
   <script src="editor.js" defer></script>
   <script src="approval.js" defer></script>
   <script src="changes.js" defer></script>
+  <script src="knowledge.js" defer></script>
   <script src="agent.js" defer></script>
   <script src="pipeline.js" defer></script>
   <script src="trace.js" defer></script>
@@ -39,6 +40,7 @@
       <a href="#agent"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4"/></svg>Agent 输出</a>
       <a href="#pipeline"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3z M14 13h7v6h-7z M10 8h7v5 M6 11v5h8"/></svg>研发流水线</a>
       <a href="#trace"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/></svg>追踪矩阵</a>
+      <a href="#knowledge"><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 3 5v14q5-2 9 1 4-3 9-1V5q-4-2-9 1v14"/></svg>项目知识</a>
       <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
@@ -152,6 +154,43 @@
         </div>
       </div>
     </section>
+    <section id="knowledge" class="workspace" hidden>
+      <div class="tools">
+        <button type="button" id="knowledge-refresh">刷新知识</button>
+        <button type="button" id="knowledge-apply" hidden>应用到当前运行</button>
+        <button type="button" class="jump" data-page="agent">Agent 输出 →</button>
+      </div>
+      <p id="knowledge-status" role="status">请先打开项目。</p>
+      <div id="knowledge-body" hidden>
+        <p id="knowledge-version"></p>
+        <div class="columns">
+          <div class="panel">
+            <div class="tools"><h2>条目</h2><button type="button" id="knowledge-new">新建条目</button></div>
+            <div class="tools">
+              <input type="search" id="knowledge-search" aria-label="搜索项目知识" placeholder="搜索标题和正文">
+              <select id="knowledge-filter" aria-label="按适用角色筛选"><option value="">全部角色</option></select>
+            </div>
+            <div id="knowledge-list"></div>
+          </div>
+          <div class="panel">
+            <h2 id="knowledge-heading">新建条目</h2>
+            <input type="text" id="knowledge-title" aria-label="知识标题" placeholder="例如，接口命名约定" maxlength="160">
+            <textarea rows="7" id="knowledge-text" aria-label="知识正文" placeholder="记录约束、术语或决策依据。请勿填写密钥。" maxlength="4096"></textarea>
+            <div class="tools">
+              <select id="knowledge-role" aria-label="适用角色"><option value="">所有角色可用</option></select>
+              <label><input type="checkbox" id="knowledge-enabled" checked> 启用</label>
+            </div>
+            <p id="knowledge-budget"></p>
+            <div class="tools">
+              <button type="button" id="knowledge-save" class="primary">保存新版本</button>
+              <button type="button" id="knowledge-older" hidden>查看上一版</button>
+              <button type="button" id="knowledge-latest" hidden>返回最新版</button>
+            </div>
+          </div>
+        </div>
+        <p>知识以明文保存在本机项目库。新运行固定最新版本，进行中的运行需手动应用。停用立即阻止后续引用，历史仍可查看。</p>
+      </div>
+    </section>
     <section id="agent" class="workspace" hidden>
       <p id="agent-run">请在运行中心创建或恢复运行。</p>
       <div class="panel">
@@ -163,6 +202,13 @@
           </select>
         </div>
         <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。需要 OPENAI_API_KEY，逐次授权，可能产生费用。</p>
+        <details id="agent-library">
+          <summary>引用项目知识 · 默认不附加</summary>
+          <p id="agent-library-status">创建运行后可选择已固定的知识。</p>
+          <div id="agent-choices"></div>
+          <button type="button" class="jump" data-page="knowledge">管理项目知识 →</button>
+        </details>
+        <p id="agent-selected"></p>
         <textarea rows="5" aria-label="Agent 任务" id="agent-input" placeholder="输入问题或粘贴已核对的材料，请勿包含凭据…"></textarea>
         <div class="tools">
           <button type="button" class="primary" disabled id="agent-send">核对并发送</button>

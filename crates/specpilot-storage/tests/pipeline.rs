@@ -62,6 +62,12 @@ fn approve(root: &Path, store: &mut ProjectStore) {
 /// # Errors
 /// 返回真实运行服务的失败原因。
 fn verify(root: &Path, store: &mut ProjectStore, cancel: bool) -> Result<String, String> {
+    // 真实程序的首次启动和本机构建共享资源，避免并发测试互相挤占冻结用例的时延预算。
+    // 锁只作用于测试进程，进入被测命令前取得，不改变产品的计时、用例或验收条件。
+    static EXECUTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = EXECUTION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let p = store.pipeline(root)?;
     let review = Review {
         revision: p.revision,

@@ -64,27 +64,31 @@ pub(crate) async fn agent_turn(
     on_text: Channel<String>,
 ) -> Result<Answer, String> {
     use tauri::Manager;
-    let prompt = assignment.prompt()?;
-    let label = assignment.label();
     let run = state.0.begin()?;
     let app = window.app_handle().clone();
     let cli = Installation::locate().ok_or("未发现 Codex 原生程序。")?;
-    let notice=format!("{}\n\n{label}\n将以 OPENAI_API_KEY 连接 OpenAI，可能产生费用。只提交下方文本和 CLI 必需上下文，不附加项目文件。禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",cli.path().display());
-    let allowed = tauri::async_runtime::spawn_blocking(move || {
-        window
+    crate::project::with_project(app, selection, move |_, store| {
+        // 解析、确认、派发共用项目锁，避免用户审阅期间有另一个窗口停用所选条目。
+        let mut assignment = assignment;
+        store.resolve_knowledge(&mut assignment)?;
+        let prompt = assignment.prompt()?;
+        let label = assignment.label();
+        let notice = format!(
+            "{}\n\n{label}\n将以 OPENAI_API_KEY 连接 OpenAI，可能产生费用。\
+             只提交下方文本和 CLI 必需上下文，不附加其他项目文件。\
+             禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",
+            cli.path().display()
+        );
+        let allowed = window
             .dialog()
             .message(notice)
             .parent(&window)
             .title("允许本次模型请求？")
             .buttons(MessageDialogButtons::OkCancel)
-            .blocking_show()
-    })
-    .await
-    .map_err(|_| "授权窗口中断。")?;
-    if !allowed {
-        return Err("已放弃发送。".into());
-    }
-    crate::project::with_project(app, selection, move |_, store| {
+            .blocking_show();
+        if !allowed {
+            return Err("已放弃发送。".into());
+        }
         let mut report = None;
         store.operation(ticket, &label, |flow| {
             assignment.validate(flow)?;

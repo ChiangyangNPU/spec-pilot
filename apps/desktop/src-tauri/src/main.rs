@@ -6,6 +6,7 @@
 mod codex;
 mod commands;
 mod environment;
+mod knowledge;
 mod pipeline;
 mod probe;
 mod project;
@@ -49,6 +50,8 @@ fn main() {
             project::choose_project,
             project::project_runs,
             project::workflow,
+            knowledge::knowledge,
+            knowledge::knowledge_revision,
             project::checkpoint,
             project::delivery,
             pipeline::trace_matrix,

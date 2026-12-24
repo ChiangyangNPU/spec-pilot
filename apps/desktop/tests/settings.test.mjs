@@ -107,6 +107,31 @@ function installDesktop(config = {}) {
       case 'cancel_pipeline':
         if (args.id === 0) window.cancelExecution('已取消')
         return true
+      case 'knowledge_revision':
+        return structuredClone(window.knowledgeRecords.find(e => e.seq === args.seq))
+      case 'knowledge': {
+        window.knowledgeRecords ??= []
+        const {request} = args
+        if (request?.kind === 'Save') {
+          const seq = window.knowledgeRecords.length + 1
+          const item = window.knowledgeRecords.find(e => e.seq === request.previous)?.item ?? seq
+          window.knowledgeRecords.push({seq, item, hash: 'hash' + seq, material: request.material, previous:request.previous})
+        }
+        const flow = window.timeline.current
+        if (request?.kind === 'Apply') {
+          window.timeline.version++
+          flow.knowledge = request.version
+        }
+        const baseline = flow?.knowledge ?? 0
+        /** 模拟项目序号上界的最新可见修订，禁用规则另由 Rust 验证。 */
+        function entries(version) {
+          const visible = new Map()
+          for (const revision of window.knowledgeRecords.slice(0, version)) visible.set(revision.item, revision)
+          return [...visible.values()].sort((a,b) => b.seq - a.seq)
+        }
+        return structuredClone({version: window.knowledgeRecords.length, expected:window.timeline.version, run: flow?.run,
+          baseline, items:entries(window.knowledgeRecords.length), pinned:entries(baseline).filter(e => e.material.enabled)})
+      }
       case 'agent_schedule':
         window.queued = (window.queued ?? 0) + 1
         args.onStarted.onmessage(0)
@@ -1067,4 +1092,74 @@ test('review a staged batch before one publication', async function batchReview(
   assert.deepEqual(await page.evaluate(() => window.batch), [
     {index: 8, revision:'first', body:'fn main() {}'}, {index:7, revision:'first', body:'新指南'}
   ])
+})
+
+/** 已冻结版本不会被最新修改替代。只送勾选引用，角色切换、交接和再次起草不得串用。 */
+test('project knowledge versions are pinned and references are explicit', async function knowledge(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#knowledge"]')
+  await page.fill('#knowledge-title','接口规范')
+  await page.fill('#knowledge-text','<img>使用只读接口')
+  await page.selectOption('#knowledge-role','Developer')
+  await page.click('#knowledge-save')
+  await page.click('#knowledge-apply')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#knowledge-apply',{state:'hidden'})
+  await page.fill('#knowledge-text','仅限下一版')
+  await page.click('#knowledge-save')
+  await page.click('#knowledge-older')
+  assert.equal(await page.inputValue('#knowledge-text'),'<img>使用只读接口')
+  assert.equal(await page.isVisible('#knowledge-save'),false)
+  await page.click('#knowledge-latest')
+  await page.fill('#knowledge-search','只读接口')
+  assert.equal(await page.locator('#knowledge-list button').count(),0)
+  await page.fill('#knowledge-search','下一版')
+  assert.equal(await page.locator('#knowledge-list button').count(),1)
+  await page.click('a[href="#agent"]')
+  await page.click('#agent-library summary')
+  await page.waitForFunction(() => document.querySelector('#agent-library-status').textContent.includes('没有可引用'))
+  await page.selectOption('#agent-role','Developer')
+  await page.click('#agent-library summary')
+  await page.waitForSelector('#agent-choices input')
+  assert.equal(await page.isChecked('#agent-choices input'),false)
+  assert.equal(await page.textContent('#agent-choices pre'),'<img>使用只读接口')
+  assert.equal(await page.locator('#agent-choices img').count(),0)
+  await page.check('#agent-choices input')
+  await page.fill('#agent-input','实现模块')
+  await page.click('#agent-send')
+  await page.waitForSelector('#agent-cancel')
+  const job = await page.evaluate(() => window.assignment)
+  assert.deepEqual(job.references,[{seq:1,hash:'hash1'}])
+  assert.equal(JSON.stringify(job).includes('只读接口'),false)
+  await page.evaluate(() => window.codexDone({status:'Completed',body:'初稿'}))
+  await page.click('#agent-peer')
+  await page.waitForSelector('#agent-cancel')
+  assert.deepEqual(await page.evaluate(() => window.assignment.references),job.references)
+  await page.click('#agent-cancel')
+  await page.click('#agent-send')
+  await page.waitForSelector('#agent-cancel')
+  assert.deepEqual(await page.evaluate(() => window.assignment.references),[])
+  await page.click('#agent-cancel')
+})
+
+/** 未保存知识在切换项目或新建条目前需要明确确认，撤销选择时保留原输入。 */
+test('knowledge protects unsaved input and clears on project change', async function guardKnowledge(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  await page.setViewportSize({width:640,height:620})
+  await page.click('#home-open')
+  await page.click('a[href="#knowledge"]')
+  await page.fill('#knowledge-text','项目经验')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.click('#knowledge-new')
+  await page.click('#decision button[value=cancel]')
+  assert.equal(await page.inputValue('#knowledge-text'),'项目经验')
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#project-report',{state:'hidden'})
+  assert.equal(await page.inputValue('#knowledge-text'),'')
+  assert.equal(await page.textContent('#knowledge-list'),'')
 })

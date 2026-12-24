@@ -54,6 +54,7 @@ impl ProjectStore {
         {
             return Err("请从当前活动运行的新任务开始调度。".into());
         }
+        self.resolve_knowledge(&mut job)?;
         let mut result = Schedule::default();
         for step in 1..=3 {
             let label = format!("连续任务 {step}/3 · {}", job.label());
@@ -132,6 +133,8 @@ mod tests {
                 task: "核对输入".into(),
                 candidate: None,
                 feedback: None,
+                references: vec![],
+                knowledge: vec![],
             };
             let ticket = || Ticket {
                 expected: 1,
@@ -201,6 +204,8 @@ mod tests {
             task: "计划".into(),
             candidate: None,
             feedback: None,
+            references: vec![],
+            knowledge: vec![],
         };
         let result = store
             .schedule(
