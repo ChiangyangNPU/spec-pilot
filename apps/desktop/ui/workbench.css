@@ -270,3 +270,10 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #dash-time th { color: var(--muted); background: var(--nav); position: sticky; top: 0; }
 #dash-time :is(td,th):first-child { text-align: left; }
 #dash-note { margin-top: 12px; }
+
+/* 分组标签只影响编辑器。名称过长时可从分组面板读全。 */
+#recipe-cluster { max-width: 100%; padding: 7px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); background: var(--bg); }
+#recipe-map [data-group] { box-shadow: inset 4px 0 var(--accent); }
+#recipe-map small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#recipe-groups { margin: 10px 0; }
+#recipe-persist { color: var(--accent); }

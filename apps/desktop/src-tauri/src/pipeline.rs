@@ -143,22 +143,31 @@ pub(crate) async fn recipe(
     selection: u32,
     draft: Option<specpilot_core::recipe::Recipe>,
     version: Option<i64>,
+    layout: Option<specpilot_storage::layout::Layout>,
     save: bool,
 ) -> Result<
     (
         specpilot_core::recipe::Recipe,
         Option<specpilot_core::recipe::Route>,
+        Option<specpilot_storage::layout::State>,
     ),
     String,
 > {
     with_project(app, selection, move |root, store| {
         if let Some(v) = version {
-            if save || draft.is_some() {
+            if save || draft.is_some() || layout.is_some() {
                 return Err("查看历史版本不能同时提交草稿。".into());
             }
-            return Ok((store.recipe_version(v)?, None));
+            return Ok((store.recipe_version(v)?, None, None));
         }
-        store.recipe(root, draft, save)
+        let (graph, route) = store.recipe_with_layout(root, draft, save, layout)?;
+        // 损坏的本机视图不能阻碍打开、预演或另存流程。
+        let state = if route.is_none() {
+            store.layout(&graph).ok()
+        } else {
+            None
+        };
+        Ok((graph, route, state))
     })
     .await
 }
@@ -235,4 +244,22 @@ fn execution_notice(
         p.route.jobs.len() - count
     );
     Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。{agents}\n{privacy}",root.display(),p.run,p.revision,compiler.display()))
+}
+
+/// 根据项目选择号更新当前模板的本机布局，不授予执行能力。
+///
+/// # Errors
+/// 过期选择、修订冲突及无效节点位置由项目库拒绝。
+#[tauri::command]
+pub(crate) async fn save_layout(
+    app: AppHandle,
+    selection: u32,
+    version: i64,
+    expected: i64,
+    layout: specpilot_storage::layout::Layout,
+) -> Result<i64, String> {
+    with_project(app, selection, move |_, store| {
+        store.save_layout(version, expected, &layout)
+    })
+    .await
 }

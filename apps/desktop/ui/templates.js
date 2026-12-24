@@ -25,9 +25,10 @@ function describeTemplate(graph,includeVersion = true) {
  * @param {Function} bridge 受限桌面命令。
  * @param {Function} current 返回当前编辑会话。
  * @param {Function} apply 仅复制或导入成功时交付完整图。
+ * @param {Function} flush 替换版本前等待布局持久化。
  * @returns {object} 供选择项目和保存时清理预览。
  */
-function initializeCatalog(bridge,current,apply) {
+function initializeCatalog(bridge,current,apply,flush) {
   /** 同一页面只存在一个模板中心。 */
   function field(key) { return document.querySelector('#templates'+(key ? '-'+key : '')) }
   const panel = field()
@@ -94,6 +95,9 @@ function initializeCatalog(bridge,current,apply) {
     if (action !== 'apply') clearPreview()
     view.busy = editor.inert = true
     try {
+      if (['copy','apply'].includes(action) && !await flush() &&
+          !await confirmAction('布局未能保存，仍要放弃本地布局？')) return
+      if (current() !== view) return
       if (action === 'page') {
         const before = Number(source.options[source.options.length-1]?.value) || null
         const rows = await bridge('template_page',{selection,before})

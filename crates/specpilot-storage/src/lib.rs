@@ -7,6 +7,7 @@ mod changes;
 pub mod collaboration;
 pub mod dashboard;
 pub mod knowledge;
+pub mod layout;
 pub mod manuscript;
 pub mod node_logs;
 pub mod nodes;

@@ -67,8 +67,8 @@ function initializeRecipe(bridge) {
     draw()
     status.textContent = dirty ? '已复制为草稿，请核对名称及内容后保存。' : '已导入模板 v'+graph.version+' · 下次新建运行时生效'
   }
-  const board = initializeBoard(field,currentView,draw)
-  const catalog = initializeCatalog(bridge,currentView,applyTemplate)
+  const board = initializeBoard(field,currentView,draw,bridge)
+  const catalog = initializeCatalog(bridge,currentView,applyTemplate,board.flush)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
 
   /** 依赖列向右排列。未完成或带环的图也允许点击和修正。 */
@@ -114,7 +114,10 @@ function initializeRecipe(bridge) {
 
   /** 保留草稿直到用户明确允许丢弃，提交过程中不允许切换。 */
   async function discard() {
-    return !view || (!view.busy && (!view.dirty || await confirmAction('丢弃尚未保存的流水线修改？')))
+    const current = view
+    if (!current) return true
+    if (current.busy || current.dirty && !await confirmAction('丢弃尚未保存的流水线修改？')) return false
+    return (await board.flush() || await confirmAction('布局未能保存，仍要放弃本地布局？')) && view === current
   }
 
   /** 单一入口更新图模型，删除时同时断开所有引用。 */
@@ -132,6 +135,7 @@ function initializeRecipe(bridge) {
       case 'recipe-parallel': graph.parallel = Number(field('parallel').value); break
       case 'recipe-use': {
         view.positions = {}
+        view.groups = []
         graph.parallel = 1
         const mode = field('template').value
         const checks = mode==='basic' ? ['Source'] : mode==='cargo' ? ['Source','Cargo','Cases'] : ['Source','Docs','Trace','Cases']
@@ -146,6 +150,8 @@ function initializeRecipe(bridge) {
       case 'recipe-needs': step.needs = Array.from(field('needs').querySelectorAll(':checked'), box => box.value); break
       case 'recipe-remove':
         delete view.positions[step.kind]
+        for (const g of view.groups) g.members = g.members.filter(k => k !== step.kind)
+        view.groups = view.groups.filter(g => g.members.length >= 2)
         graph.steps = graph.steps.filter(s => s !== step)
         for (const s of graph.steps) s.needs = s.needs.filter(dep => dep !== step.kind)
         view.focus = 'Execute'
@@ -212,13 +218,15 @@ function initializeRecipe(bridge) {
     if (!read && !current.graph) return
     panel.inert = current.busy = true
     try {
-      const [graph,route] = await bridge('recipe',{selection:current.selection,draft:read ? null : convertGraph(current.graph,nodeKind),save})
+      if (!read) await board.flush()
+      const layout = save ? board.capture() : null
+      const [graph,route,saved] = await bridge('recipe',{selection:current.selection,draft:read ? null : convertGraph(current.graph,nodeKind),save,layout})
       if (view !== current) return
       current.graph = convertGraph(graph,nodeKey)
       current.focus = read ? 'Execute' : current.focus
       if (!route) {
         current.dirty = false
-        board.reset(save)
+        board.reset(saved)
         catalog.reset(true)
       }
       status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+routeDescription(route) : '下次新建运行时生效')
@@ -275,35 +283,16 @@ const conditions = {Passed:'全部通过', Failed:'任一失败', Finished:'全�
  * @param {string} focus 当前选中的节点。
  * @param {object} positions 编辑会话覆盖的节点位置，默认自动布局。
  * @param {number} scale 视图显示倍数，运行与回放固定为一。
+ * @param {Array} groups 编辑器视觉分组，无执行含义。
  * @returns {Map} 已放置的节点坐标。
  */
-function drawGraph(map, steps, focus, positions = {}, scale = 1) {
-  const columns = new Map()
-  const counts = new Map()
-  const points = new Map()
-  for (let i=0; i<steps.length; i++) {
-    for (const s of steps) {
-      if (!columns.has(s.kind) && s.needs.every(dep => columns.has(dep))) {
-        columns.set(s.kind, Math.max(-1,...s.needs.map(dep => columns.get(dep))) + 1)
-      }
-    }
-  }
-  const sizes = new Map()
-  for (const s of steps) {
-    const col = columns.get(s.kind) ?? 0
-    sizes.set(col, (sizes.get(col) ?? 0) + 1)
-  }
-  const height = Math.max(...sizes.values())
+function drawGraph(map, steps, focus, positions = {}, scale = 1, groups = []) {
+  const points = arrangeGraph(steps,positions,groups)
   const board = document.createElement('div')
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
   board.append(svg)
   for (const step of steps) {
-    const col = columns.get(step.kind) ?? 0
-    const row = counts.get(col) ?? 0
-    counts.set(col, row+1)
-    const x = positions[step.kind]?.x ?? 8+col*284
-    const y = positions[step.kind]?.y ?? 8+row*78+(height-sizes.get(col))*39
-    points.set(step.kind,{x,y})
+    const {x,y} = points.get(step.kind)
     const button = document.createElement('button')
     button.dataset.kind = step.kind
     button.setAttribute('aria-pressed',String(focus === step.kind))
@@ -311,6 +300,12 @@ function drawGraph(map, steps, focus, positions = {}, scale = 1) {
     button.style.top = y+'px'
     const hint = document.createElement('small')
     hint.textContent = step.needs.length ? conditions[step.when] : '起点'
+    const cluster = groups.find(g => g.members.includes(step.kind))
+    if (cluster) {
+      button.dataset.group = cluster.name
+      hint.textContent = cluster.name+' · '+hint.textContent
+      button.title = hint.textContent
+    }
     button.append(stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : ''),hint)
     board.append(button)
   }

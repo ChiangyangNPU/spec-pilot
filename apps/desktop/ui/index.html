@@ -17,6 +17,7 @@
   <script src="dashboard.js" defer></script>
   <script src="home.js" defer></script>
   <script src="templates.js" defer></script>
+  <script src="layout.js" defer></script>
   <script src="board.js" defer></script>
   <script src="recipe.js" defer></script>
   <script src="node-logs.js" defer></script>
@@ -213,6 +214,15 @@
             <button id="recipe-layout">自动布局</button>
             <button id="recipe-smaller" aria-label="缩小">−</button><button id="recipe-zoom" title="恢复原始比例">100%</button><button id="recipe-larger" aria-label="放大">＋</button>
           </div>
+          <details id="recipe-groups">
+            <summary>节点分组</summary>
+            <div class="tools" id="recipe-members"></div>
+            <div class="tools">
+              <input type="text" id="recipe-cluster" aria-label="分组名称" maxlength="20" placeholder="分组名称">
+              <button id="recipe-group">建立分组</button><button id="recipe-ungroup">解散当前组</button>
+            </div>
+          </details>
+          <small id="recipe-persist" role="status"></small><button id="recipe-retry" hidden>重试保存布局</button>
           <small id="recipe-hint" role="status"></small>
         </div>
         <div class="flow-map" id="recipe-map"></div>

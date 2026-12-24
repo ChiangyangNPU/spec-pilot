@@ -1,4 +1,4 @@
-/** 仅在模板编辑器安装指针和历史处理器。布局独立于运行计划和 IPC。 */
+/** 仅在模板编辑器安装指针和历史处理器。布局经独立接口持久化。 */
 
 /**
  * 判定把 source 加入 target 的前置列表是否形成环，包括直接自连。
@@ -23,14 +23,15 @@ function circularEdge(steps,source,target) {
  * @param {Function} field 解析固定控件。
  * @param {Function} current 读取当前会话，以对象身份隔离切换。
  * @param {Function} draw 从模型重新渲染画布及表单。
+ * @param {Function} bridge 项目布局存储接口。
  * @returns {object} 重置、记录和绘图接口。
  */
-function initializeBoard(field,current,draw) {
+function initializeBoard(field,current,draw,bridge) {
   const map = field('map')
   const past = []
   const future = []
   const status = field('status')
-  let zoom = 100
+  const layout = initializeLayout(field,current,bridge)
   let group
   let source
   let drag
@@ -47,39 +48,75 @@ function initializeBoard(field,current,draw) {
     field('tools').hidden = !current()?.graph
     field('undo').disabled = !past.length
     field('redo').disabled = !future.length
+    const zoom = current()?.zoom ?? 100
     field('smaller').disabled = zoom <= 50
     field('larger').disabled = zoom >= 200
     field('zoom').textContent = zoom+'%'
     field('link').disabled = ['Execute','Block'].includes(current()?.focus)
     field('link').setAttribute('aria-pressed',String(!!source))
     field('link').textContent = source ? '取消连线' : '连接或断开'
-    field('hint').textContent = source ? '从'+stepNames[source]+'选择目标，已有连线将断开。Esc 取消。' : '拖动节点调整本次布局。连线会修改模板依赖。'
+    field('hint').textContent = source ? '从'+stepNames[source]+'选择目标，已有连线将断开。Esc 取消。' : '拖动组内节点可整体移动。连线会修改模板依赖。'
   }
 
   /** 以原始坐标绘制，外层占位随比例变化，使滚动区域与可见图一致。 */
   function refresh() {
     const view = current()
-    points = drawGraph(map,view.graph.steps,view.focus,view.positions,zoom/100)
+    points = drawGraph(map,view.graph.steps,view.focus,view.positions,view.zoom/100,view.groups)
+    layout.restoreViewport()
+    renderGroups(view)
     toolbar()
     return points
   }
 
-  /** 清除跨版本历史。保存仍可保留当前视口，重新选择时同时清空布局。 */
-  function reset(keepLayout = false) {
+  /** 分组成员只在当前图中选择，已编组节点需要先解组才能加入其他组。 */
+  function renderGroups(view) {
+    const members = field('members')
+    const selected = new Set(Array.from(members.querySelectorAll(':checked'),box => box.value))
+    members.replaceChildren()
+    for (const {kind} of view.graph.steps) {
+      const owner = view.groups.find(g => g.members.includes(kind))
+      const label = document.createElement('label')
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.value = kind
+      box.disabled = !!owner
+      box.checked = !owner && selected.has(kind)
+      label.append(box,stepNames[kind]+(owner ? ' · '+owner.name : ''))
+      members.append(label)
+    }
+    field('ungroup').disabled = !view.groups.some(g => g.members.includes(view.focus))
+  }
+
+  /** 检查组名冲突和人数后记录一次历史。无效选择保留以便更正。 */
+  function createGroup(view) {
+    const name = field('cluster').value.trim()
+    const members = Array.from(field('members').querySelectorAll(':checked'),box => box.value)
+    if (!name || /[\u0000-\u001f\u007f-\u009f]/.test(name) || members.length < 2 || view.groups.some(g => g.name === name)) {
+      status.textContent = '请选至少两个未分组节点并输入唯一的单行组名。'
+      return false
+    }
+    record()
+    view.groups.push({name,members})
+    view.focus = members[0]
+    field('cluster').value = ''
+    return true
+  }
+
+  /** 切换项目或模板时重建布局队列和历史，清空临时选择。 */
+  function reset(saved) {
     past.length = future.length = 0
     source = drag = group = null
-    if (!keepLayout) {
-      zoom = 100
-      map.scrollTop = map.scrollLeft = 0
-      if (current()) current().positions = {}
-    }
+    field('groups').open = false
+    field('members').replaceChildren()
+    field('cluster').value = ''
+    layout.reset(saved)
     toolbar()
   }
 
   /** 深复制正在编辑的图，忙碌状态和选择编号不进入撤销记录。 */
   function snapshot() {
-    const {graph,focus,positions,dirty} = current()
-    return structuredClone({graph,focus,positions,dirty})
+    const {graph,focus,positions,groups,dirty} = current()
+    return structuredClone({graph,focus,positions,groups,dirty})
   }
 
   /** 每项修改前调用。相同文本框的一次连续输入只占一格。 */
@@ -103,6 +140,7 @@ function initializeBoard(field,current,draw) {
     destination.push(snapshot())
     Object.assign(view,from.pop())
     draw()
+    layout.schedule()
     status.textContent = (redo ? '已重做' : '已撤销') + (view.dirty ? ' · 尚未保存' : ' · 与已加载版本一致')
   }
 
@@ -139,7 +177,9 @@ function initializeBoard(field,current,draw) {
     const kind = event.target.closest('[data-kind]')?.dataset.kind
     if (!view || !kind || source || event.button !== 0 || !event.isPrimary) return
     event.target.closest('[data-kind]').setPointerCapture(event.pointerId)
-    drag = {view,kind,id:event.pointerId,x:event.clientX,y:event.clientY,left:map.scrollLeft,top:map.scrollTop,origin:points.get(kind)}
+    const members = view.groups.find(g => g.members.includes(kind))?.members ?? [kind]
+    const origins = members.map(key => [key,points.get(key)])
+    drag = {view,kind,id:event.pointerId,x:event.clientX,y:event.clientY,left:map.scrollLeft,top:map.scrollTop,origins}
   }
 
   /** 对缩放与滚动做逆变换。只更新临时图和边，未松手时不改草稿。 */
@@ -149,11 +189,17 @@ function initializeBoard(field,current,draw) {
     const dy = event.clientY-drag.y+map.scrollTop-drag.top
     if (!drag.next && Math.hypot(dx,dy)<4) return
     if (!drag.next) map.setPointerCapture(event.pointerId)
-    const {view,kind,origin} = drag
-    const x = Math.max(8,Math.round(origin.x+dx*100/zoom))
-    const y = Math.max(8,Math.round(origin.y+dy*100/zoom))
-    drag.next = {x,y}
-    drawGraph(map,view.graph.steps,kind,{...view.positions,[kind]:drag.next},zoom/100)
+    const {view,kind,origins} = drag
+    /** 同轴统一裁剪位移，靠近边界时保留组内相对距离。 */
+    function delta(axis,amount) {
+      const values = origins.map(([,p]) => p[axis])
+      return Math.max(8-Math.min(...values),Math.min(16000-Math.max(...values),Math.round(amount*100/view.zoom)))
+    }
+    const x = delta('x',dx)
+    const y = delta('y',dy)
+    drag.next = {}
+    for (const [key,p] of origins) drag.next[key] = {x:p.x+x,y:p.y+y}
+    drawGraph(map,view.graph.steps,kind,{...view.positions,...drag.next},view.zoom/100,view.groups)
   }
 
   /** 完成一次拖动或取消预览。未移动时交由 click 处理选择。 */
@@ -164,10 +210,11 @@ function initializeBoard(field,current,draw) {
     if (!next || current() !== view) return
     if (event.type === 'pointerup' && editable()) {
       record()
-      view.positions[kind] = next
+      Object.assign(view.positions,next)
       view.focus = kind
     }
     draw()
+    layout.schedule()
   }
 
   /** 统一处理图工具栏，不在画布外安装全局撤销键。 */
@@ -178,12 +225,15 @@ function initializeBoard(field,current,draw) {
       case 'recipe-link': source = source ? null : view.focus; toolbar(); return
       case 'recipe-undo': restore(false); return
       case 'recipe-redo': restore(true); return
+      case 'recipe-group': if (!createGroup(view)) return; break
+      case 'recipe-ungroup': record(); view.groups = view.groups.filter(g => !g.members.includes(view.focus)); break
       case 'recipe-layout': record(); view.positions = {}; break
-      case 'recipe-smaller': zoom -= 10; break
-      case 'recipe-larger': zoom += 10; break
-      case 'recipe-zoom': zoom = 100; break
+      case 'recipe-smaller': view.zoom -= 10; break
+      case 'recipe-larger': view.zoom += 10; break
+      case 'recipe-zoom': view.zoom = 100; break
     }
-    refresh()
+    draw()
+    layout.schedule()
   }
 
   /** 输入法和文本编辑保留系统撤销，其他区域支持跨平台快捷键。 */
@@ -200,12 +250,15 @@ function initializeBoard(field,current,draw) {
 
   /** 离开文本框后结束输入合并，下一次修改可独立撤销。 */
   function separate() { group = null }
-  for (const key of ['link','undo','redo','layout','smaller','larger','zoom']) field(key).addEventListener('click',command)
+  for (const key of ['link','undo','redo','group','ungroup','layout','smaller','larger','zoom']) field(key).addEventListener('click',command)
   field().addEventListener('keydown',shortcut)
   field().addEventListener('focusout',separate)
   map.addEventListener('click',choose)
   map.addEventListener('pointerdown',start)
   map.addEventListener('pointermove',move)
   for (const type of ['pointerup','pointercancel','lostpointercapture']) map.addEventListener(type,finish)
-  return {reset,record,refresh}
+  /** 指针预览时的临时滚动不写入已保存版本。 */
+  function scrolled() { if (!drag) layout.schedule() }
+  map.addEventListener('scroll',scrolled)
+  return {reset,record,refresh,capture:layout.capture,flush:layout.flush}
 }

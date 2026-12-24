@@ -84,6 +84,23 @@ impl ProjectStore {
         draft: Option<Recipe>,
         save: bool,
     ) -> Result<(Recipe, Option<Route>), String> {
+        self.recipe_with_layout(root, draft, save, None)
+    }
+
+    /// 同时提交新模板与可选的初始视图，原模板的布局不随新版本变化。
+    ///
+    /// # Errors
+    /// 预演夹带布局、模板校验或任一写入失败时均不发布。
+    pub fn recipe_with_layout(
+        &mut self,
+        root: &Path,
+        draft: Option<Recipe>,
+        save: bool,
+        layout: Option<crate::layout::Layout>,
+    ) -> Result<(Recipe, Option<Route>), String> {
+        if layout.is_some() && (!save || draft.is_none()) {
+            return Err("仅新版本可以初始化布局。".into());
+        }
         let old = self.latest_recipe().map_err(|_| "模板版本损坏。")?;
         let Some(mut graph) = draft else {
             return Ok((old, None));
@@ -101,12 +118,16 @@ impl ProjectStore {
             return Ok((graph, Some(route)));
         }
         let body = serde_json::to_string(&graph).map_err(|_| "无法编码模板。")?;
-        self.db
-            .execute(
-                "INSERT INTO recipes(version,body) VALUES(?,?)",
-                rusqlite::params![graph.version, body],
-            )
-            .map_err(|_| "模板保存失败。")?;
+        let tx = self.db.transaction().map_err(|_| "无法开始保存。")?;
+        tx.execute(
+            "INSERT INTO recipes(version,body) VALUES(?,?)",
+            rusqlite::params![graph.version, body],
+        )
+        .map_err(|_| "模板保存失败。")?;
+        if let Some(layout) = layout {
+            crate::layout::write(&tx, &graph, 0, &layout)?;
+        }
+        tx.commit().map_err(|_| "模板保存失败。")?;
         Ok((graph, None))
     }
 }

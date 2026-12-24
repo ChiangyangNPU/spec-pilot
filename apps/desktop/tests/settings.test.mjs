@@ -113,16 +113,23 @@ function installDesktop(config = {}) {
         window.graph = {...window.graph,name:'外部 <img>',version:window.graph.version+1}
         window.versions[window.graph.version] = structuredClone(window.graph)
         return structuredClone(window.graph)
+      case 'save_layout': {
+        if (config.layoutError) throw '布局或模板已更新，请重新加载。'
+        if (args.version !== window.graph.version || args.expected !== (window.layout?.revision ?? 0)) throw '视图已变化'
+        window.layout = {revision:args.expected+1,layout:structuredClone(args.layout)}
+        return window.layout.revision
+      }
       case 'recipe': {
         window.graph ??= {version:0,steps:[{kind:'Source',needs:[],when:'Passed'},{kind:'Execute',needs:['Source'],when:'Passed'}]}
         window.versions ??= {}
         if (args.version != null) return structuredClone([window.versions[args.version],null])
         if (args.save) {
+          window.layout = {revision:1,layout:structuredClone(args.layout)}
           window.graph = {...args.draft,version:window.graph.version+1}
           window.versions[window.graph.version] = structuredClone(window.graph)
         }
         const preview = config.preview ?? {allowed:false,outcomes:[['Cargo',false]]}
-        return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? preview : null])
+        return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? preview : null,window.layout ?? {revision:0}])
       }
       case 'pipeline':
         if (args.changes) window.batch = args.changes
@@ -2076,4 +2083,71 @@ test('dashboard handles empty projects, retries and stale responses',async funct
   await page.evaluate(() => window.resolveDash({version:99}))
   assert.equal(await page.textContent('#dash-version'),'')
   assert.equal(await page.textContent('#dash-counts'),'')
+})
+
+/** 验证整组位移、缩放与视口持久化，另存草稿前旧版本布局不受影响。 */
+test('board persists groups and viewport independently of versions',async function layoutPersistence(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.click('#recipe-groups summary')
+  await page.check('#recipe-members input[value=Source]')
+  await page.check('#recipe-members input[value=Execute]')
+  await page.fill('#recipe-cluster','校验 <b>')
+  await page.click('#recipe-group')
+  await page.click('#recipe-larger')
+  const source = page.locator('#recipe-map [data-kind=Source]')
+  const end = page.locator('#recipe-map [data-kind=Execute]')
+  await source.scrollIntoViewIfNeeded()
+  const box = await source.boundingBox()
+  await page.mouse.move(box.x+20,box.y+24)
+  await page.mouse.down()
+  await page.mouse.move(box.x+75,box.y+35,{steps:4})
+  await page.mouse.up()
+  assert.equal(await source.evaluate(el => el.style.left),'58px')
+  assert.equal(await end.evaluate(el => el.style.left),'342px')
+  await page.evaluate(/** 缩小视口模拟笔记本屏幕，触发真实滚动事件。 */ function scrollMap() {
+    const map = document.querySelector('#recipe-map')
+    map.style.width = '320px'
+    map.scrollLeft = 68
+  })
+  await page.waitForFunction(() => window.layout?.layout.left === 68)
+  await page.click('#recipe-reload')
+  assert.equal(await page.textContent('#recipe-zoom'),'110%')
+  assert.equal(await page.locator('#recipe-map').evaluate(el => el.scrollLeft),68)
+  assert.equal(await source.evaluate(el => el.style.left),'58px')
+  assert.equal(await end.getAttribute('data-group'),'校验 <b>')
+  assert.equal(await page.evaluate(() => window.graph.version),0)
+  await page.click('#recipe-groups summary')
+  await page.click('#recipe-ungroup')
+  assert.equal(await page.locator('#recipe-map [data-group]').count(),0)
+  await page.click('#recipe-undo')
+  await page.fill('#recipe-title','下一版')
+  await page.click('#recipe-smaller')
+  await page.click('#recipe-preview')
+  assert.equal(await page.evaluate(() => window.layout.layout.zoom),110)
+  await page.click('#recipe-save')
+  await page.click('#recipe-reload')
+  assert.equal(await page.textContent('#recipe-zoom'),'100%')
+  assert.equal(await page.evaluate(() => window.graph.version),1)
+  assert.equal(await page.locator('#recipe-map [data-group]').count(),2)
+  assert.equal(await page.locator('#recipe-map b').count(),0)
+})
+
+/** 写入冲突应保留视图并给出恢复入口，不伪造已保存标记。 */
+test('board exposes layout conflicts and avoids occupied cards',async function layoutConflict(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),layoutError:true})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.click('#recipe-smaller')
+  await page.waitForSelector('#recipe-retry')
+  assert.match(await page.textContent('#recipe-persist'),/重新加载/)
+  assert.equal(await page.textContent('#recipe-zoom'),'90%')
+  const points = await page.evaluate(/** 固定节点占用相邻列的首格，自动节点必须避开。 */ function occupied() {
+    return [...arrangeGraph([{kind:'A',needs:[]},{kind:'B',needs:['A']},{kind:'C',needs:[]}],
+      {A:{x:292,y:8}},[{name:'第一组',members:['A','B']}]).values()]
+  })
+  assert.deepEqual(points,[{x:292,y:8},{x:292,y:86},{x:8,y:182}])
 })

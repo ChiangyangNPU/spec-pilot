@@ -68,6 +68,7 @@ fn main() {
             project::delivery,
             pipeline::trace_matrix,
             pipeline::recipe,
+            pipeline::save_layout,
             templates::template_page,
             templates::export_template,
             templates::preview_template,
