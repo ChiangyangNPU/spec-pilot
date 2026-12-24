@@ -84,6 +84,16 @@ pub struct Snapshot {
     pub repairs: Vec<crate::repairs::ActiveRepair>,
 }
 
+/// 文件锁的唯一业务所有者。即使操作系统还保留同一文件的重复句柄，也在持有者退出时主动解锁。
+struct ProjectLock(File);
+
+impl Drop for ProjectLock {
+    /// SQLite 连接已先行关闭。解锁失败时继续由文件析构负责关闭句柄，避免覆盖原业务错误。
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// 每个项目的本地运行存储，连接关闭后才释放锁。
 pub struct ProjectStore {
     /// 仅当前持锁的后台线程访问。
@@ -93,7 +103,7 @@ pub struct ProjectStore {
     /// 目录摘要，与尝试绑定。
     identity: String,
     /// 防止第二个实例在运行期间执行恢复。
-    _lock: File,
+    _lock: ProjectLock,
 }
 
 /// 在调用者事务中追加事件，获取系统时间失败时不提交不完整事实。
@@ -137,6 +147,7 @@ impl ProjectStore {
             std::fs::TryLockError::WouldBlock => StoreError::Busy,
             _ => StoreError::Unavailable,
         })?;
+        let lock = ProjectLock(lock);
         let mut db = Connection::open(dir.join("runs.sqlite3"))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
         let tx = db.transaction()?;
@@ -424,6 +435,23 @@ mod tests {
         assert!(snap.events.iter().all(|e| e.run == 1));
         assert_eq!(s.snapshot(Some(3)).unwrap().events[0].kind, "interrupted");
     }
+    /// 模拟其他线程启动子进程期间暂存的重复文件句柄。持锁期间仍拒绝重入，关闭后立即允许恢复。
+    #[cfg(unix)]
+    #[test]
+    fn reopen_while_duplicate_handle_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || ProjectStore::open(dir.path(), dir.path());
+        let store = open().unwrap();
+        let duplicate = store._lock.0.try_clone().unwrap();
+        assert!(matches!(open(), Err(StoreError::Busy)));
+        drop(store);
+        let reopened = open().unwrap();
+        drop(duplicate);
+        assert!(matches!(open(), Err(StoreError::Busy)));
+        drop(reopened);
+        assert!(open().is_ok());
+    }
+
     /// 事件写入失败时不能单独更新尝试状态，未知库版本不能被覆盖。
     #[test]
     fn rollback_and_version() {

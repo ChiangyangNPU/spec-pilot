@@ -12,6 +12,12 @@ function initializeTrace(bridge) {
   const search = document.querySelector('#trace-search')
   const filter = document.querySelector('#trace-filter')
   const issues = document.querySelector('#trace-issues')
+  const impact = document.querySelector('#impact')
+  const baseline = document.querySelector('#impact-base')
+  const compare = document.querySelector('#impact-load')
+  const summary = document.querySelector('#impact-status')
+  const result = document.querySelector('#impact-result')
+  let comparison
   let session
   let event = null
   let request
@@ -57,8 +63,97 @@ function initializeTrace(bridge) {
     document.querySelector('#trace-count').textContent = rows.rows.length ? '显示 ' + rows.rows.length + ' 项' : '没有匹配的需求'
   }
 
+  /** 立即移除过期结果，并让尚未完成的比较在返回时失效。 */
+  function resetImpact() {
+    comparison = null
+    compare.disabled = false
+    result.replaceChildren()
+    summary.textContent = ''
+  }
+
+  /**
+   * 分别列出旧版和目标的显式引用。缺失的整行、没有标注与未验证要分别显示。
+   * @param {string} label 版本侧别。
+   * @param {string|null} text 对应需求表格原文。
+   * @param {object|null} row 同侧追踪关系，不使用过去的用例通过结论。
+   * @returns {HTMLElement} 可直接插入的纯文本对照栏。
+   */
+  function side(label, text, row) {
+    const column = document.createElement('pre')
+    column.textContent = row ? [label, text.trimEnd(),
+      '模块和接口 · ' + ([...row.modules,...row.interfaces].join('、') || '无关联'),
+      '任务 · ' + (row.tasks.join('、') || '无关联'),
+      '源码 · ' + (row.code.join('、') || '无标注'),
+      '用例 · ' + (Object.keys(row.cases).join('、') || '无关联'),
+      ...row.gaps].join('\n') : label + ' · 无此需求'
+    return column
+  }
+
+  /** 按当前目标绘制完整文件清单与逐条影响，首个变动默认展开。 */
+  function showImpact(data) {
+    const target = data.event == null ? '当前工作区' : '验收 #' + data.event
+    summary.textContent = '验收 #' + data.base + ' → ' + target + ' · ' + data.changes.length + ' 项需求或关联变化'
+    const files = document.createElement('p')
+    files.textContent = '变动文件 · ' + (data.files.join('、') || '无')
+    const advice = document.createElement('p')
+    advice.textContent = (data.context ? '需求说明或格式也有变化，请核对完整文档。' : '') +
+      '范围依据显式关联和源码标注。未变文件可保留供复核。新运行须重新确认、冻结并执行完整回归。'
+    result.append(files,advice)
+    for (const [index,item] of data.changes.entries()) {
+      const section = document.createElement('details')
+      const title = document.createElement('summary')
+      const kind = !item.previous ? '新增' : !item.current ? '移除' : item.before === item.after ? '关联调整' : '修改'
+      title.textContent = item.requirement + ' · ' + kind
+      section.open = index === 0
+      const pair = document.createElement('div')
+      pair.className = 'columns'
+      pair.append(side('基线',item.before,item.previous),side('目标',item.after,item.current))
+      section.append(title,pair)
+      result.append(section)
+    }
+  }
+
+  /** 比较只绑定已显示的目标矩阵，切换项目、版本、输入或页面后丢弃所有迟到响应。 */
+  async function analyze() {
+    if (!snapshot || comparison) return
+    resetImpact()
+    const value = baseline.value.trim()
+    const base = value ? Number(value) : null
+    if (value && (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(base))) {
+      summary.textContent = '请填写正整数事件号，或留空。'
+      return
+    }
+    const current = {}
+    comparison = current
+    compare.disabled = true
+    summary.textContent = '正在核对交付和需求关联…'
+    try {
+      const data = await bridge('change_impact',{selection:session,base,event,revision:snapshot.revision})
+      if (current !== comparison) return
+      if (location.hash !== '#trace') return clear()
+      if (data.event !== event || data.revision !== snapshot.revision || base != null && base !== data.base) throw Error('来源已变化')
+      showImpact(data)
+    } catch (error) {
+      if (comparison === current) {
+        if (location.hash !== '#trace') return clear()
+        result.replaceChildren()
+        summary.textContent = typeof error === 'string' ? error : '对比失败，请刷新矩阵后重试。'
+      }
+    } finally {
+      if (comparison === current) {
+        comparison = null
+        compare.disabled = false
+      }
+    }
+  }
+  baseline.addEventListener('input',resetImpact)
+  compare.addEventListener('click',analyze)
+
   /** 切换时立即丢弃旧项目的内容，不在刷新异常后展示旧结论。 */
   function clear() {
+    resetImpact()
+    baseline.value = ''
+    impact.open = false
     request = snapshot = null
     body.hidden = true
     issues.textContent = ''
@@ -77,6 +172,7 @@ function initializeTrace(bridge) {
     try {
       const data = await bridge('trace_matrix', {selection: session, event})
       if (request !== current) return
+      if (location.hash !== '#trace') return clear()
       if (data.event !== event) throw new Error('来源错误')
       snapshot = data
       const source = event == null ? '工作区 · 已发布文件' : '历史交付 · 事件 #' + event
@@ -91,7 +187,7 @@ function initializeTrace(bridge) {
       render()
       body.hidden = false
     } catch (error) {
-      if (request === current) status.textContent = typeof error === 'string' ? error : '追踪版本不可用，请重新核对。'
+      if (request === current && location.hash === '#trace') status.textContent = typeof error === 'string' ? error : '追踪版本不可用，请重新核对。'
     } finally {
       if (request === current) refresh.disabled = false
     }

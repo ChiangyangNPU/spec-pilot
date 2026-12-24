@@ -64,6 +64,12 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #flow-events pre { max-height: 48vh; overflow: auto; }
 #pipe-drafting { padding: 12px; background: var(--nav); border-radius: 10px; margin-block: 14px; }
 #pipe-drafting .tools { margin-top: 12px; }
+/* 变更对照保留原文和两侧声明关系，窄屏按阅读顺序纵向排列。 */
+#impact .tools { margin-block: 14px; }
+#impact-base { max-width: 100%; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+#impact-result > details { padding-block: 12px; border-top: 1px solid var(--line); }
+#impact-result .columns { grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)); }
+#impact-result pre { max-height: 34vh; overflow: auto; }
 #pipe-file { max-width: 100%; }
 #pipe-title + p, #pipe-repair, #pipe-tasks { margin: 12px 0; }
 #pipe-log { max-height: 330px; overflow: auto; }

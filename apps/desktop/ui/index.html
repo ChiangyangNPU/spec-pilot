@@ -552,6 +552,16 @@
       </div>
       <p id="trace-status" role="status">请先在项目首页选择目录。</p>
       <div id="trace-body" hidden>
+        <details class="panel" id="impact">
+          <summary>需求变更与影响范围</summary>
+          <div class="tools">
+            <label>基线验收事件号 <input id="impact-base" type="text" inputmode="numeric" placeholder="最近一次更早的交付"></label>
+            <button id="impact-load" type="button">比较当前矩阵</button>
+          </div>
+          <small>工作区只比较已发布的文件。历史模式可对比两次签收。运行中心的验收记录中可查事件号。</small>
+          <p id="impact-status" role="status"></p>
+          <div id="impact-result"></div>
+        </details>
         <div class="trace-summary">
           <div><span>源需求</span><b id="trace-total"></b></div>
           <div><span>关联有缺口</span><b id="trace-gaps"></b></div>

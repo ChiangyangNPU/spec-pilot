@@ -133,6 +133,24 @@ pub(crate) async fn trace_matrix(
     with_project(app, selection, move |root, store| store.trace(root, event)).await
 }
 
+/// 比较当前矩阵和同项目较早的交付。目录和归档读取只发生在原生选择限定的项目锁内。
+///
+/// # Errors
+/// 过期选择、不可信签收、版本变化或关联歧义时返回明确原因。
+#[tauri::command]
+pub(crate) async fn change_impact(
+    app: AppHandle,
+    selection: u32,
+    base: Option<i64>,
+    event: Option<i64>,
+    revision: String,
+) -> Result<specpilot_storage::trace::Impact, String> {
+    with_project(app, selection, move |root, store| {
+        store.impact(root, base, event, &revision)
+    })
+    .await
+}
+
 /// 处理项目流程模板，预演只读取固定材料，不运行程序。
 ///
 /// # Errors

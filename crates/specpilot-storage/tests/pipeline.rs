@@ -648,6 +648,71 @@ fn draft_interruptions_never_publish() {
     }
 }
 
+/// 两次真实交付之间只修改 FR-1 的验收表述，旧证据只供对照，历史比较不依赖当前工作树。
+#[test]
+fn compare_deliveries_and_live_requirements() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    verify(root, &mut store, false).unwrap();
+    approve(root, &mut store);
+    let first = store.head().unwrap().0;
+    let baseline = store.trace(root, Some(first)).unwrap();
+    assert!(store
+        .impact(root, None, Some(first), &baseline.revision)
+        .is_err());
+    let original = artifact(root, 1).unwrap();
+    let updated = original.replace("输出首个参数并换行", "逐字输出首个参数并换行");
+    specpilot_workspace::publish_requirement(root, &original, &updated).unwrap();
+    assert!(store.impact(root, None, None, &baseline.revision).is_err());
+    let current = store.trace(root, None).unwrap();
+    assert!(current.execution.is_none());
+    let live = store.impact(root, None, None, &current.revision).unwrap();
+    assert_eq!(live.base, first);
+    assert_eq!(live.files, ["docs/01-srs.md"]);
+    assert_eq!(live.changes.len(), 1);
+    let change = &live.changes[0];
+    assert_eq!(change.requirement, "FR-1");
+    assert!(change.after.as_ref().unwrap().contains("逐字"));
+    let previous = change.previous.as_ref().unwrap();
+    assert_eq!(previous.modules, ["M-1"]);
+    assert!(previous.tasks.iter().any(|id| id == "T1"));
+    assert!(previous.code[0].contains("src/main.rs"));
+    assert_eq!(previous.cases["TC-1"], None);
+    store
+        .workflow(
+            Some(Request {
+                command: "second".into(),
+                expected: first,
+                control: Control::Create(Strategy::Automatic),
+            }),
+            None,
+        )
+        .unwrap();
+    approve(root, &mut store);
+    approve(root, &mut store);
+    assert!(store.head().unwrap().1.unwrap().proof.is_none());
+    verify(root, &mut store, false).unwrap();
+    approve(root, &mut store);
+    let second = store.head().unwrap().0;
+    let target = store.trace(root, Some(second)).unwrap();
+    assert_ne!(baseline.execution, target.execution);
+    specpilot_workspace::publish_requirement(root, &updated, "工作区再次修改").unwrap();
+    let impact = store
+        .impact(root, None, Some(second), &target.revision)
+        .unwrap();
+    assert_eq!(impact.base, first);
+    assert!(impact.files.contains(&"docs/06-test-report.md".into()));
+    assert_eq!(impact.changes[0].after, live.changes[0].after);
+    assert!(store
+        .impact(root, Some(second), Some(first), &baseline.revision)
+        .is_err());
+    assert!(store
+        .impact(root, Some(first - 1), Some(second), &target.revision)
+        .is_err());
+    assert_eq!(store.head().unwrap().0, second);
+}
+
 /// 两种非自动策略在编码后等待，进入测试仍必须跑冻结用例才能签收。
 #[test]
 fn manual_boundaries() {

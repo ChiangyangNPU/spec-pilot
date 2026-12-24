@@ -68,6 +68,7 @@ fn main() {
             project::checkpoint,
             project::delivery,
             pipeline::trace_matrix,
+            pipeline::change_impact,
             pipeline::recipe,
             pipeline::node_registry,
             pipeline::compile_instance,

@@ -9,7 +9,7 @@ mod documents;
 mod source;
 pub use documents::{artifact, documents, publish, publish_requirement, requirement, restore};
 pub use source::Source;
-pub use specpilot_contracts::{CaseResult, Documents, Evidence, TraceRow, FILES};
+pub use specpilot_contracts::{CaseResult, Change, Documents, Evidence, TraceRow, FILES};
 
 use serde::Serialize;
 use std::{fs, io, path::Path};

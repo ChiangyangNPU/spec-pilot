@@ -107,6 +107,11 @@ function installDesktop(config = {}) {
         args.onStarted.onmessage(0)
         if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
         return new Promise(resolve => { window.codexDone = resolve })
+      case 'change_impact':
+        window.impactRequest = args
+        if (window.deferImpact) return new Promise(resolve => {window.answerImpact=resolve})
+        if (args.base === 99) throw '基线不是可核验的交付事件。'
+        return {event:args.event,base:args.base ?? 4,revision:args.revision,...config.impact}
       case 'trace_matrix':
         window.traceRequest = args
         if (window.traceFailure) throw '无法核验交付副本。'
@@ -1197,6 +1202,40 @@ test('review pages preserve drafts and reject stale input', async function diff(
   assert.equal(await page.evaluate(() => publicationText('a\r\n', 'a\nb\n')), 'a\r\nb\r\n')
 })
 
+/** 需求变更只取当前矩阵版本，删除仍显示旧引用，换页、错误和迟到结果不泄露历史。 */
+test('impact compares only the selected trace revision and clears stale content', async function impactView(t) {
+  const row = {modules:['M-1'],interfaces:['IF-1'],tasks:['T1'],code:['T1 · src/main.rs:1'],cases:{'TC-1':null},gaps:[]}
+  const trace = {run:1,revision:'current01',issues:[],rows:[]}
+  const impact = {files:['docs/01-srs.md'],context:true,changes:[
+    {requirement:'FR-1',before:'<b>旧</b>',previous:row,current:null,after:null},
+    {requirement:'FR-2',before:null,previous:null,current:row,after:'新需求'}
+  ]}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),trace,impact})
+  await page.setViewportSize({width:640,height:640})
+  await page.click('#home-open')
+  await page.click('a[href="#trace"]')
+  await page.click('#impact summary')
+  await page.click('#impact-load')
+  await page.waitForSelector('#impact-result details')
+  assert.deepEqual(await page.evaluate(() => window.impactRequest),{event:null,base:null,revision:'current01',selection:0})
+  assert.match(await page.textContent('#impact-result'),/FR-1 · 移除[\s\S]*src\/main.rs:1[\s\S]*FR-2 · 新增/)
+  assert.equal(await page.locator('#impact-result b').count(),0)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.fill('#impact-base','99')
+  await page.click('#impact-load')
+  await page.waitForFunction(() => document.querySelector('#impact-status').textContent.includes('可核验'))
+  assert.equal(await page.textContent('#impact-result'),'')
+  await page.fill('#impact-base','2')
+  await page.evaluate(() => {window.deferImpact=true})
+  await page.click('#impact-load')
+  await page.waitForFunction(() => !!window.answerImpact)
+  await page.click('a[href="#home"]')
+  await page.waitForSelector('#home:not([hidden])')
+  await page.evaluate(value => window.answerImpact({...value,base:2,event:null,revision:'current01'}),impact)
+  assert.equal(await page.textContent('#impact-result'),'')
+  assert.equal(await page.inputValue('#impact-base'),'')
+})
+
 /** 按具体任务反查需求，共享用例只计一次。切换历史失败时禁止沿用旧矩阵。 */
 test('traceability distinguishes live and archived evidence', async function traceView(t) {
   const shared = {requirement: 'FR-1', title: '<b>回显</b>', line: 2, criteria: ['AC-1'], modules: ['M-1'],
@@ -1204,7 +1243,7 @@ test('traceability distinguishes live and archived evidence', async function tra
   const trace = {run: 1, revision: 'current01', execution: 'run-1-attempt-3', issues: ['需要重试'],
     rows: [shared, {...shared, requirement: 'NFR-2', title: '耗时', tasks: ['T2'], code: [], gaps: ['未关联'],
       cases: {'TC-1': true, 'TC-2': false, 'TC-3': null}}]}
-  const page = await open(t, installDesktop, {home: true, project: sampleProject(), trace})
+  const page = await open(t, installDesktop, {home: true, project: sampleProject(), trace, impact: {changes: [], files: []}})
   await page.setViewportSize({width: 640, height: 540})
   /** 建立可打开矩阵的归档事件，无磁盘与模型副作用。 */
   await page.evaluate(function deliveryEvent() {
@@ -1231,6 +1270,11 @@ test('traceability distinguishes live and archived evidence', async function tra
   await page.waitForSelector('#trace-body')
   assert.match(await page.textContent('#trace-status'), /历史交付 · 事件 #8/)
   assert.deepEqual(await page.evaluate(() => window.traceRequest), {event: 8, selection: 0})
+  await page.click('#impact summary')
+  await page.fill('#impact-base','2')
+  await page.click('#impact-load')
+  await page.waitForFunction(() => document.querySelector('#impact-status').textContent.includes('验收 #2 → 验收 #8'))
+  assert.deepEqual(await page.evaluate(() => window.impactRequest), {event:8,base:2,revision:'current01',selection:0})
   await page.evaluate(() => { window.traceFailure = true })
   await page.click('#trace-refresh')
   await page.waitForSelector('#trace-body', {state: 'hidden'})
