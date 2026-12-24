@@ -23,6 +23,7 @@
   <script src="board.js" defer></script>
   <script src="recipe.js" defer></script>
   <script src="node-logs.js" defer></script>
+  <script src="audit.js" defer></script>
   <script src="replay.js" defer></script>
   <script src="center.js" defer></script>
   <script src="editor.js" defer></script>
@@ -383,6 +384,11 @@
       <p id="review-status" role="status">请先打开项目并创建运行。</p>
       <div id="review-body" hidden>
         <div class="panel"><h2 id="review-title"></h2><p id="review-version"></p>
+          <details id="review-evidence">
+            <summary id="review-count"></summary>
+            <p id="review-identity"></p>
+            <pre id="review-files"></pre>
+          </details>
           <pre id="review-material"></pre>
           <p id="review-issues"></p>
         </div>

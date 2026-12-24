@@ -95,6 +95,7 @@ function initializeCenter(bridge, openTrace) {
       const [headline,...records] = entry.detail.split('\n')
       title.textContent = '#' + entry.seq + ' · 运行 ' + entry.flow.run + ' · ' + headline
       body.textContent = describe(entry.flow) + ' · ' + new Date(entry.at).toLocaleString('zh-CN')
+      body.append('\n' + describeAudit(entry.audit))
       detail.append(title, body, replay.button(session.group, entry.seq, "从此事件回放"))
       if (records.length) body.append('\n'+records.join('\n'))
       if (entry.flow.status === 'Delivered') {

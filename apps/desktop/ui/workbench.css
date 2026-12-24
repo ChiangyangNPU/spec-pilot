@@ -52,6 +52,9 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #srs-preview p { white-space: pre-wrap; font-size: var(--sample); }
 #srs-preview table { border-collapse: collapse; width: 100%; }
 #srs-preview td { border: 1px solid var(--line); padding: 5px; }
+#review-evidence { padding: 12px 0; border-block: 1px solid var(--line); }
+#review-identity { color: var(--muted); white-space: pre-wrap; }
+#review-files { max-height: 28vh; overflow: auto; }
 #review-material { max-height: 40vh; overflow: auto; }
 #review-issues { white-space: pre-wrap; color: var(--remove); }
 #review-note { min-height: 76px; }

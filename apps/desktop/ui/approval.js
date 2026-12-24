@@ -8,6 +8,10 @@ function initializeApproval(bridge) {
   const status = document.querySelector('#review-status')
   const title = document.querySelector('#review-title')
   const revision = document.querySelector('#review-version')
+  const evidence = document.querySelector('#review-evidence')
+  const identity = document.querySelector('#review-identity')
+  const count = document.querySelector('#review-count')
+  const files = document.querySelector('#review-files')
   const material = document.querySelector('#review-material')
   const issues = document.querySelector('#review-issues')
   const note = document.querySelector('#review-note')
@@ -17,15 +21,27 @@ function initializeApproval(bridge) {
   const names = {Requirements: '需求确认', Design: '设计、任务与用例冻结', Implementation: '编码审查', Test: '交付验收'}
   let view
 
+  /** 隐藏或换项目时移除整个审阅快照，避免旧正文和身份残留在 DOM 中。 */
+  function clear() {
+    title.textContent = note.value = revision.textContent = material.textContent = issues.textContent = ''
+    identity.textContent = count.textContent = files.textContent = ''
+    evidence.open = false
+    panel.hidden = true
+  }
+
   /** 显示宿主核对结论。退回允许在缺少文件时提出。 */
   function show(point) {
     panel.hidden = !point
     if (!point) {
+      clear()
       status.textContent = '没有可处理的检查点，请在运行中心创建或恢复运行。'
       return
     }
     title.textContent = '运行 #' + point.run + ' · ' + names[point.stage]
     revision.textContent = '输入修订 · ' + point.revision
+    count.textContent = '审阅范围 · ' + point.files.length + ' 份文件 · 冻结模板 v' + point.scope.template
+    identity.textContent = '项目 ' + point.scope.project + '\n本机用户 ' + point.operator
+    files.textContent = describeArtifacts(point.files)
     material.textContent = point.material
     issues.textContent = point.issues.slice(0, 40).join('\n')
     status.textContent = point.issues.length ? '有 ' + point.issues.length + ' 项待处理，最多显示前 40 项。' : '请逐项核对正式版与环境。审批意见将保存在本机。'
@@ -46,8 +62,14 @@ function initializeApproval(bridge) {
       note.focus()
       return
     }
-    if (voting && !await confirmAction('确认执行「' + target.textContent + '」并记入当前运行？')) return
-    const vote = voting ? {command: crypto.randomUUID(), expected: current.point.version, revision: current.point.revision, accept: target === accept, note: note.value.trim()} : null
+    const seen = current.point
+    const opinion = note.value.trim()
+    if (voting) {
+      if (!seen || !await confirmAction('确认执行「' + target.textContent + '」并记入当前运行？')) return
+      // 原生确认期间可能发生切换或刷新。禁止把旧确认转交给新材料。
+      if (current !== view || current.busy || current.point !== seen || target.disabled || opinion !== note.value.trim()) return
+    }
+    const vote = voting ? {command: crypto.randomUUID(), scope: seen.scope, expected: seen.version, revision: seen.revision, accept: target === accept, note: opinion} : null
     current.busy = refresh.disabled = panel.inert = true
     status.textContent = '核对输入版本中…'
     try {
@@ -79,8 +101,8 @@ function initializeApproval(bridge) {
   /** 更换项目清除已读正文和未提交的意见。 */
   return function select(selection) {
     view = selection == null ? null : {selection}
-    title.textContent = note.value = revision.textContent = material.textContent = issues.textContent = ''
-    panel.hidden = true
+    clear()
+    panel.inert = false
     refresh.disabled = !view
     status.textContent = '请先打开项目并创建运行。'
     enter()

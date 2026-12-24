@@ -360,6 +360,8 @@ impl ProjectStore {
                         &key,
                         flow,
                         &format!("应用项目知识快照 v{version}"),
+                        self.audit
+                            .local(flow, specpilot_core::audit::Action::Knowledge),
                     )
                     .map_err(|_| "无法更新知识快照。")?;
                     expected += 1;
@@ -543,7 +545,7 @@ mod tests {
         let store = ProjectStore::open(dir.path(), dir.path()).unwrap();
         store
             .db
-            .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; PRAGMA user_version=6;")
+            .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; PRAGMA user_version=6;")
             .unwrap();
         drop(store);
         let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();

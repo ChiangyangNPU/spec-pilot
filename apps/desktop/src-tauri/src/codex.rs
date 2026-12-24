@@ -97,7 +97,7 @@ pub(crate) async fn agent_turn(
             return Err("已放弃发送。".into());
         }
         let mut report = None;
-        store.operation(ticket, &label, |flow| {
+        store.agent_operation(ticket, &label, &assignment, |flow| {
             assignment.validate(flow)?;
             let mut body = String::new();
             on_started.send(run.id).map_err(|_| "窗口已关闭。")?;

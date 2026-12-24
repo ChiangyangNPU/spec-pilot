@@ -248,7 +248,8 @@ function installDesktop(config = {}) {
         return {base: 'old', generation: args.edit ? 1 : 0, text: args.edit?.publish ? args.edit.text : '', draft: args.edit?.publish ? null : args.edit?.text, versions: [1]}
       case 'checkpoint':
         window.vote = args.vote
-        return {version: 1, run: 1, stage: args.vote ? 'Design' : 'Requirements', revision: 'abc', material: '<b>内容</b>', action: '确认', issues: args.vote ? ['缺少设计'] : []}
+        return {scope:{project:'sample',run:1,template:3},operator:'local',files:[{name:'docs/01-srs.md',bytes:12,revision:'a'.repeat(64)}],
+          version: 1, run: 1, stage: args.vote ? 'Design' : 'Requirements', revision: 'abc', material: '<b>内容</b>', action: '确认', issues: args.vote ? ['缺少设计'] : []}
       case 'dashboard':
         window.dashRequest = args
         if (window.dashFail) throw '统计失败，请刷新。'
@@ -946,12 +947,66 @@ test('approval sends only an explicit decision on a visible revision', async fun
   await page.click('#decision button[value=accept]')
   await page.waitForSelector('#approve-stage:disabled')
   const vote = await page.evaluate(() => window.vote)
+  assert.deepEqual(vote.scope,{project:'sample',run:1,template:3})
+  assert.deepEqual(Object.keys(vote).sort(),['accept','command','expected','note','revision','scope'])
   assert.equal(vote.revision, 'abc')
   assert.equal(vote.note, '核对环境')
   assert.equal(vote.accept, true)
   assert.equal(vote.expected, 1)
   assert.match(await page.textContent('#review-issues'), /缺少/)
   assert.equal(await page.locator('#review-material b').count(), 0)
+})
+
+/** 明暗窄屏下核对文件范围。确认框关闭前刷新、项目切换均使此前决定失效。 */
+test('visible evidence follows the selected project and refresh invalidates a pending vote', async function evidence(t) {
+  const page = await open(t, installDesktop, {home:true, project:sampleProject()})
+  await page.setViewportSize({width:680,height:760})
+  await page.click('#home-open')
+  await page.click('a[href="#review"]')
+  await page.click('#review-count')
+  for (const colorScheme of ['light','dark']) {
+    await page.emulateMedia({colorScheme})
+    assert.match(await page.textContent('#review-files'),/docs\/01-srs\.md · 12 字节/)
+    assert.match(await page.textContent('#review-identity'),/本机用户 local/)
+    assert.equal(await page.locator('#review-evidence').evaluate(node => node.scrollWidth<=node.clientWidth),true)
+  }
+  await page.fill('#review-note','旧意见')
+  await page.click('#approve-stage')
+  await page.waitForSelector('#decision[open]')
+  await page.evaluate(() => document.querySelector('#review-refresh').click())
+  await page.click('#decision button[value=accept]')
+  assert.equal(await page.evaluate(() => window.vote),null)
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  assert.equal(await page.textContent('#review-evidence').then(text => text.trim()),'')
+  assert.equal(await page.inputValue('#review-note'),'')
+})
+
+/** 用阶段退回和评审两个历史帧验证原阶段、纯文本展示、旧记录标识和独立回放。 */
+test('audit distinguishes a decision from a model review during replay', async function auditHistory(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  /** 提供同一次运行的不同来源，故意让事件结果阶段与决定发生阶段不一致。 */
+  await page.evaluate(function history() {
+    const flow = {run:1,stage:'Requirements',status:'Active',strategy:'Automatic'}
+    const scope = {project:'sample',run:1,template:0}
+    const action = {kind:'Decision',accept:false,files:[{name:'<b>文件</b>',bytes:10,revision:'abc'}]}
+    const decision = {stage:'Design',scope,actor:{kind:'Local',id:'user'},action}
+    const review = {stage:'Design',scope,actor:{kind:'Agent',provider:'Claude',role:'Tester',reviewing:true},action:{kind:'Settlement'}}
+    const events = [decision,review,null].map((audit,index) => ({seq:3-index,flow,detail:'历史',at:1,audit}))
+    window.timeline = {version:3,current:flow,events}
+  })
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.locator('#flow-events summary').first().click()
+  assert.match(await page.textContent('#flow-events'),/设计阶段 · 退回 · 本机用户 user/)
+  assert.match(await page.textContent('#flow-events'),/旧版记录 · 操作者未知/)
+  assert.equal(await page.locator('#flow-events b').count(),0)
+  await page.locator('#flow-events details button').first().click()
+  await page.waitForSelector('#replay-detail')
+  assert.match(await page.textContent('#replay-detail'),/<b>文件<\/b>/)
+  await page.click('#replay-prev')
+  assert.match(await page.textContent('#replay-detail'),/Claude · 测试 · 独立评审/)
+  assert.doesNotMatch(await page.textContent('#replay-detail'),/本机用户 user/)
 })
 
 /** 文本在任务完成前可见。取消编号零、项目锁和迟到输出需独立保护。 */

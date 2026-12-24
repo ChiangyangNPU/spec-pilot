@@ -88,6 +88,8 @@ pub struct Snapshot {
 pub struct ProjectStore {
     /// 仅当前持锁的后台线程访问。
     pub(crate) db: Connection,
+    /// 同次打开持有的随机项目标识和本机操作者。
+    pub(crate) audit: crate::audit::Identity,
     /// 目录摘要，与尝试绑定。
     identity: String,
     /// 防止第二个实例在运行期间执行恢复。
@@ -150,7 +152,7 @@ impl ProjectStore {
                 tx.pragma_update(None, "application_id", APP)?;
                 tx.pragma_update(None, "user_version", 1)?;
             }
-            (APP, 1..=14) => {
+            (APP, 1..=15) => {
                 // 独占锁仍在，读事务已固定旧版视图。备份失败时不开始结构变更。
                 let backup = tempfile::Builder::new()
                     .prefix(&format!("before-v{}-", version + 1))
@@ -163,7 +165,7 @@ impl ProjectStore {
                 )?;
                 let _ = backup.keep();
             }
-            (APP, 15) => {}
+            (APP, 16) => {}
             _ => return Err(StoreError::Unsupported),
         }
         // v1 只有节点历史。修复表和版本必须同时写入或同时回滚。
@@ -238,6 +240,11 @@ impl ProjectStore {
                 revision INTEGER NOT NULL CHECK(revision>0),body TEXT NOT NULL,checksum TEXT NOT NULL) STRICT;")?;
             tx.pragma_update(None, "user_version", 15)?;
         }
+        if version < 16 {
+            tx.execute_batch(include_str!("audit.sql"))?;
+            tx.pragma_update(None, "user_version", 16)?;
+        }
+        let audit = crate::audit::Identity::read(&tx)?;
         let pending: Option<i64> = tx
             .query_row("SELECT id FROM attempts WHERE state='running'", [], |r| {
                 r.get(0)
@@ -251,6 +258,7 @@ impl ProjectStore {
         let mut store = Self {
             db,
             identity,
+            audit,
             _lock: lock,
         };
         store.recover_set(root)?;

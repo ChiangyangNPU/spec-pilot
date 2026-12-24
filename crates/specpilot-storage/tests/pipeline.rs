@@ -49,6 +49,7 @@ fn approve(root: &Path, store: &mut ProjectStore) {
         .checkpoint(
             root,
             Some(Vote {
+                scope: point.scope.clone(),
                 accept: true,
                 command: format!("vote-{}", point.version),
                 expected: point.version,
@@ -250,6 +251,7 @@ fn fail_repair_accept() {
         .checkpoint(
             root,
             Some(Vote {
+                scope: point.scope.clone(),
                 accept: true,
                 command: "late".into(),
                 expected: point.version,
@@ -259,6 +261,32 @@ fn fail_repair_accept() {
         )
         .is_err());
     publish(root, 8, &wrong, &source).unwrap();
+    // 模拟正文归档写入失败。审批审计与交付状态必须一起回滚，允许以同一命令重试。
+    let folder = std::fs::read_dir(root.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let db = rusqlite::Connection::open(folder.join("runs.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_archive BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT,'reject'); END;").unwrap();
+    let point = store.checkpoint(root, None).unwrap().unwrap();
+    assert!(store
+        .checkpoint(
+            root,
+            Some(Vote {
+                scope: point.scope,
+                accept: true,
+                command: format!("vote-{}", point.version),
+                expected: point.version,
+                revision: point.revision,
+                note: "测试用户核对当前输入和输出".into()
+            })
+        )
+        .is_err());
+    assert_eq!(store.head().unwrap().0, point.version);
+    assert!(store.delivery(point.version + 1).is_err());
+    db.execute_batch("DROP TRIGGER reject_archive").unwrap();
     approve(root, &mut store);
     assert_eq!(store.head().unwrap().1.unwrap().status, Life::Delivered);
     // 同一次运行的失败观测和修复证明会重复出现在快照里，验收后仍只显示两个样本。
@@ -290,6 +318,12 @@ fn fail_repair_accept() {
     assert!(history.contains(&source));
     assert!(!history.contains(&wrong));
     assert!(store.delivery(event - 1).is_err());
+    db.execute(
+        "UPDATE workflow SET audit=json_set(audit,'$.action.files[0].bytes',99999) WHERE seq=?",
+        [event],
+    )
+    .unwrap();
+    assert!(store.delivery(event).is_err());
 }
 
 /// 两种非自动策略在编码后等待，进入测试仍必须跑冻结用例才能签收。
@@ -423,8 +457,21 @@ fn batch_delivery() {
         store.publish_set(root, ticket(), files(8)).unwrap()
     }
     assert_eq!(store.head().unwrap().0, p.version + 1);
+    let timeline = store.workflow(None, None).unwrap();
+    assert!(matches!(&timeline.events[0].audit.as_ref().unwrap().action,
+        specpilot_core::audit::Action::Publication{files} if files.len()==2 && files[0].name=="README.md" && files[1].name=="src/main.rs"));
     verify(root, &mut store, false).unwrap();
+    let point = store.checkpoint(root, None).unwrap().unwrap();
     approve(root, &mut store);
+    let timeline = store.workflow(None, None).unwrap();
+    let audit = timeline.events[0].audit.as_ref().unwrap();
+    assert_eq!(audit.stage, Stage::Test);
+    assert!(
+        matches!(&audit.action,specpilot_core::audit::Action::Decision{files,accept:true,..} if files==&point.files && files.len()==9)
+    );
+    let settled = timeline.events[1].audit.as_ref().unwrap();
+    assert_eq!(settled.stage, Stage::Implementation);
+    assert_eq!(settled.actor, specpilot_core::audit::Actor::Runtime);
     let delivery = store.delivery(store.head().unwrap().0).unwrap();
     for i in [7, 8] {
         assert!(delivery.contains(&format!("{}\n", p.files[i])))
@@ -991,7 +1038,7 @@ fn recover_after_host_exit() {
         .path();
     rusqlite::Connection::open(project.join("runs.sqlite3"))
         .unwrap()
-        .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=9;")
+        .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=9;")
         .unwrap();
     let mut store = prepare(root, Strategy::Automatic);
     assert!(std::fs::read_dir(&project)

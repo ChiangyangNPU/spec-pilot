@@ -30,7 +30,7 @@ pub struct Assignment {
 
 impl Assignment {
     /// 仅有作者候选时启动独立评审会话。
-    fn reviewing(&self) -> bool {
+    pub(crate) fn reviewing(&self) -> bool {
         self.candidate.is_some() && self.feedback.is_none()
     }
 

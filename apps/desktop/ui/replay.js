@@ -39,13 +39,14 @@ function initializeReplay(bridge, describe) {
   }
 
   /** 只用该帧的记录构造证据，未生成的证明与失败的命令分别显示。 */
-  function display({at, detail, flow, seq}) {
+  function display({at, detail, flow, seq, audit}) {
     const codes = Object.entries(flow.proof?.commands ?? {}).map(([name, code]) => name + ' = ' + code)
     field('status').textContent = '#' + seq + ' · ' + new Date(at).toLocaleString('zh-CN') + ' · ' + describe(flow)
     field('detail').textContent = [
       detail, '需求确认 · ' + (flow.confirmed || '未确认'), '设计冻结 · ' + (flow.frozen || '未冻结'),
       '知识版本 ' + (flow.knowledge ?? 0) + ' · 修复事件 ' + (flow.repairs?.length ?? 0),
-      '命令退出码 · ' + (codes.join(' / ') || '无证明'), flow.pending && '当时正在执行 · ' + flow.pending
+      '命令退出码 · ' + (codes.join(' / ') || '无证明'), flow.pending && '当时正在执行 · ' + flow.pending,
+      describeAudit(audit)
     ].filter(Boolean).join('\n')
     // 运行期间图不可变，保留图内滚动位置。
     field('graph').hidden = !flow.recipe?.steps?.length

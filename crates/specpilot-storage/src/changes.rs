@@ -129,8 +129,26 @@ impl ProjectStore {
                 .map(|entry| format!("发布 {} · {}", entry.name, entry.target))
                 .collect::<Vec<_>>()
                 .join("\n");
-            self.record(&ticket.command, ticket.expected, &key, &flow, &detail)
-                .map_err(|_| "无法记录发布。".into())
+            let files = undo
+                .iter()
+                .map(|item| specpilot_core::audit::Artifact {
+                    name: item.name.clone(),
+                    revision: item.target.clone(),
+                    bytes: verified.files[item.index].len(),
+                })
+                .collect();
+            let event = self
+                .audit
+                .local(&flow, specpilot_core::audit::Action::Publication { files });
+            self.record(
+                &ticket.command,
+                ticket.expected,
+                &key,
+                &flow,
+                &detail,
+                event,
+            )
+            .map_err(|_| "无法记录发布。".into())
         };
         if let Err(reason) = write() {
             return if self.recover_set(root).is_ok() {
@@ -204,7 +222,21 @@ mod tests {
             specpilot_core::flow::Flow::transition(None, 1, Control::Create(Strategy::Automatic))
                 .unwrap();
         flow.stage = Stage::Design;
-        store.record("start", 0, "init", &flow, "设计").unwrap();
+        store
+            .record(
+                "start",
+                0,
+                "init",
+                &flow,
+                "设计",
+                store.audit.local(
+                    &flow,
+                    specpilot_core::audit::Action::Control {
+                        control: Control::Create(flow.strategy),
+                    },
+                ),
+            )
+            .unwrap();
         store
     }
 

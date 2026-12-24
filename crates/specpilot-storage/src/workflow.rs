@@ -3,7 +3,10 @@ use crate::{project::ProjectStore, StoreError};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use specpilot_core::flow::{Control, Flow};
+use specpilot_core::{
+    audit::{Action, Audit},
+    flow::{Control, Flow},
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 写入请求只携带用户意图，状态由 Rust 生成。
@@ -29,6 +32,8 @@ pub struct Entry {
     pub flow: Flow,
     /// 供界面展示的宿主摘要。
     pub detail: String,
+    /// 旧版事件无法核实来源，明确返回空值。
+    pub audit: Option<Audit>,
 }
 
 /// 首屏和更早的事件使用相同结构。
@@ -40,14 +45,6 @@ pub struct Timeline {
     pub current: Option<Flow>,
     /// 按序号倒序的历史窗口。
     pub events: Vec<Entry>,
-}
-
-/// 拒绝损坏的状态，不能以默认值代替用户决定。
-///
-/// # Errors
-/// 数据格式不匹配时拒绝继续。
-fn decode(value: String) -> Result<Flow, StoreError> {
-    serde_json::from_str(&value).map_err(|_| StoreError::Unsupported)
 }
 
 impl ProjectStore {
@@ -66,11 +63,17 @@ impl ProjectStore {
         }
         let value = self
             .db
-            .query_row("SELECT state FROM workflow WHERE seq=?", [version], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT state,audit FROM workflow WHERE seq=?",
+                [version],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?;
-        Ok((version, value.map(decode).transpose()?))
+        let flow = match value {
+            Some((state, raw)) => Some(self.audit.decode(version, state, raw)?.0),
+            None => None,
+        };
+        Ok((version, flow))
     }
 
     /// 检查命令号、输入指纹和前置版本。相同请求重发返回空，避免重复副作用。
@@ -119,30 +122,16 @@ impl ProjectStore {
     ///
     /// # Errors
     /// 旧版本、重复事件、时钟错误或写盘失败不产生部分结果。
-    pub fn record(
+    pub(crate) fn record(
         &mut self,
         command: &str,
         expected: i64,
         fingerprint: &str,
         flow: &Flow,
         detail: &str,
+        event: crate::audit::Event,
     ) -> Result<(), StoreError> {
-        self.record_with_archive(command, expected, fingerprint, flow, detail, None)
-    }
-
-    /// 验收时将交付正文与决定原子提交。普通事件不创建副本。
-    ///
-    /// # Errors
-    /// 任何一张表写入失败都回滚，不能单独留下交付状态。
-    pub(crate) fn record_with_archive(
-        &mut self,
-        command: &str,
-        expected: i64,
-        fingerprint: &str,
-        flow: &Flow,
-        detail: &str,
-        archive: Option<String>,
-    ) -> Result<(), StoreError> {
+        let (audit, archive) = self.audit.encode(expected + 1, flow, event)?;
         let tx = self.db.transaction()?;
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -151,8 +140,8 @@ impl ProjectStore {
         let state = serde_json::to_string(flow).map_err(|_| StoreError::Unsupported)?;
         // 由 SQL 在写入点再次比较最新序号，避免错误调用者基于历史快照提交。
         let inserted = tx.execute(
-            "INSERT INTO workflow(seq,command,fingerprint,at_ms,state,detail)
-             SELECT ?,?,?,?,?,? WHERE (SELECT coalesce(max(seq),0) FROM workflow)=?",
+            "INSERT INTO workflow(seq,command,fingerprint,at_ms,state,detail,audit)
+             SELECT ?,?,?,?,?,?,? WHERE (SELECT coalesce(max(seq),0) FROM workflow)=?",
             params![
                 expected + 1,
                 command,
@@ -160,6 +149,7 @@ impl ProjectStore {
                 at,
                 state,
                 detail,
+                audit,
                 expected
             ],
         )?;
@@ -212,20 +202,35 @@ impl ProjectStore {
                     Control::Resume => "恢复",
                     Control::Stop => "停止",
                 };
-                self.record(&req.command, req.expected, &key, &next, label)?;
+                self.record(
+                    &req.command,
+                    req.expected,
+                    &key,
+                    &next,
+                    label,
+                    self.audit.local(
+                        &next,
+                        Action::Control {
+                            control: req.control,
+                        },
+                    ),
+                )?;
             }
         }
         let (version, current) = self.head()?;
         let mut stmt = self.db.prepare(
-            "SELECT seq,at_ms,state,detail FROM workflow WHERE seq<? ORDER BY seq DESC LIMIT 30",
+            "SELECT seq,at_ms,state,detail,audit FROM workflow WHERE seq<? ORDER BY seq DESC LIMIT 30",
         )?;
         let mut rows = stmt.query([before.unwrap_or(i64::MAX)])?;
         let mut events = Vec::new();
         while let Some(row) = rows.next()? {
+            let seq = row.get(0)?;
+            let (flow, audit) = self.audit.decode(seq, row.get(2)?, row.get(4)?)?;
             events.push(Entry {
-                seq: row.get(0)?,
+                seq,
+                audit,
                 at: row.get(1)?,
-                flow: decode(row.get(2)?)?,
+                flow,
                 detail: row.get(3)?,
             });
         }
@@ -249,6 +254,57 @@ mod tests {
             control,
         })
     }
+    /// 保留 v15 的文字记录。迁移后不允许删除新事件的来源或借用其他事件的身份。
+    #[test]
+    fn upgrade_audit_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || ProjectStore::open(dir.path(), dir.path());
+        let mut store = open().unwrap();
+        store
+            .workflow(
+                action("first", 0, Control::Create(Strategy::StageReview)),
+                None,
+            )
+            .unwrap();
+        store.db.execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; PRAGMA user_version=15;").unwrap();
+        drop(store);
+        let mut store = open().unwrap();
+        let history = store
+            .workflow(action("pause", 1, Control::Pause), None)
+            .unwrap();
+        assert_eq!(history.events[1].detail, "创建运行");
+        assert!(history.events[1].audit.is_none());
+        assert!(history.events[0].audit.is_some());
+        let dir = std::path::PathBuf::from(store.db.path().unwrap());
+        let backup = std::fs::read_dir(dir.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|f| f.file_name().to_string_lossy().starts_with("before-v16-"))
+            .unwrap();
+        let old = rusqlite::Connection::open(backup.path().join("runs.sqlite3")).unwrap();
+        assert_eq!(
+            old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            15
+        );
+        store
+            .workflow(action("resume", 2, Control::Resume), None)
+            .unwrap();
+        store
+            .db
+            .execute_batch(
+                "UPDATE workflow SET audit=(SELECT audit FROM workflow WHERE seq=3) WHERE seq=2;",
+            )
+            .unwrap();
+        assert!(store.workflow(None, None).is_err());
+        store
+            .db
+            .execute_batch("UPDATE workflow SET audit=NULL WHERE seq=2;")
+            .unwrap();
+        drop(store);
+        assert!(open().is_err());
+    }
+
     /// 模拟旧版项目、刷新、关闭再开、过期按钮和历史翻页。
     #[test]
     fn restart_and_conflict() {
@@ -257,7 +313,7 @@ mod tests {
         let store = open();
         store
             .db
-            .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
+            .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; DROP TABLE sessions; DROP TABLE recipes; DROP TABLE knowledge; DROP TABLE publication; DROP TABLE deliveries; DROP TABLE draft; DROP TABLE revisions; DROP TABLE workflow; PRAGMA user_version=2;")
             .unwrap();
         drop(store);
         let mut store = open();

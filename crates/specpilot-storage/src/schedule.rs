@@ -70,7 +70,7 @@ impl ProjectStore {
                 authorize(&label, &prompt)?;
                 running(cancel)?;
                 let mut reply = None;
-                self.operation(token, &label, |current| {
+                self.agent_operation(token, &label, &job, |current| {
                     running(cancel)?;
                     job.validate(current)?;
                     let text = execute(step, prompt)?;
@@ -174,6 +174,20 @@ mod tests {
                 .unwrap();
             assert_eq!(calls, [3, 0, 1, 2, 1][stop]);
             assert_eq!(result.completed, calls);
+            let history = store.workflow(None, None).unwrap();
+            for (index, entry) in history.events.iter().rev().skip(2).step_by(2).enumerate() {
+                let audit = entry.audit.as_ref().unwrap();
+                assert_eq!(
+                    audit.actor,
+                    specpilot_core::audit::Actor::Agent {
+                        provider: job().provider,
+                        role: Role::Developer,
+                        reviewing: index == 1
+                    }
+                );
+                assert_eq!(audit.action, specpilot_core::audit::Action::Settlement);
+                assert!(!serde_json::to_string(audit).unwrap().contains("原稿"));
+            }
             assert_eq!(result.stopped.is_some(), stop != 0);
             assert_eq!(result.feedback.is_some(), calls == 2);
             assert_eq!(store.head().unwrap().0, 1 + calls as i64 * 2);

@@ -169,7 +169,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = ProjectStore::open(dir.path(), dir.path()).unwrap();
         db.db
-            .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; PRAGMA user_version=12;")
+            .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; PRAGMA user_version=12;")
             .unwrap();
         drop(db);
         let mut db = ProjectStore::open(dir.path(), dir.path()).unwrap();

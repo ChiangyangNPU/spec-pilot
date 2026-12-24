@@ -267,7 +267,7 @@ mod tests {
             .current
             .unwrap();
         db.db
-            .execute_batch("DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=10;")
+            .execute_batch("DROP TABLE project_identity; ALTER TABLE workflow DROP COLUMN audit; DROP TABLE blueprints; DROP TABLE layouts; DROP TABLE profiles; DROP TABLE node_logs; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=10;")
             .unwrap();
         drop(db);
         let mut db = open();
@@ -291,6 +291,8 @@ mod tests {
                 "internal",
                 &flow,
                 "开始",
+                db.audit
+                    .local(&flow, specpilot_core::audit::Action::Dispatch),
             )
             .unwrap();
             let mut journal = Journal::begin(&db, 1, attempt, &route).unwrap();
@@ -300,8 +302,20 @@ mod tests {
             journal.finish("Execute", NodeState::Succeeded).unwrap();
             assert!(journal.finish("Execute", NodeState::Failed).is_err());
             flow.pending.clear();
-            db.record(&format!("end-{index}"), attempt, "internal", &flow, "完成")
-                .unwrap();
+            db.record(
+                &format!("end-{index}"),
+                attempt,
+                "internal",
+                &flow,
+                "完成",
+                crate::audit::Event {
+                    actor: specpilot_core::audit::Actor::Runtime,
+                    stage: flow.stage,
+                    action: specpilot_core::audit::Action::Settlement,
+                    archive: None,
+                },
+            )
+            .unwrap();
         }
         drop(db);
         let db = open();

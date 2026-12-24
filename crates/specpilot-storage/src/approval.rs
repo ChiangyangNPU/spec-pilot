@@ -3,6 +3,7 @@ use crate::pipeline::candidate;
 use crate::{manuscript::digest, project::ProjectStore, StoreError};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
+    audit::{Action, Artifact, RunRef},
     flow::{Flow, Life},
     stage_exit, Decision, Stage,
 };
@@ -13,6 +14,8 @@ use std::path::Path;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Vote {
+    /// 检查点返回的项目、运行与冻结模板，不能跨项目复用。
+    pub scope: RunRef,
     /// 幂等键。
     pub command: String,
     /// 看到的研发事件版本。
@@ -28,6 +31,12 @@ pub struct Vote {
 /// 面向当前运行的阶段审阅快照。
 #[derive(Serialize)]
 pub struct Checkpoint {
+    /// 窗口提交决定时必须原样回传的运行引用。
+    pub scope: RunRef,
+    /// 本次决定将记入的本机操作者，只用于显示。
+    pub operator: String,
+    /// 与正文同序的文件修订，供审批前逐项核对。
+    pub files: Vec<Artifact>,
     /// 当前运行号。
     pub run: i64,
     /// 审批比较版本。
@@ -102,7 +111,13 @@ pub fn verified(flow: &Flow, docs: &Documents, source: &Source) -> Evidence {
 }
 
 /// 只排除本次即将由人工产生的证据。缺少上游或真实执行记录始终阻止审批。
-fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &Source) -> Checkpoint {
+fn inspect(
+    identity: &crate::audit::Identity,
+    flow: &Flow,
+    version: i64,
+    docs: &Documents,
+    source: &Source,
+) -> Checkpoint {
     let input = candidate(docs, source);
     let e = verified(flow, docs, source);
     let report = docs.evaluate(&e);
@@ -142,15 +157,28 @@ fn inspect(flow: &Flow, version: i64, docs: &Documents, source: &Source) -> Chec
         Decision::Blocked => "请先处理阻塞项",
     };
     let mut material = String::new();
+    let mut artifacts = Vec::new();
+    // 用同一对路径和正文同时生成显示内容与修订，确保空文件也占有明确位置。
+    let mut append = |name: &str, body: &str| {
+        material.push_str(&format!("{name}\n{body}\n\n"));
+        artifacts.push(Artifact {
+            name: name.into(),
+            revision: digest(body),
+            bytes: body.len(),
+        });
+    };
     for index in files {
-        material.push_str(&format!("{}\n{}\n\n", FILES[index], docs.0[index]));
+        append(FILES[index], &docs.0[index]);
     }
     if matches!(flow.stage, Stage::Implementation | Stage::Test) {
         for (name, body) in source.entries() {
-            material.push_str(&format!("{name}\n{body}\n\n"));
+            append(name, body);
         }
     }
     Checkpoint {
+        scope: identity.scope(flow),
+        operator: identity.operator.clone(),
+        files: artifacts,
         run: flow.run,
         version,
         stage: flow.stage,
@@ -180,7 +208,7 @@ impl ProjectStore {
     /// 事件缺失、类型错误或历史副本变化时拒绝。
     pub fn delivery(&self, event: i64) -> Result<String, StoreError> {
         let (flow, docs, source) = self.archived(event)?;
-        Ok(inspect(&flow, event, &docs, &source).material)
+        Ok(inspect(&self.audit, &flow, event, &docs, &source).material)
     }
 
     /// 矩阵与归档查看共用同一份已核验的历史输入，拒绝回退到工作树。
@@ -188,19 +216,26 @@ impl ProjectStore {
     /// # Errors
     /// 非验收事件、材料损坏或证明不匹配时拒绝。
     pub(crate) fn archived(&self, event: i64) -> Result<(Flow, Documents, Source), StoreError> {
-        let (json, state): (String, String) = self.db.query_row(
-            "SELECT files,state FROM deliveries JOIN workflow ON seq=event WHERE event=?",
+        let (json, state, raw): (String, String, Option<String>) = self.db.query_row(
+            "SELECT files,state,audit FROM deliveries JOIN workflow ON seq=event WHERE event=?",
             [event],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let (texts, source): ([String; 8], Source) =
             serde_json::from_str(&json).map_err(|_| StoreError::Unsupported)?;
-        let flow: Flow = serde_json::from_str(&state).map_err(|_| StoreError::Unsupported)?;
+        let (flow, audit) = self.audit.decode(event, state, raw)?;
         let docs = Documents(texts);
         if flow.status != Life::Delivered
             || !docs.evaluate(&verified(&flow, &docs, &source)).passed(6)
         {
             return Err(StoreError::Unsupported);
+        }
+        if let Some(audit) = audit {
+            let expected = inspect(&self.audit, &flow, event, &docs, &source);
+            if !matches!(audit.action,Action::Decision{accept:true,revision,files} if files == expected.files && revision == expected.revision)
+            {
+                return Err(StoreError::Unsupported);
+            }
         }
         Ok((flow, docs, source))
     }
@@ -221,10 +256,11 @@ impl ProjectStore {
                 let flow = active.ok_or(StoreError::Busy)?;
                 let docs = documents(root);
                 let source = stage_source(root, &flow)?;
-                let point = inspect(&flow, version, &docs, &source);
+                let point = inspect(&self.audit, &flow, version, &docs, &source);
                 let note = v.note.trim();
                 if note.is_empty()
                     || note.len() > 2048
+                    || point.scope != v.scope
                     || point.revision != v.revision
                     || (v.accept && !point.issues.is_empty())
                 {
@@ -250,13 +286,22 @@ impl ProjectStore {
                 } else {
                     None
                 };
-                self.record_with_archive(
+                let mut event = self.audit.local(
+                    &flow,
+                    Action::Decision {
+                        accept: v.accept,
+                        revision: point.revision,
+                        files: point.files,
+                    },
+                );
+                event.archive = archive;
+                self.record(
                     &v.command,
                     version,
                     &key,
                     &next.ok_or(StoreError::Unsupported)?,
                     &detail,
-                    archive,
+                    event,
                 )?;
             }
             return self.checkpoint(root, None);
@@ -264,6 +309,7 @@ impl ProjectStore {
         active
             .map(|flow| {
                 Ok(inspect(
+                    &self.audit,
                     &flow,
                     version,
                     &documents(root),
@@ -299,8 +345,12 @@ mod tests {
         specpilot_workspace::publish_requirement(root, "", srs).unwrap();
         let point = store.checkpoint(root, None).unwrap().unwrap();
         assert!(point.issues.is_empty());
+        assert_eq!(point.files.len(), 1);
+        assert_eq!(point.files[0].bytes, srs.len());
+        assert_eq!(point.files[0].name, FILES[1]);
         let vote = |note: &str| {
             Some(Vote {
+                scope: point.scope.clone(),
                 expected: 1,
                 command: "yes".into(),
                 note: note.into(),
@@ -308,6 +358,30 @@ mod tests {
                 accept: true,
             })
         };
+        // 保持材料、事件号和策略完全相同，唯一差别是本地项目身份。
+        let other = tempfile::tempdir().unwrap();
+        let mut db = ProjectStore::open(root, other.path()).unwrap();
+        db.workflow(
+            Some(Request {
+                command: "start".into(),
+                expected: 0,
+                control: Control::Create(Strategy::Automatic),
+            }),
+            None,
+        )
+        .unwrap();
+        specpilot_workspace::publish_requirement(other.path(), "", srs).unwrap();
+        let second = db.checkpoint(other.path(), None).unwrap().unwrap();
+        assert_eq!(point.revision, second.revision);
+        assert_ne!(point.scope.project, second.scope.project);
+        assert!(db.checkpoint(other.path(), vote("已核对")).is_err());
+        assert_eq!(db.head().unwrap().0, 1);
+        let mut tampered = serde_json::to_value(vote("已核对")).unwrap();
+        tampered["actor"] = serde_json::json!("Runtime");
+        assert!(serde_json::from_value::<Vote>(tampered).is_err());
+        let mut wrong_template = vote("已核对").unwrap();
+        wrong_template.scope.template += 1;
+        assert!(store.checkpoint(root, Some(wrong_template)).is_err());
         assert!(store.checkpoint(root, vote(" ")).is_err());
         specpilot_workspace::publish_requirement(root, srs, "修改").unwrap();
         assert!(store.checkpoint(root, vote("已核对")).is_err());
@@ -322,6 +396,7 @@ mod tests {
         assert!(stale.issues.iter().any(|i| i.contains("确认与环境")));
         let vote = |accept| {
             Some(Vote {
+                scope: stale.scope.clone(),
                 command: "review".into(),
                 expected: 2,
                 revision: stale.revision.clone(),
@@ -335,5 +410,33 @@ mod tests {
             Stage::Requirements
         );
         assert!(store.head().unwrap().1.unwrap().confirmed.is_empty());
+        drop(store);
+        let mut store = ProjectStore::open(root, root).unwrap();
+        let history = store.workflow(None, None).unwrap();
+        assert_eq!(history.events.len(), 3);
+        let previous = history.events[1].audit.as_ref().unwrap();
+        let returned = history.events[0].audit.as_ref().unwrap();
+        assert_eq!(
+            returned.actor,
+            specpilot_core::audit::Actor::Local { id: point.operator }
+        );
+        assert_eq!(previous.actor, returned.actor);
+        assert_eq!(previous.stage, Stage::Requirements);
+        assert_eq!(returned.stage, Stage::Design);
+        assert!(
+            matches!(&previous.action,Action::Decision{accept:true,files,..} if files == &point.files)
+        );
+        assert!(
+            matches!(&returned.action,Action::Decision{accept:false,files,..} if files == &stale.files && files.len() == 5)
+        );
+        // 结构正确但冒充人工的 Agent 记录同样不可读取。
+        store
+            .db
+            .execute(
+                "UPDATE workflow SET audit=json_set(audit,'$.actor',json(?)) WHERE seq=3",
+                [r#"{"kind":"Agent","provider":"Claude","role":"Analyst","reviewing":true}"#],
+            )
+            .unwrap();
+        assert!(store.head().is_err());
     }
 }

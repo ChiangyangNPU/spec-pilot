@@ -380,6 +380,8 @@ impl ProjectStore {
             &key,
             &flow,
             "已记录人工新指引",
+            self.audit
+                .local(&flow, specpilot_core::audit::Action::Guidance),
         )
         .map_err(|_| "新指引保存失败。".into())
     }
