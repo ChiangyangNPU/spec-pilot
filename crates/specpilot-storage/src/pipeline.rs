@@ -292,7 +292,7 @@ impl ProjectStore {
         };
         let tasks = docs.coding_tasks();
         let revision = candidate(&docs, &source);
-        let route = crate::recipe::evaluate(&flow.recipe, &docs, &source)?;
+        let route = crate::recipe::evaluate(&flow.recipe, &flow.library, &docs, &source)?;
         let mut files = Vec::from(docs.0);
         let mut names = Vec::from(FILES.map(str::to_owned));
         let package = source.package()?;
@@ -429,8 +429,8 @@ pub fn execute(
     }
     let behavior = flow.stage == Stage::Test || flow.strategy == Strategy::Automatic;
     let plan = cases(&docs)?;
-    let route = crate::recipe::evaluate(&flow.recipe, &docs, &source)?;
-    let mut route_summary = format!("流程 v{} · 预演 {:?}", flow.recipe.version, route.outcomes);
+    let route = crate::recipe::evaluate(&flow.recipe, &flow.library, &docs, &source)?;
+    let mut route_summary = format!("流程 v{} · 预演 {}", flow.recipe.version, route.summary());
     log(&route_summary);
     if !route.allowed {
         return Err(format!("流程检查阻断执行，{route_summary}"));

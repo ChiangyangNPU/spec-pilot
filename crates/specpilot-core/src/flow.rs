@@ -39,6 +39,9 @@ pub struct Flow {
     /// 创建时冻结的执行前检查图，旧运行按基础模板处理。
     #[serde(default)]
     pub recipe: crate::recipe::Recipe,
+    /// 同次创建时解析的子流程闭包。旧运行没有子图。
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub library: crate::recipe::Library,
     /// 当前待处理阶段。
     pub stage: Stage,
     /// 暂停和结束状态。
@@ -87,6 +90,7 @@ impl Flow {
                 frozen: String::new(),
                 pending: String::new(),
                 recipe: Default::default(),
+                library: Default::default(),
                 knowledge: 0,
                 handoff: None,
                 observations: None,
@@ -139,6 +143,7 @@ impl Flow {
         let mut next = Self::transition(None, self.run, Control::Create(self.strategy))?;
         next.knowledge = self.knowledge;
         next.recipe = self.recipe.clone();
+        next.library = self.library.clone();
         Some(next)
     }
 }

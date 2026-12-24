@@ -143,3 +143,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-agent, #recipe-needs, #pipe-nodes:not(:empty) { margin: 14px 0; }
 #recipe-task { min-height: 82px; }
 #pipe-nodes pre { max-height: 230px; overflow: auto; }
+
+#recipe-child { margin: 12px 0; }
+#recipe-version { width: 92px; padding: 6px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#recipe-history { max-height: 230px; overflow: auto; }

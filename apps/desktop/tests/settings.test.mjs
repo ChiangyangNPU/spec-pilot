@@ -101,7 +101,12 @@ function installDesktop(config = {}) {
       }
       case 'recipe': {
         window.graph ??= {version:0,steps:[{kind:'Source',needs:[],when:'Passed'},{kind:'Execute',needs:['Source'],when:'Passed'}]}
-        if (args.save) window.graph = {...args.draft,version:window.graph.version+1}
+        window.versions ??= {}
+        if (args.version != null) return structuredClone([window.versions[args.version],null])
+        if (args.save) {
+          window.graph = {...args.draft,version:window.graph.version+1}
+          window.versions[window.graph.version] = structuredClone(window.graph)
+        }
         return structuredClone([args.save ? window.graph : args.draft ?? window.graph,args.draft && !args.save ? {allowed:false,outcomes:[['Cargo',false]]} : null])
       }
       case 'pipeline':
@@ -1326,4 +1331,26 @@ test('agent nodes persist only the selected role and input',async function agent
   await page.click('#recipe-reload')
   await page.click('#recipe-map [data-kind=Agent1]')
   assert.equal(await page.inputValue('#recipe-task'),'说明接口约束')
+})
+
+/** 历史检查不会覆盖父图，提交只传引用编号，不能修改历史。 */
+test('subflow picker pins an existing project recipe',async function subflow(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe summary')
+  await page.waitForSelector('#recipe-map button')
+  assert.equal(await page.locator('#recipe-kind option[value=Subflow1]').count(),0)
+  await page.click('#recipe-save')
+  await page.selectOption('#recipe-kind','Subflow1')
+  await page.click('#recipe-add')
+  await page.click('#recipe-inspect')
+  await page.waitForFunction(() => document.querySelector('#recipe-history').textContent.includes('项目模板 v1'))
+  assert.match(await page.textContent('#recipe-history'),/源码入口/)
+  await page.click('#recipe-map [data-kind=Execute]')
+  await page.check('#recipe-needs input[value=Subflow1]')
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.version===2)
+  assert.deepEqual(await page.evaluate(() => window.graph.steps.at(-1)),{kind:{Subflow:1},when:'Passed',needs:[],subflow:1})
+  assert.equal(await page.evaluate(() => window.versions[1].steps.length),2)
 })

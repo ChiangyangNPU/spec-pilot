@@ -201,6 +201,10 @@ impl ProjectStore {
                 if matches!(req.control, Control::Create(_)) {
                     next.knowledge = self.knowledge_version()?;
                     next.recipe = self.latest_recipe()?;
+                    next.library = next
+                        .recipe
+                        .resolve(|v| self.recipe_version(v))
+                        .map_err(|_| StoreError::Unsupported)?;
                 }
                 let label = match req.control {
                     Control::Create(_) => "创建运行",

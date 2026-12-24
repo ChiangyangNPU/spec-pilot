@@ -138,6 +138,14 @@
         <div id="recipe-edit" hidden>
           <div class="tools"><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>
             <button id="recipe-remove">移除节点</button></div>
+          <div id="recipe-child" hidden>
+            <div class="tools">
+              <label>引用模板 v<input id="recipe-version" type="number" min="1" step="1" aria-label="子流程版本"></label>
+              <button id="recipe-inspect">查看版本</button>
+            </div>
+            <small>仅引用本项目已保存的版本。子流程返回检查结果，编译和测试由主流程统一执行。</small>
+            <pre id="recipe-history" hidden></pre>
+          </div>
           <div id="recipe-agent" hidden>
             <div class="tools">
               <select id="recipe-provider" aria-label="节点执行器"><option>Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>

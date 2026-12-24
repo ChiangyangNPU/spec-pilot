@@ -5,7 +5,7 @@ use crate::{
     StoreError,
 };
 use rusqlite::OptionalExtension;
-use specpilot_core::recipe::{Kind, Recipe, Route};
+use specpilot_core::recipe::{Kind, Library, Recipe, Route};
 use specpilot_workspace::{Documents, Source};
 use std::path::Path;
 
@@ -15,11 +15,12 @@ use std::path::Path;
 /// 损坏图不能用于预演或真实执行。
 pub(crate) fn evaluate(
     recipe: &Recipe,
+    library: &Library,
     docs: &Documents,
     source: &Source,
 ) -> Result<Route, String> {
     let entries = source.entries();
-    recipe.evaluate(|kind| match kind {
+    recipe.expand(library, |kind| match kind {
         Kind::Source => entries
             .first()
             .is_some_and(|(_, body)| !body.trim().is_empty()),
@@ -27,7 +28,7 @@ pub(crate) fn evaluate(
         Kind::Docs => [5, 7].iter().all(|i| !docs.0[*i].trim().is_empty()),
         Kind::Cargo => matches!(source, Source::Cargo { .. }),
         Kind::Trace => docs.trace_complete(&entries),
-        Kind::Agent(_) | Kind::Execute | Kind::Block => false,
+        Kind::Subflow(_) | Kind::Agent(_) | Kind::Execute | Kind::Block => false,
     })
 }
 
@@ -47,6 +48,27 @@ impl ProjectStore {
         }
         Ok(graph)
     }
+    /// 只查当前项目已保存的确切版本。编辑器可只读查看定义，不能提交子图正文。
+    ///
+    /// # Errors
+    /// 版本不存在、编码损坏、版号不符或图无效时拒绝返回。
+    pub fn recipe_version(&self, version: i64) -> Result<Recipe, String> {
+        let text: String = self
+            .db
+            .query_row(
+                "SELECT body FROM recipes WHERE version=? AND version>0",
+                [version],
+                |r| r.get(0),
+            )
+            .map_err(|_| format!("无法读取本项目模板 v{version}。"))?;
+        let graph: Recipe = serde_json::from_str(&text).map_err(|_| "历史模板损坏。")?;
+        if graph.version != version {
+            return Err("历史模板版号不符。".into());
+        }
+        graph.validate()?;
+        Ok(graph)
+    }
+
     /// 在同一项目锁内读取、预演草稿或保存新版本。保存不需要项目已经完成。
     ///
     /// # Errors
@@ -61,16 +83,18 @@ impl ProjectStore {
         let Some(mut graph) = draft else {
             return Ok((old, None));
         };
-        graph.validate()?;
-        if !save {
-            let (docs, source) = load(root)?;
-            let route = evaluate(&graph, &docs, &source)?;
-            return Ok((graph, Some(route)));
-        }
         if old.version != graph.version {
             return Err("模板已在其他窗口修改，请重新加载。".into());
         }
-        graph.version += 1;
+        // 草稿传入的是比较版本，校验时使用将要发布的新版本，预演返回时还原。
+        graph.version = graph.version.checked_add(1).ok_or("版本号超限。")?;
+        let library = graph.resolve(|v| self.recipe_version(v))?;
+        if !save {
+            let (docs, source) = load(root)?;
+            let route = evaluate(&graph, &library, &docs, &source)?;
+            graph.version = old.version;
+            return Ok((graph, Some(route)));
+        }
         let body = serde_json::to_string(&graph).map_err(|_| "无法编码模板。")?;
         self.db
             .execute(

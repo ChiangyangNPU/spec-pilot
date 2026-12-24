@@ -1,10 +1,14 @@
 /** 仅编辑声明式节点和依赖，图形布局与宿主的实际调度分开。 */
 const stepNames = {Source:'源码入口', Docs:'说明与 README', Cases:'行为用例', Trace:'任务标注', Cargo:'Cargo 工程', Execute:'进入执行', Block:'阻断执行'}
 for (let i=1; i<=8; i++) stepNames['Agent'+i] = 'Agent '+i
+for (let i=1; i<=4; i++) stepNames['Subflow'+i] = '子流程 '+i
 /** 将 Rust 的带编号节点映射到画布使用的稳定键。 */
-function nodeKey(kind) { return typeof kind === 'string' ? kind : 'Agent'+kind.Agent }
+function nodeKey(kind) { return typeof kind === 'string' ? kind : kind.Subflow ? 'Subflow'+kind.Subflow : 'Agent'+kind.Agent }
 /** 恢复原生枚举，只发送声明式节点引用。 */
-function nodeKind(key) { return key.startsWith('Agent') ? {Agent:Number(key.slice(5))} : key }
+function nodeKind(key) {
+  if (key.startsWith('Subflow')) return {Subflow:Number(key.slice(7))}
+  return key.startsWith('Agent') ? {Agent:Number(key.slice(5))} : key
+}
 /**
  * 在 IPC 边界同时转换节点和每一条依赖，保持原图不变。
  * @param {object} graph 模板或当前窗口草稿。
@@ -18,6 +22,9 @@ function convertGraph(graph, convert) {
 function routeDescription(route) {
   const results = route.outcomes.map(([kind, value]) => stepNames[nodeKey(kind)] + ' ' +
     (value == null ? '跳过' : kind.Agent ? '待授权' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
+  for (const [slot,version,child] of route.children ?? []) {
+    results.push('子流程 '+slot+' · v'+version+'〔'+routeDescription(child)+'〕')
+  }
   return (route.allowed ? '可继续核对' : '执行被阻断') + ' · ' + results.join(' / ')
 }
 
@@ -75,7 +82,7 @@ function initializeRecipe(bridge) {
       button.style.top = y+'px'
       const hint = document.createElement('small')
       hint.textContent = step.needs.length ? conditions[step.when] : '起点'
-      button.append(stepNames[step.kind],hint)
+      button.append(stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : ''),hint)
       board.append(button)
     }
     board.style.width = (Math.max(0,...columns.values())*284 + 160)+'px'
@@ -95,6 +102,10 @@ function initializeRecipe(bridge) {
     field('edit').hidden = false
     field('name').textContent = stepNames[active.kind]
     field('remove').disabled = active.kind === 'Execute'
+    field('child').hidden = !active.kind.startsWith('Subflow')
+    field('history').hidden = true
+    field('version').max = view.graph.version
+    field('version').value = active.subflow ?? ''
     field('agent').hidden = !active.agent
     if (active.agent) for (const key of ['provider','role','material','task']) field(key).value = active.agent[key]
     when.value = active.when
@@ -111,7 +122,10 @@ function initializeRecipe(bridge) {
     kind.replaceChildren()
     for (const [key,name] of Object.entries(stepNames)) if (!points.has(key)) kind.add(new Option(name,key))
     // 每次仅列出第一个空闲编号，已有节点仍保留原编号。
-    for (const option of [...kind.querySelectorAll('option[value^=Agent]')].slice(1)) option.remove()
+    for (const type of ['Agent','Subflow']) {
+      const options = [...kind.querySelectorAll('option[value^='+type+']')]
+      for (const option of options.slice(type==='Subflow' && !view.graph.version ? 0 : 1)) option.remove()
+    }
     field('add').disabled = !kind.value
   }
 
@@ -143,6 +157,7 @@ function initializeRecipe(bridge) {
         view.focus = 'Execute'
         break
       }
+      case 'recipe-version': step.subflow = Number(field('version').value); break
       case 'recipe-when': step.when = when.value; break
       case 'recipe-needs': step.needs = Array.from(field('needs').querySelectorAll(':checked'), box => box.value); break
       case 'recipe-remove':
@@ -153,6 +168,7 @@ function initializeRecipe(bridge) {
       case 'recipe-add':
         view.focus = kind.value
         graph.steps.push({kind:view.focus,needs:[],when:view.focus==='Block' ? 'Failed' : 'Passed'})
+        if (view.focus.startsWith('Subflow')) graph.steps.at(-1).subflow = graph.version
         if (view.focus.startsWith('Agent')) graph.steps.at(-1).agent = {provider:'Codex',role:'General',material:'Task',task:''}
         break
     }
@@ -172,6 +188,37 @@ function initializeRecipe(bridge) {
     status.textContent = '基于 v' + view.graph.version + ' · 尚未保存'
   }
   for (const key of ['provider','role','material','task']) field(key).addEventListener('input',configure)
+
+  /** 只读查看选中的定义，不覆盖当前父图草稿。超出本项目历史时由宿主拒绝。 */
+  async function inspect() {
+    const current = view
+    if (!current?.graph || current.busy) return
+    const version = Number(field('version').value)
+    const output = field('history')
+    panel.inert = current.busy = true
+    output.hidden = false
+    output.textContent = '正在读取…'
+    try {
+      const [graph] = await bridge('recipe',{selection:current.selection,version,draft:null,save:false})
+      if (view !== current) return
+      const lines = ['项目模板 v'+graph.version]
+      for (const step of convertGraph(graph,nodeKey).steps) {
+        const before = step.needs.map(key => stepNames[key]).join('、')
+        const name = stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : '')
+        lines.push(name+' · '+(before ? before+' '+conditions[step.when] : '起点'))
+        if (step.agent) {
+          const {provider,role,material,task} = step.agent
+          lines.push('  '+[provider,role,material,task].join(' · '))
+        }
+      }
+      output.textContent = lines.join('\n')
+    } catch (error) {
+      if (view===current) output.textContent = typeof error==='string' ? error : '无法读取历史模板。'
+    } finally {
+      if (view===current) current.busy = panel.inert = false
+    }
+  }
+  field('inspect').addEventListener('click',inspect)
 
   /** 序列化读取、预演、保存。预演成功仍需显式保存。 */
   async function request(event) {
@@ -197,7 +244,7 @@ function initializeRecipe(bridge) {
     }
   }
   for (const key of ['add','remove','use']) field(key).addEventListener('click',change)
-  for (const key of ['when','needs']) field(key).addEventListener('change',change)
+  for (const key of ['when','needs','version']) field(key).addEventListener('change',change)
   for (const key of ['save','preview','reload']) field(key).addEventListener('click',request)
   /** 按需读取，避免和项目首页的自动查询争用项目锁。 */
   panel.addEventListener('toggle', function open() { if (panel.open && !view?.graph) request() })
@@ -209,6 +256,7 @@ function initializeRecipe(bridge) {
     panel.inert = panel.open = false
     field('edit').hidden = true
     field('task').value = ''
+    field('history').textContent = ''
     map.replaceChildren()
     status.textContent = ''
   }

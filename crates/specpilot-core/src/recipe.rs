@@ -18,6 +18,8 @@ pub enum Kind {
     Trace,
     /// 图内独立编号的角色任务。
     Agent(u8),
+    /// 同图内可重复调用一个历史版本，按调用位置区分。
+    Subflow(u8),
     /// 继续原有受控执行。
     Execute,
     /// 主动拒绝本次执行。
@@ -44,6 +46,9 @@ pub struct Step {
     /// 只在角色节点存在，旧图默认缺省。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentSpec>,
+    /// 项目内显式引用的已发布版本，不能内嵌图或指向路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subflow: Option<i64>,
     /// 无序的直接上游。
     pub needs: Vec<Kind>,
     /// 无依赖时只允许默认条件。
@@ -60,6 +65,9 @@ pub struct Recipe {
     pub steps: Vec<Step>,
 }
 
+/// 创建运行时冻结的全部子流程版本。重复引用只存一份定义。
+pub type Library = BTreeMap<i64, Recipe>;
+
 /// 一次预检的拓扑顺序和放行条件。
 #[derive(Serialize, Debug)]
 pub struct Route {
@@ -68,6 +76,8 @@ pub struct Route {
     /// 已命中的角色任务仅供宿主派发，界面预演不接收材料。
     #[serde(skip)]
     pub jobs: Vec<Job>,
+    /// 命中的子流程按调用位置展示，包含引用号和各自的预演。
+    pub children: Vec<(u8, i64, Route)>,
     /// 按依赖排列的每个结果，空值表示未命中条件。
     pub outcomes: Vec<(Kind, Option<bool>)>,
 }
@@ -80,12 +90,14 @@ impl Default for Recipe {
                 Step {
                     kind: Kind::Source,
                     agent: None,
+                    subflow: None,
                     needs: vec![],
                     when: When::Passed,
                 },
                 Step {
                     kind: Kind::Execute,
                     agent: None,
+                    subflow: None,
                     needs: vec![Kind::Source],
                     when: When::Passed,
                 },
@@ -106,6 +118,13 @@ impl Recipe {
         }
         let mut used = BTreeSet::new();
         for s in &self.steps {
+            match (s.kind, s.subflow) {
+                (Subflow(1..=4), Some(version)) if version > 0 && version < self.version => {}
+                (Subflow(_), _) | (_, Some(_)) => {
+                    return Err("子流程只可引用本项目已保存的较早版本，编号为 1 至 4。".into())
+                }
+                _ => {}
+            }
             match (s.kind, &s.agent) {
                 (Agent(1..=8), Some(config)) => {
                     if config.task.trim().is_empty()
@@ -161,6 +180,9 @@ impl Recipe {
         // 穷举至多五个布尔检查，避免保存所有输入都会被阻断的图。
         if !(0..32).any(|bits| {
             route(&sorted, |k| {
+                if matches!(k, Subflow(_)) {
+                    return true;
+                }
                 let Some(index) = [Source, Docs, Cases, Cargo, Trace]
                     .iter()
                     .position(|test| *test == k)
@@ -175,28 +197,119 @@ impl Recipe {
         }
         Ok(sorted)
     }
-    /// 对固定输入按依赖执行检查，跳过的节点不产生检查事实。
+    /// 从项目级版本读取器收集引用闭包，重复引用仍按调用次数检查展开预算。
     ///
     /// # Errors
-    /// 图无效时不会调用外部检查函数。
-    pub fn evaluate(&self, check: impl FnMut(Kind) -> bool) -> Result<Route, String> {
+    /// 严格递减的版本关系、每层图结构、深度、节点总量或历史记录任一异常即拒绝。
+    pub fn resolve(
+        &self,
+        mut fetch: impl FnMut(i64) -> Result<Recipe, String>,
+    ) -> Result<Library, String> {
+        let mut library = Library::new();
+        let mut remaining = 64usize;
+        let mut pending = vec![(self.clone(), 0)];
+        while let Some((graph, depth)) = pending.pop() {
+            if depth > 3 {
+                return Err("子流程最多嵌套 3 层。".into());
+            }
+            remaining = remaining
+                .checked_sub(graph.steps.len())
+                .ok_or("流程展开不能超过 64 个节点。")?;
+            graph.validate()?;
+            for version in graph.steps.iter().filter_map(|step| step.subflow) {
+                if let std::collections::btree_map::Entry::Vacant(slot) = library.entry(version) {
+                    let child = fetch(version)?;
+                    if child.version != version {
+                        return Err("子流程版本不匹配。".into());
+                    }
+                    slot.insert(child);
+                }
+                pending.push((library[&version].clone(), depth + 1));
+            }
+        }
+        Ok(library)
+    }
+
+    /// 使用已冻结的版本集合和同一组本地事实生成执行计划。即使被跳过的子图也要先核对。
+    ///
+    /// # Errors
+    /// 损坏的快照、悬空引用、深度或展开超限不允许生成部分计划。
+    pub fn expand(
+        &self,
+        library: &Library,
+        mut check: impl FnMut(Kind) -> bool,
+    ) -> Result<Route, String> {
+        let verified = self.resolve(|v| {
+            library
+                .get(&v)
+                .cloned()
+                .ok_or_else(|| format!("缺少冻结子流程 v{v}。"))
+        })?;
+        self.plan(&verified, "", &mut check)
+    }
+
+    /// 为已验证的图计算本地条件。子出口只返回布尔值，所有角色任务合并到根计划一次派发。
+    ///
+    /// # Errors
+    /// 子图失效时不能将其解释为跳过。
+    fn plan(
+        &self,
+        library: &Library,
+        prefix: &str,
+        check: &mut impl FnMut(Kind) -> bool,
+    ) -> Result<Route, String> {
         let sorted = self.validate()?;
-        let mut plan = route(&sorted, check);
+        let mut children = BTreeMap::new();
+        for step in &sorted {
+            if let (Kind::Subflow(slot), Some(version)) = (step.kind, step.subflow) {
+                let path = format!("{prefix}子流程{slot}@v{version}/");
+                let child = library[&version].plan(library, &path, check)?;
+                children.insert(slot, (version, child));
+            }
+        }
+        // 每个调用仅使用其独立结果。父图即便选择 Finished 也不能吞掉子图阻断。
+        let mut plan = route(&sorted, |kind| match kind {
+            Kind::Subflow(slot) => children[&slot].1.allowed,
+            other => check(other),
+        });
         for (step, (_, result)) in sorted.iter().zip(&plan.outcomes) {
-            if let Some(spec) = step.agent.as_ref().filter(|_| result.is_some()) {
+            if result.is_none() {
+                continue;
+            }
+            if let Kind::Subflow(slot) = step.kind {
+                let (version, mut child) = children.remove(&slot).ok_or("子流程缺失。")?;
+                plan.allowed &= child.allowed;
+                plan.jobs.append(&mut child.jobs);
+                plan.children.push((slot, version, child));
+            }
+            if let Some(spec) = &step.agent {
                 let sources = if spec.material == Material::Upstream {
-                    step.needs.iter().map(|k| format!("{k:?}")).collect()
+                    step.needs
+                        .iter()
+                        .map(|k| format!("{prefix}{k:?}"))
+                        .collect()
                 } else {
                     vec![]
                 };
                 plan.jobs.push(Job {
-                    id: format!("{:?}", step.kind),
+                    id: format!("{prefix}{:?}", step.kind),
                     sources,
                     spec: spec.clone(),
                 });
             }
         }
         Ok(plan)
+    }
+}
+
+impl Route {
+    /// 时间线记录实际命中的子流程及其检查路径，不含任务和回复正文。
+    pub fn summary(&self) -> String {
+        let mut line = format!("{:?}", self.outcomes);
+        for (slot, version, child) in &self.children {
+            line.push_str(&format!("\n子流程{slot}@v{version} [{}]", child.summary()));
+        }
+        line
     }
 }
 
@@ -227,6 +340,7 @@ fn route(steps: &[&Step], mut check: impl FnMut(Kind) -> bool) -> Route {
             && facts.get(&Kind::Block) != Some(&Some(true)),
         outcomes,
         jobs: vec![],
+        children: vec![],
     }
 }
 
@@ -242,6 +356,7 @@ mod tests {
         r.steps.push(Step {
             kind: Docs,
             agent: None,
+            subflow: None,
             needs: vec![Source],
             when: Passed,
         });
@@ -250,12 +365,13 @@ mod tests {
         r.steps.push(Step {
             kind: Block,
             agent: None,
+            subflow: None,
             needs: vec![Source, Docs],
             when: Failed,
         });
-        assert!(r.evaluate(|_| true).unwrap().allowed);
+        assert!(r.expand(&Library::new(), |_| true).unwrap().allowed);
         for failure in [Source, Docs] {
-            assert!(!r.evaluate(|k| k != failure).unwrap().allowed);
+            assert!(!r.expand(&Library::new(), |k| k != failure).unwrap().allowed);
         }
         r.steps[3].when = Finished;
         assert!(r.validate().is_err());
@@ -265,5 +381,50 @@ mod tests {
         assert!(r.validate().is_err());
         r.steps.push(r.steps[0].clone());
         assert!(r.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod subflow_tests {
+    use super::*;
+    /// 生成逐层引用的版本定义，重复调用便于覆盖展开上限。
+    fn nested(v: i64, n: u8) -> Recipe {
+        let mut graph = Recipe {
+            version: v,
+            ..Default::default()
+        };
+        if v > 1 {
+            for i in 1..=n {
+                let kind = Kind::Subflow(i);
+                graph.steps.push(Step {
+                    kind,
+                    agent: None,
+                    subflow: Some(v - 1),
+                    needs: vec![],
+                    when: When::Passed,
+                });
+                graph.steps[1].needs.push(kind);
+            }
+        }
+        graph
+    }
+
+    /// 不允许自引用、错版引用、丢失历史、过深嵌套或重复调用绕过总预算。
+    #[test]
+    fn bounded_resolution() {
+        let mut root = nested(2, 1);
+        assert!(root.expand(&Library::new(), |_| panic!()).is_err());
+        assert!(root.resolve(|_| Ok(Recipe::default())).is_err());
+        root.steps[2].subflow = Some(2);
+        assert!(root.resolve(|_| panic!()).is_err());
+        assert!(nested(4, 1).resolve(|v| Ok(nested(v, 1))).is_ok());
+        assert!(nested(5, 1)
+            .resolve(|v| Ok(nested(v, 1)))
+            .unwrap_err()
+            .contains("3 层"));
+        assert!(nested(4, 4)
+            .resolve(|v| Ok(nested(v, 4)))
+            .unwrap_err()
+            .contains("64"));
     }
 }

@@ -141,6 +141,7 @@ pub(crate) async fn recipe(
     app: AppHandle,
     selection: u32,
     draft: Option<specpilot_core::recipe::Recipe>,
+    version: Option<i64>,
     save: bool,
 ) -> Result<
     (
@@ -150,6 +151,12 @@ pub(crate) async fn recipe(
     String,
 > {
     with_project(app, selection, move |root, store| {
+        if let Some(v) = version {
+            if save || draft.is_some() {
+                return Err("查看历史版本不能同时提交草稿。".into());
+            }
+            return Ok((store.recipe_version(v)?, None));
+        }
         store.recipe(root, draft, save)
     })
     .await

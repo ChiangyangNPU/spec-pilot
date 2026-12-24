@@ -614,3 +614,107 @@ fn node_failure_boundaries() {
     assert!(store.head().unwrap().1.unwrap().proof.is_none());
     assert!(artifact(root, 6).unwrap().is_empty());
 }
+
+/// 构造引用上一历史版的父图，允许多个调用位置共用定义。
+fn parent(version: i64, count: u8) -> specpilot_core::recipe::Recipe {
+    use specpilot_core::recipe::{Kind, Recipe, Step, When};
+    let mut graph = Recipe {
+        version,
+        ..Default::default()
+    };
+    for slot in 1..=count {
+        let kind = Kind::Subflow(slot);
+        graph.steps.push(Step {
+            kind,
+            needs: vec![Kind::Source],
+            when: When::Passed,
+            subflow: Some(version),
+            agent: None,
+        });
+        graph.steps[1].needs.push(kind);
+    }
+    graph
+}
+
+/// 两个子图实例和一层嵌套共享同版定义。重开时仍用冻结的任务，真实测试只执行一次。
+#[test]
+fn frozen_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    db.recipe(root, Some(agent_graph()), true).unwrap();
+    assert!(db.recipe_version(2).is_err());
+    assert_eq!(db.recipe_version(1).unwrap().steps.len(), 4);
+    db.recipe(root, Some(parent(1, 2)), true).unwrap();
+    db.recipe(root, Some(parent(2, 1)), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    store
+        .recipe(
+            root,
+            Some(specpilot_core::recipe::Recipe {
+                version: 3,
+                ..Default::default()
+            }),
+            true,
+        )
+        .unwrap();
+    drop(store);
+    let mut store = ProjectStore::open(root, root).unwrap();
+    let flow = store.head().unwrap().1.unwrap();
+    assert_eq!(flow.library.len(), 2);
+    assert_eq!(flow.revise().unwrap().library, flow.library);
+    let p = store.pipeline(root).unwrap();
+    assert_eq!(p.template, 3);
+    assert_eq!(p.route.jobs.len(), 4);
+    assert_ne!(p.route.jobs[0].id, p.route.jobs[2].id);
+    assert_eq!(p.route.jobs[3].sources, vec![p.route.jobs[2].id.clone()]);
+    let host = FakeNodes::default();
+    let summary = verify_with(root, &mut store, false, &host).unwrap();
+    assert!(summary.contains("子流程1@v2/子流程2@v1/Agent(2)"));
+    assert_eq!(summary.matches("编译和单测退出码").count(), 1);
+    assert_eq!(host.sent.lock().unwrap().len(), 4);
+    assert_eq!(
+        store
+            .head()
+            .unwrap()
+            .1
+            .unwrap()
+            .proof
+            .unwrap()
+            .results
+            .len(),
+        2
+    );
+}
+
+/// 父图选择 Finished 不得忽略子图阻断。跳过的分支不能派发任务。
+#[test]
+fn nested_block() {
+    use specpilot_core::recipe::{Kind, Recipe, When};
+    let mut root = parent(1, 1);
+    root.version = 2;
+    root.steps[1].when = When::Finished;
+    let mut child = Recipe {
+        version: 1,
+        ..Default::default()
+    };
+    child.steps[0].kind = Kind::Cargo;
+    child.steps[1].needs = vec![Kind::Cargo];
+    let library = root.resolve(|_| Ok(child.clone())).unwrap();
+    let plan = root.expand(&library, |k| k == Kind::Source).unwrap();
+    assert!(!plan.allowed);
+    assert!(!plan.children[0].2.allowed);
+    root.steps[2].when = When::Failed;
+    root.steps[1].needs = vec![Kind::Source];
+    root.steps[1].when = When::Passed;
+    root.steps.push(specpilot_core::recipe::Step {
+        kind: Kind::Block,
+        needs: vec![Kind::Subflow(1)],
+        when: When::Passed,
+        agent: None,
+        subflow: None,
+    });
+    let plan = root.expand(&library, |k| k == Kind::Source).unwrap();
+    assert!(plan.allowed && plan.children.is_empty());
+}
