@@ -59,6 +59,7 @@ fn main() {
             project::project_runs,
             project::workflow,
             project::node_logs,
+            project::profiles,
             knowledge::knowledge,
             knowledge::knowledge_revision,
             project::checkpoint,

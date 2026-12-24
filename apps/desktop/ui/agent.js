@@ -79,6 +79,7 @@ function initializeAgent(bridge, refresh) {
     document.querySelector('#center-panel').inert = busy
     document.querySelector('#pipeline').inert = busy
     document.querySelector('#agent-library').inert = busy
+    document.querySelector('#profiles').inert = busy
     history.lock(busy)
     prompt.disabled = provider.disabled = role.disabled = busy
     peer.disabled = revise.disabled = busy || current?.flow?.status !== 'Active'

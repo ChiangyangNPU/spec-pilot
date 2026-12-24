@@ -150,7 +150,7 @@ impl ProjectStore {
                 tx.pragma_update(None, "application_id", APP)?;
                 tx.pragma_update(None, "user_version", 1)?;
             }
-            (APP, 1..=11) => {
+            (APP, 1..=12) => {
                 // 独占锁仍在，读事务已固定旧版视图。备份失败时不开始结构变更。
                 let backup = tempfile::Builder::new()
                     .prefix(&format!("before-v{}-", version + 1))
@@ -163,7 +163,7 @@ impl ProjectStore {
                 )?;
                 let _ = backup.keep();
             }
-            (APP, 12) => {}
+            (APP, 13) => {}
             _ => return Err(StoreError::Unsupported),
         }
         // v1 只有节点历史。修复表和版本必须同时写入或同时回滚。
@@ -219,6 +219,12 @@ impl ProjectStore {
                 ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1));
                 ALTER TABLE sessions ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0);")?;
             tx.pragma_update(None, "user_version", 12)?;
+        }
+        if version < 13 {
+            // 角色按项目独立保存，已有会话、知识与冻结计划无需回填。
+            tx.execute_batch("CREATE TABLE profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                revision INTEGER NOT NULL CHECK(revision>0),body TEXT NOT NULL,checksum TEXT NOT NULL) STRICT;")?;
+            tx.pragma_update(None, "user_version", 13)?;
         }
         let pending: Option<i64> = tx
             .query_row("SELECT id FROM attempts WHERE state='running'", [], |r| {

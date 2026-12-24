@@ -437,3 +437,16 @@ pub(crate) async fn node_logs(
     })
     .await
 }
+
+/// 按已选项目操作角色配置。所有变更只影响之后显式复制出的任务。
+///
+/// # Errors
+/// 拒绝过期选择、非法配置、修订冲突或损坏的本地列表。
+#[tauri::command]
+pub(crate) async fn profiles(
+    app: AppHandle,
+    selection: u32,
+    request: Option<specpilot_storage::profiles::Request>,
+) -> Result<Vec<specpilot_storage::profiles::Entry>, String> {
+    with_project(app, selection, move |_, store| store.profiles(request)).await
+}

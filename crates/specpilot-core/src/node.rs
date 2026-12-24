@@ -185,3 +185,36 @@ impl Batch {
         Ok(batches)
     }
 }
+
+/// 项目自定义角色。基础角色决定已有权限与指令，名称仅供识别，提示词复制成可编辑任务。
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// 项目列表中的显示名称。
+    pub name: String,
+    /// 同一套受控 CLI 协议，禁止路径或额外参数。
+    pub provider: Provider,
+    /// 复用作者和知识适用范围。
+    pub role: Role,
+    /// 套用时完整复制，后续独立编辑。
+    pub prompt: String,
+}
+
+impl Profile {
+    /// 按两种任务入口共用的较小预算校验，禁止空内容和名称换行。
+    ///
+    /// # Errors
+    /// 不合法时返回不包含原文的可显示提示。
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.trim().is_empty()
+            || self.name.len() > 80
+            || self.name.chars().any(char::is_control)
+        {
+            return Err("角色名称须为非空单行，最多 80 字节。".into());
+        }
+        if self.prompt.trim().is_empty() || self.prompt.len() > 2048 || self.prompt.contains('\0') {
+            return Err("角色提示词不能为空，最多 2048 字节。".into());
+        }
+        Ok(())
+    }
+}

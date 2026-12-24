@@ -106,8 +106,8 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 
 /* 长标题、代码和历史内容仅在当前面板换行，保持窄窗口中的控件可达。 */
 #knowledge .columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
-#knowledge input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--nav); color: var(--text); border: 1px solid var(--line); border-radius: 8px; cursor: text; }
-#knowledge .tools { margin-block: 12px; }
+#profile-name, #knowledge input:not([type=checkbox]) { min-width: 0; width: 100%; padding: 9px; background: var(--nav); color: var(--text); border: 1px solid var(--line); border-radius: 8px; cursor: text; }
+#profiles .tools, #knowledge .tools { margin-block: 12px; }
 #knowledge-list, #agent-choices { max-height: 42vh; overflow: auto; }
 #knowledge-list button { display: block; text-align: left; width: 100%; margin-bottom: 6px; padding: 10px; }
 #knowledge-list button[aria-current] { border-color: var(--accent); background: var(--nav); }
@@ -171,7 +171,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #templates { background: var(--nav); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
 #templates-detail { max-height: 320px; overflow: auto; background: var(--bg); }
 #templates label { max-width: 100%; }
-#templates select { max-width: min(100%, 340px); }
+#profiles select, #templates select { max-width: min(100%, 340px); }
 #recipe-title { max-width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px; }
 
 /* 历史控件和当前运行控制分区，长摘要与宽图在面板内滚动。 */

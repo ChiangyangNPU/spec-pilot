@@ -27,10 +27,11 @@ function initializeProject(invoke) {
   }
   /** 切换分支前核对当前项目的输入，切换成功后重新选择同一代次。 */
   async function canSwitch() {
-    return !button.disabled && await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard()
+    return !button.disabled && await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard() && await profiles.discard()
   }
   const gitPanel = initializeGit(invoke, canSwitch, render)
   const recipe = initializeRecipe(invoke)
+  const profiles = initializeProfiles(invoke,recipe.applyProfile)
   const knowledge = initializeKnowledge(invoke)
   const pipeline = initializePipeline(invoke, published)
   const editor = initializeEditor(invoke, published)
@@ -54,6 +55,7 @@ function initializeProject(invoke) {
     selected = null
     gitPanel(null)
     recipe.select(null)
+    profiles.select(null)
     knowledge.select(null)
     pipeline.select(null)
     editor.select(null)
@@ -81,6 +83,7 @@ function initializeProject(invoke) {
       selected = snapshot
       gitPanel(snapshot.selection)
       recipe.select(snapshot.selection)
+      profiles.select(snapshot.selection)
       knowledge.select(snapshot.selection)
       pipeline.select(snapshot.selection)
       editor.select(snapshot.selection)
@@ -119,7 +122,7 @@ function initializeProject(invoke) {
    */
   async function choose(event) {
     const recent = typeof event === 'number' ? event : null
-    if (button.disabled || !(await recipe.discard()) || !(await editor.discard()) || !(await pipeline.discard()) || !(await knowledge.discard())) return
+    if (button.disabled || !(await recipe.discard()) || !(await editor.discard()) || !(await pipeline.discard()) || !(await knowledge.discard()) || !(await profiles.discard())) return
     open.disabled = button.disabled = remove.disabled = true
     hint.textContent = '正在等待选择…'
     const previous = status.textContent
@@ -145,7 +148,7 @@ function initializeProject(invoke) {
   button.addEventListener('click', choose)
   /** 清除预检也会撤销编辑授权。 */
   async function forget() {
-    if (await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard()) clear()
+    if (await recipe.discard() && await editor.discard() && await pipeline.discard() && await knowledge.discard() && await profiles.discard()) clear()
   }
   remove.addEventListener('click', forget)
   button.hidden = false

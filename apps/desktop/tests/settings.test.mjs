@@ -166,6 +166,15 @@ function installDesktop(config = {}) {
         return structuredClone({version: window.knowledgeRecords.length, expected:window.timeline.version, run: flow?.run,
           baseline, items:entries(window.knowledgeRecords.length), pinned:entries(baseline).filter(e => e.material.enabled)})
       }
+      case 'profiles': {
+        window.profileRecords ??= []
+        const action = args.request
+        if (action && window.profileConflict) throw '角色已更新或删除，请保留输入并刷新。'
+        if (action?.kind==='Create') window.profileRecords.unshift({id:window.profileRecords.length+1,revision:1,profile:action.profile})
+        if (action?.kind==='Delete') window.profileRecords = window.profileRecords.filter(item => item.id !== action.id)
+        if (action?.kind==='Update') Object.assign(window.profileRecords.find(item => item.id === action.id),{profile:action.profile,revision:action.revision+1})
+        return structuredClone(window.profileRecords)
+      }
       case 'agent_schedule':
         window.queued = (window.queued ?? 0) + 1
         args.onStarted.onmessage(0)
@@ -1888,4 +1897,70 @@ test('board scales drag, toggles edges and bounds history to one draft',async fu
   assert.equal(await page.isDisabled('#recipe-undo'),true)
   assert.deepEqual(await page.evaluate(() => window.graph.steps.at(-1).needs),['Source'])
   assert.equal(await page.evaluate(() => window.graph.positions),undefined)
+})
+
+/** 自定义角色只复制到草稿，旧候选不能跟随执行器。流程替换必须可撤销。 */
+test('profile copies settings to task and selected node without execution',async function copyProfile(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('#recipe > summary')
+  await page.selectOption('#recipe-kind','Agent1')
+  await page.click('#recipe-add')
+  await page.click('a[href="#agent"]')
+  await page.click('#profiles summary')
+  await page.selectOption('#profile-list','Architect')
+  await page.fill('#profile-name','领域专家 <img>')
+  await page.fill('#profile-prompt','检查接口兼容性')
+  await page.selectOption('#profile-provider','Claude')
+  await page.click('#profile-save')
+  assert.equal(await page.inputValue('#profile-list'),'1')
+  await page.fill('#agent-input','原任务')
+  await page.click('#profile-apply')
+  await page.click('#decision button[value=cancel]')
+  assert.equal(await page.inputValue('#agent-input'),'原任务')
+  await page.click('#profile-apply')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.getElementById('profile-status').textContent.includes('已填入任务'))
+  assert.equal(await page.inputValue('#agent-provider'),'Claude')
+  assert.equal(await page.inputValue('#agent-role'),'Architect')
+  assert.equal(await page.inputValue('#agent-input'),'检查接口兼容性')
+  assert.equal(await page.evaluate(() => window.assignment),undefined)
+  await page.click('#profile-node')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#recipe-task')
+  assert.equal(await page.inputValue('#recipe-task'),'检查接口兼容性')
+  assert.equal(await page.inputValue('#recipe-provider'),'Claude')
+  await page.click('#recipe-undo')
+  assert.equal(await page.inputValue('#recipe-task'),'')
+  await page.click('a[href="#agent"]')
+  await page.click('#profile-delete')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => document.getElementById('profile-status').textContent.includes('已删除'))
+  assert.equal(await page.inputValue('#profile-list'),'')
+  assert.equal(await page.inputValue('#agent-input'),'检查接口兼容性')
+})
+
+/** 冲突不清草稿，切换项目和选择模板时用户均可撤回。 */
+test('profile conflicts retain instructions until discard',async function profileConflict(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#agent"]')
+  await page.click('#profiles summary')
+  await page.selectOption('#profile-list','Tester')
+  await page.click('#profile-save')
+  await page.fill('#profile-prompt','待合并')
+  await page.evaluate(() => { window.profileConflict=true })
+  await page.click('#profile-save')
+  assert.match(await page.textContent('#profile-status'),/已更新/)
+  await page.selectOption('#profile-list','Analyst')
+  await page.click('#decision button[value=cancel]')
+  assert.equal(await page.inputValue('#profile-list'),'1')
+  assert.equal(await page.inputValue('#profile-prompt'),'待合并')
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#project-report',{state:'hidden'})
+  assert.equal(await page.inputValue('#profile-prompt'),'')
 })

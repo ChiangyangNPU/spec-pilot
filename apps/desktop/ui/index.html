@@ -26,6 +26,7 @@
   <script src="changes.js" defer></script>
   <script src="knowledge.js" defer></script>
   <script src="sessions.js" defer></script>
+  <script src="profiles.js" defer></script>
   <script src="agent.js" defer></script>
   <script src="canvas.js" defer></script>
   <script src="pipeline.js" defer></script>
@@ -332,6 +333,29 @@
       </div>
     </section>
     <section id="agent" class="workspace" hidden>
+      <details class="panel" id="profiles" hidden>
+        <summary>Agent 角色中心 · 项目提示词和执行器</summary>
+        <div class="tools">
+          <select id="profile-list" aria-label="选择项目角色或模板"></select>
+          <button id="profile-refresh">刷新角色</button>
+        </div>
+        <div id="profile-form" hidden>
+          <div class="tools">
+            <input id="profile-name" aria-label="角色名称" placeholder="角色名称" maxlength="80">
+            <label>基础身份 <select id="profile-role"></select></label>
+            <label>执行器 <select id="profile-provider"></select></label>
+          </div>
+          <textarea id="profile-prompt" rows="4" maxlength="2048" aria-label="角色提示词" placeholder="写下工作要求和预期输出，保存后可反复套用"></textarea>
+          <small id="profile-budget"></small>
+          <div class="tools">
+            <button id="profile-save" class="primary">保存角色</button>
+            <button id="profile-copy">另存为新角色</button><button id="profile-delete">删除角色</button>
+            <button id="profile-apply">填入任务</button><button id="profile-node">填入选中的流程节点</button>
+          </div>
+          <small>项目角色在本机明文保存，请勿填写密钥。套用会复制基础身份、执行器和提示词，仍需手动核对。</small>
+        </div>
+        <p id="profile-status" role="status"></p>
+      </details>
       <p id="agent-run">请在运行中心创建或恢复运行。</p>
       <div class="panel">
         <div class="tools"><h2>角色协作</h2><label for="agent-provider">执行器</label><select id="agent-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>

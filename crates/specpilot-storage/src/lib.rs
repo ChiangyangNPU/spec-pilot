@@ -11,6 +11,7 @@ pub mod node_logs;
 pub mod nodes;
 pub mod operation;
 pub mod pipeline;
+pub mod profiles;
 pub mod project;
 pub mod recent;
 pub mod recipe;

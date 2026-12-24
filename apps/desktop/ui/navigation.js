@@ -50,6 +50,7 @@ function initializeNavigator(links, locked) {
     {page:'center',title:'运行历史回放',keywords:'运行回放 历史回放 时间线 replay history',panel:'flow-history'},
     {page:'center',title:'节点执行日志',keywords:'节点日志 日志 log 节点 退出码',panel:'logs'},
     {page:'center',title:'流水线编辑器',keywords:'流程模板 模板中心 编辑流程 编排 template recipe',panel:'recipe'},
+    {page:'agent',title:'Agent 角色中心',keywords:'角色模板 执行器 配置 提示词 profile',panel:'profiles'},
     {page:'agent',title:'会话历史与上下文',keywords:'会话管理 会话整理 Agent 归档 保存 session',panel:'sessions'},
     {page:'home',title:'Git 工作区',keywords:'分支 提交 git',panel:'git-panel'},
     {page:'home',title:'最近项目',keywords:'recent',panel:'recents'}

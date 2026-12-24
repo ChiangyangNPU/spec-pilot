@@ -973,7 +973,7 @@ fn recover_after_host_exit() {
         .path();
     rusqlite::Connection::open(project.join("runs.sqlite3"))
         .unwrap()
-        .execute_batch("DROP TABLE node_logs; DROP TABLE resume; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=9;")
+        .execute_batch("DROP TABLE profiles; DROP TABLE node_logs; DROP TABLE resume; ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=9;")
         .unwrap();
     let mut store = prepare(root, Strategy::Automatic);
     assert!(std::fs::read_dir(&project)

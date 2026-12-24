@@ -249,7 +249,20 @@ function initializeRecipe(bridge) {
     map.replaceChildren()
     status.textContent = ''
   }
-  return {select,discard}
+  /** 将角色配置作为一次可撤销编辑写入选中的 Agent，保留材料策略和依赖。 */
+  function applyProfile(profile,selection) {
+    if (view?.selection !== selection || !view.graph || view.busy) return false
+    const step = view.graph.steps.find(item => item.kind === view.focus)
+    if (!step?.agent) return false
+    board.record()
+    Object.assign(step.agent,{role:profile.role,provider:profile.provider,task:profile.prompt})
+    view.dirty = true
+    panel.open = true
+    draw()
+    status.textContent = '已套用角色“'+profile.name+'” · 核对任务后保存模板'
+    return true
+  }
+  return {select,discard,applyProfile}
 }
 
 /** 编辑图和运行图共用同一套条件文案。 */
