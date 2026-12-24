@@ -7,6 +7,7 @@
 function describeTemplate(graph,includeVersion = true) {
   const heading = includeVersion ? '项目模板 v'+graph.version+' · ' : ''
   const lines = [heading+(graph.name || '未命名')+' · 并发上限 '+(graph.parallel ?? 1)]
+  lines.push(...describeReviews(graph))
   for (const step of convertGraph(graph,nodeKey).steps) {
     const before = step.needs.map(key => stepTitle(key)).join('、')
     const name = instanceTitle(step)+(step.subflow ? ' · v'+step.subflow : '')

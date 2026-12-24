@@ -71,6 +71,17 @@ pub enum Action {
         /// 和所见正文同序的文件修订。
         files: Vec<Artifact>,
     },
+    /// 冻结模板追加的评审，始终保留在当前阶段。
+    Review {
+        /// 与冻结版本逐字核对的问题。
+        question: String,
+        /// 是否接受该问题所对应的材料。
+        accept: bool,
+        /// 当次检查点修订。
+        revision: String,
+        /// 评审实际涉及的文件。
+        files: Vec<Artifact>,
+    },
     /// 正式发布已复读的变更集。
     Publication {
         /// 只包含实际改写的文件。
@@ -132,6 +143,16 @@ fn valid_files(files: &[Artifact]) -> bool {
     !files.is_empty()
 }
 
+/// 需求、设计与候选分别对应一份、五份、八份加源码的修订清单。
+fn matches_material(stage: Stage, revision: &str, files: &[Artifact]) -> bool {
+    let size = match stage {
+        Stage::Requirements => files.len() == 1 && files[0].revision == revision,
+        Stage::Design => files.len() == 5,
+        Stage::Implementation | Stage::Test => files.len() >= 9,
+    };
+    size && valid_hex(revision, 64) && valid_files(files)
+}
+
 impl Audit {
     /// 按同一行的运行快照和项目身份复核来源与结果。拒绝将服务结算或模型输出解释为签收。
     pub fn matches(&self, seq: i64, flow: &Flow, project: &str, local: &str) -> bool {
@@ -147,17 +168,28 @@ impl Audit {
         }
         let human = matches!(&self.actor, Actor::Local {id} if id == local);
         match &self.action {
+            Action::Review {
+                question,
+                accept,
+                revision,
+                files,
+            } => {
+                human
+                    && flow.status == Life::Active
+                    && flow.stage == self.stage
+                    && flow.recipe.question(self.stage) == Some(question.as_str())
+                    && flow.reviewed.as_ref() == accept.then_some(revision)
+                    && matches_material(self.stage, revision, files)
+            }
             Action::Decision {
                 accept,
                 revision,
                 files,
             } => {
-                let size = match self.stage {
-                    Stage::Requirements => files.len() == 1 && files[0].revision == *revision,
-                    Stage::Design => files.len() == 5,
-                    Stage::Implementation | Stage::Test => files.len() >= 9,
-                };
-                if !human || !size || !valid_files(files) || !valid_hex(revision, 64) {
+                if !human
+                    || !matches_material(self.stage, revision, files)
+                    || flow.reviewed.is_some()
+                {
                     return false;
                 }
                 if !accept {

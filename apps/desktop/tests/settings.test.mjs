@@ -248,6 +248,11 @@ function installDesktop(config = {}) {
         return {base: 'old', generation: args.edit ? 1 : 0, text: args.edit?.publish ? args.edit.text : '', draft: args.edit?.publish ? null : args.edit?.text, versions: [1]}
       case 'checkpoint':
         window.vote = args.vote
+        if (config.review) {
+          const done = args.vote?.review && args.vote.accept
+          return {scope:{project:'sample',run:1,template:1},version:args.vote ? 2 : 1,run:1,stage:'Design',
+            review:done ? null : config.review,action:done ? '冻结设计' : '通过附加评审',issues:[],revision:'xyz',files:[],operator:'local',material:'设计'}
+        }
         return {scope:{project:'sample',run:1,template:3},operator:'local',files:[{name:'docs/01-srs.md',bytes:12,revision:'a'.repeat(64)}],
           version: 1, run: 1, stage: args.vote ? 'Design' : 'Requirements', revision: 'abc', material: '<b>内容</b>', action: '确认', issues: args.vote ? ['缺少设计'] : []}
       case 'dashboard':
@@ -1366,6 +1371,65 @@ test('provider is pinned to each handoff', async function switchProvider(t) {
   assert.equal(await page.textContent('#agent-draft'),'')
   assert.match(await page.textContent('#agent-key'), /GEMINI_API_KEY/)
   assert.equal(await page.isVisible('#agent-peer'),false)
+})
+
+/** 四个出口与编译前图共享撤销、预演和保存。窄屏下长问题不得挤出按钮。 */
+test('stage cards persist questions and participate in undo and preview', async function stageCards(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe summary')
+  await page.waitForSelector('#recipe-review')
+  assert.equal(await page.locator('#recipe-stages button').count(),4)
+  await page.fill('#recipe-review','设计能兼容旧版吗？')
+  await page.click('#recipe-undo')
+  assert.equal(await page.inputValue('#recipe-review'),'')
+  await page.click('#recipe-redo')
+  assert.equal(await page.inputValue('#recipe-review'),'设计能兼容旧版吗？')
+  await page.click('#recipe-stages [data-stage=Implementation]')
+  assert.match(await page.textContent('#recipe-guidance'),/单测/)
+  await page.fill('#recipe-review','x'.repeat(150))
+  await page.setViewportSize({width:680,height:800})
+  for (const colorScheme of ['light','dark']) {
+    await page.emulateMedia({colorScheme})
+    assert.equal(await page.locator('#recipe-stages').evaluate(el => el.scrollWidth<=el.clientWidth),true)
+  }
+  await page.fill('#recipe-review','')
+  await page.click('#recipe-preview')
+  await page.waitForFunction(() => document.querySelector('#recipe-status').textContent.includes('设计附加评审'))
+  assert.equal(await page.evaluate(() => window.graph.version),0)
+  await page.click('#recipe-save')
+  await page.waitForFunction(() => window.graph.version===1)
+  assert.deepEqual(await page.evaluate(() => window.graph.reviews),[{stage:'Design',question:'设计能兼容旧版吗？'}])
+  await page.click('#recipe-stages [data-stage=Design]')
+  assert.equal(await page.inputValue('#recipe-review'),'设计能兼容旧版吗？')
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  assert.equal(await page.inputValue('#recipe-review'),'')
+  assert.doesNotMatch(await page.textContent('#recipe-stages'),/兼容旧版/)
+})
+
+/** 附加评审拒绝保留当前阶段，用户须重新输入意见才能通过，再次确认才能批准。 */
+test('stage review retains the original approval after a separate vote', async function reviewVote(t) {
+  const review = '<b>是否兼容旧版？</b>'
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),review})
+  await page.click('#home-open')
+  await page.click('a[href="#review"]')
+  await page.waitForSelector('#revise-review')
+  assert.equal(await page.locator('#review-question b').count(),0)
+  await page.fill('#review-note','请先补充')
+  await page.click('#revise-review')
+  await page.click('#decision button[value=accept]')
+  await page.waitForFunction(() => window.vote?.accept===false)
+  assert.equal(await page.evaluate(() => window.vote.review),review)
+  assert.equal(await page.inputValue('#review-note'),'')
+  await page.fill('#review-note','复查通过')
+  await page.click('#approve-stage')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#review-question',{state:'hidden'})
+  assert.equal(await page.textContent('#approve-stage'),'冻结设计')
+  assert.equal(await page.inputValue('#review-note'),'')
+  assert.equal(await page.evaluate(() => window.vote.review),review)
 })
 
 /** 修改分支后用真实 DOM 核对箭头、依赖、预演与显式保存边界。 */

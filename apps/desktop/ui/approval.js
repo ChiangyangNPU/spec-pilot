@@ -15,6 +15,8 @@ function initializeApproval(bridge) {
   const material = document.querySelector('#review-material')
   const issues = document.querySelector('#review-issues')
   const note = document.querySelector('#review-note')
+  const question = document.querySelector('#review-question')
+  const revise = document.querySelector('#revise-review')
   const accept = document.querySelector('#approve-stage')
   const reject = document.querySelector('#reject-stage')
   const refresh = document.querySelector('#review-refresh')
@@ -25,6 +27,8 @@ function initializeApproval(bridge) {
   function clear() {
     title.textContent = note.value = revision.textContent = material.textContent = issues.textContent = ''
     identity.textContent = count.textContent = files.textContent = ''
+    question.textContent = ''
+    question.hidden = revise.hidden = true
     evidence.open = false
     panel.hidden = true
   }
@@ -46,8 +50,10 @@ function initializeApproval(bridge) {
     issues.textContent = point.issues.slice(0, 40).join('\n')
     status.textContent = point.issues.length ? '有 ' + point.issues.length + ' 项待处理，最多显示前 40 项。' : '请逐项核对正式版与环境。审批意见将保存在本机。'
     accept.textContent = point.action
-    if (point.stage === 'Test' && !point.issues.length) status.textContent = '确认后将把八份文档和源码原文保存在本机项目库，请核对验收范围。'
-    reject.disabled = false
+    question.hidden = revise.hidden = !point.review
+    question.textContent = point.review ? '附加评审 · ' + point.review + '\n通过后仍需单独确认阶段决定。' : ''
+    if (point.stage === 'Test' && !point.review && !point.issues.length) status.textContent = '确认后将把八份文档和源码原文保存在本机项目库，请核对验收范围。'
+    revise.disabled = reject.disabled = false
     accept.disabled = point.issues.length > 0
   }
 
@@ -56,7 +62,7 @@ function initializeApproval(bridge) {
     const current = view
     if (!current || current.busy) return
     const target = event?.currentTarget
-    const voting = target === accept || target === reject
+    const voting = target === accept || target === reject || target === revise
     if (voting && !note.value.trim()) {
       status.textContent = '请先填写审阅意见。'
       note.focus()
@@ -70,6 +76,7 @@ function initializeApproval(bridge) {
       if (current !== view || current.busy || current.point !== seen || target.disabled || opinion !== note.value.trim()) return
     }
     const vote = voting ? {command: crypto.randomUUID(), scope: seen.scope, expected: seen.version, revision: seen.revision, accept: target === accept, note: opinion} : null
+    if (vote && seen.review && target !== reject) vote.review = seen.review
     current.busy = refresh.disabled = panel.inert = true
     status.textContent = '核对输入版本中…'
     try {
@@ -84,7 +91,7 @@ function initializeApproval(bridge) {
       }
     } catch (error) {
       if (view !== current) return
-      accept.disabled = reject.disabled = true
+      accept.disabled = revise.disabled = reject.disabled = true
       status.textContent = typeof error === 'string' ? error : '审批不可用，请刷新。'
     } finally {
       current.busy = false
@@ -96,7 +103,7 @@ function initializeApproval(bridge) {
   function enter() {
     if (location.hash === '#review') review()
   }
-  for (const button of [accept, reject, refresh]) button.addEventListener('click', review)
+  for (const button of [accept, revise, reject, refresh]) button.addEventListener('click', review)
   window.addEventListener('hashchange', enter)
   /** 更换项目清除已读正文和未提交的意见。 */
   return function select(selection) {

@@ -120,6 +120,15 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #agent-selected:empty { display: none; }
 
 /* 图形按内容滚动，选中态沿用应用配色。 */
+/* 四个固定出口与编译前检查共用一份草稿。长问题在卡片内折行，完整文字可在输入框核对。 */
+#recipe-stages { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(172px,100%),1fr)); gap: 10px; margin-bottom: 14px; }
+#recipe-stages button { display: grid; align-content: start; gap: 7px; padding: 13px; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#recipe-stages button[aria-pressed=true] { border-color: var(--accent); background: var(--soft); }
+#recipe-stages b { color: var(--accent); }
+#recipe-stages small { margin: 0; }
+#recipe-stages span { font-size: 13px; line-height: 1.6; }
+#recipe-review { display: block; width: 100%; margin: 9px 0; padding: 9px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
+#review-question { padding: 12px; background: var(--soft); border-left: 3px solid var(--accent); white-space: pre-wrap; }
 #recipe .tools { margin-block: 12px; }
 .flow-map { overflow: auto; background: var(--nav); border-radius: 12px; }
 .flow-map > div { position: relative; margin: auto; }

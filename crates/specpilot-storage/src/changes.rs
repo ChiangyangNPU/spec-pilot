@@ -123,6 +123,7 @@ impl ProjectStore {
                 return Err("工作区复核未通过。".into());
             }
             flow.proof = None;
+            flow.reviewed = None;
             flow.observations = None;
             let detail = undo
                 .iter()

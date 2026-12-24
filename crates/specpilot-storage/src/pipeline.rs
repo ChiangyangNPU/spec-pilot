@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use specpilot_core::{
     flow::{Flow, Life, ObservationSet, Proof},
     repair::*,
-    Stage, Strategy,
+    Stage,
 };
 use specpilot_executor::rust_runner::{Case, Expectation, RustRunner, Verification};
 use specpilot_workspace::{artifact, publish, Documents, Source, FILES};
@@ -332,7 +332,7 @@ impl ProjectStore {
             tasks,
             repair: replay(&flow)?.state().clone(),
             ready: flow.proof.as_ref().is_some_and(|p| !p.results.is_empty()),
-            behavior: flow.stage == Stage::Test || flow.strategy == Strategy::Automatic,
+            behavior: flow.run_behavior(),
         })
     }
 
@@ -458,7 +458,9 @@ pub fn execute(
     {
         return Err("请先修改源码并填写本轮修复根因。".into());
     }
-    let behavior = flow.stage == Stage::Test || flow.strategy == Strategy::Automatic;
+    // 新执行成功结算后旧评审失效。外层在失败时丢弃候选，不污染原快照。
+    flow.reviewed = None;
+    let behavior = flow.run_behavior();
     let plan = cases(&docs)?;
     let route = crate::recipe::evaluate(&flow.recipe, &flow.library, &docs, &source)?;
     let mut route_summary = format!("流程 v{} · 预演 {}", flow.recipe.version, route.summary());

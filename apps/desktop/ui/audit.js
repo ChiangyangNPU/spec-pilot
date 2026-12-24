@@ -18,12 +18,13 @@ function describeAudit(audit) {
   const roles = {General:'通用',Analyst:'需求分析',Architect:'架构设计',Developer:'开发',Tester:'测试'}
   const stages = {Requirements:'需求',Design:'设计',Implementation:'编码',Test:'测试'}
   const actions = {Control:'运行控制', Knowledge:'应用知识', Guidance:'人工指引', Dispatch:'授权派发',
-    Settlement:'任务结算', Interrupted:'中断恢复', Publication:'发布文件', Decision:action.accept?'批准':'退回'}
+    Review:action.accept?'通过附加评审':'附加评审要求修改', Settlement:'任务结算', Interrupted:'中断恢复', Publication:'发布文件', Decision:action.accept?'批准':'退回'}
   const who = actor.kind === 'Local' ? '本机用户 ' + actor.id :
     actor.kind === 'Agent' ? [actor.provider,roles[actor.role],actor.reviewing?'独立评审':'作者'].join(' · ') : 'Rust 运行服务'
   return [
     stages[stage] + '阶段 · ' + actions[action.kind] + ' · ' + who,
     '项目 ' + scope.project + ' · 冻结模板 v' + scope.template,
+    action.question && '评审问题 · ' + action.question,
     action.revision && '输入修订 · ' + action.revision,
     action.files && describeArtifacts(action.files)
   ].filter(Boolean).join('\n')

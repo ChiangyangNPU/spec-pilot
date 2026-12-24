@@ -1,4 +1,26 @@
 /** 仅编辑声明式节点和依赖，图形布局与宿主的实际调度分开。 */
+/** 只描述固定契约，是否停在某个出口由 Rust 根据冻结模板和证据决定。 */
+const stageContracts = {
+  Requirements:['需求','需求规格','人工确认'],
+  Design:['设计','约束、设计、任务与用例','冻结设计'],
+  Implementation:['编码','编译、单测与技术审查','按策略放行'],
+  Test:['测试','行为断言与测试报告','人工验收']
+}
+
+/**
+ * 按固定顺序显示根模板中的附加问题，供预演和模板对比共用。
+ * @param {object} graph 工作区草稿或冻结模板。
+ * @returns {string[]} 问题按纯文本转义，空配置不改变旧摘要。
+ */
+function describeReviews(graph) {
+  const lines = []
+  for (const [stage,[name]] of Object.entries(stageContracts)) {
+    const review = graph.reviews?.find(item => item.stage === stage)
+    if (review) lines.push(name + '附加评审 · ' + JSON.stringify(review.question))
+  }
+  return lines
+}
+
 /** 固定操作与审阅问题共用只读文案，预演中不解释为任意命令。 */
 function actionName(action) {
   return action?.Approval ?? ({Check:'代码检查',Build:'构建',Test:'单元测试'})[action]
@@ -59,8 +81,66 @@ function initializeRecipe(bridge) {
   const catalog = initializeCatalog(bridge,currentView,applyTemplate,board.flush,custom.unapplied)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
 
+  const question = field('review')
+  const cards = field('stages')
+  let selected = 'Design'
+
+  /** 在同一组卡片间切换，只更新当前问题的编辑位置，不产生模板修改。 */
+  function chooseStage(event) {
+    if (!view?.graph || view.busy) return
+    selected = event.currentTarget.dataset.stage
+    renderStages()
+  }
+
+  for (const [stage,[name,material,exit]] of Object.entries(stageContracts)) {
+    const card = document.createElement('button')
+    card.type = 'button'
+    card.dataset.stage = stage
+    const title = document.createElement('b')
+    title.textContent = '0' + (cards.childElementCount + 1) + '  ' + name
+    const scope = document.createElement('small')
+    scope.textContent = material
+    const gate = document.createElement('small')
+    gate.textContent = '→ ' + exit
+    card.append(title,scope,document.createElement('span'),gate)
+    card.addEventListener('click',chooseStage)
+    cards.append(card)
+  }
+
+  /** 渲染各出口及其完整问题。连续输入期间保留选区与输入法状态。 */
+  function renderStages(editing = false) {
+    const graph = view?.graph
+    field('phases').hidden = !graph
+    field('label').textContent = graph ? stageContracts[selected][0] + ' · 附加评审问题' : ''
+    if (!editing) question.value = graph?.reviews?.find(item => item.stage === selected)?.question ?? ''
+    for (const card of cards.children) {
+      const stage = card.dataset.stage
+      const review = graph?.reviews?.find(item => item.stage === stage)
+      card.setAttribute('aria-pressed',String(selected === stage))
+      card.querySelector('span').textContent = review ? '评审 · ' + review.question : '无需附加评审'
+    }
+    field('guidance').textContent = selected === 'Implementation'
+      ? '添加后，自动流也将在单测完成后等待评审和放行，再进入行为测试。'
+      : '通过附加评审后仍需完成原审批。删除问题即可移除该评审，含阶段评审的模板只能作为根模板。'
+  }
+
+  /** 按固定阶段顺序写回同一份草稿，空问题删除配置，复用画布的撤销与重做历史。 */
+  function changeReview() {
+    if (!view?.graph || view.busy) return
+    board.record('review-' + selected)
+    const graph = view.graph
+    const entries = new Map((graph.reviews ?? []).map(item => [item.stage,item.question]))
+    entries.set(selected,question.value.trim())
+    graph.reviews = Object.keys(stageContracts).filter(stage => entries.get(stage)).map(stage => ({stage,question:entries.get(stage)}))
+    view.dirty = true
+    status.textContent = '基于 v' + graph.version + ' · 尚未保存'
+    renderStages(true)
+  }
+  question.addEventListener('input',changeReview)
+
   /** 依赖列向右排列。未完成或带环的图也允许点击和修正。 */
   function draw() {
+    renderStages()
     field('title').value = view.graph.name ?? ''
     field('parallel').value = String(view.graph.parallel ?? 1)
     const steps = view.graph.steps
@@ -205,7 +285,7 @@ function initializeRecipe(bridge) {
         board.reset(saved)
         catalog.reset(true)
       }
-      status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+routeDescription(route) : '下次新建运行时生效')
+      status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+[...describeReviews(graph),routeDescription(route)].join(' / ') : '下次新建运行时生效')
       draw()
     } catch (error) {
       if (view === current) status.textContent = typeof error === 'string' ? error : '模板暂不可用，请重新加载。'
@@ -222,6 +302,8 @@ function initializeRecipe(bridge) {
   /** 清除旧图和输入，不为未选择项目开放模板操作。 */
   function select(selection) {
     view = selection == null ? null : {selection}
+    selected = 'Design'
+    renderStages()
     board.reset()
     panel.hidden = !view
     panel.inert = panel.open = false

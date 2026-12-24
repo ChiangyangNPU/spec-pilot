@@ -16,6 +16,9 @@ use std::path::Path;
 pub struct Vote {
     /// 检查点返回的项目、运行与冻结模板，不能跨项目复用。
     pub scope: RunRef,
+    /// 只有提交附加评审时才回传问题原文。缺省值保持旧命令指纹兼容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
     /// 幂等键。
     pub command: String,
     /// 看到的研发事件版本。
@@ -45,6 +48,8 @@ pub struct Checkpoint {
     pub stage: Stage,
     /// 与本次决定绑定的输入摘要。
     pub revision: String,
+    /// 当前尚需回答的模板问题，普通阶段决定时为空。
+    pub review: Option<String>,
     /// 需要人工审阅的正式文件。
     pub material: String,
     /// 按规则定位的问题。
@@ -156,6 +161,12 @@ fn inspect(
         Decision::Continue => "完成技术审阅并继续",
         Decision::Blocked => "请先处理阻塞项",
     };
+    let review = flow.pending_review(&revision).map(str::to_owned);
+    let action = if review.is_some() && issues.is_empty() {
+        "通过附加评审"
+    } else {
+        action
+    };
     let mut material = String::new();
     let mut artifacts = Vec::new();
     // 用同一对路径和正文同时生成显示内容与修订，确保空文件也占有明确位置。
@@ -178,6 +189,7 @@ fn inspect(
     Checkpoint {
         scope: identity.scope(flow),
         operator: identity.operator.clone(),
+        review,
         files: artifacts,
         run: flow.run,
         version,
@@ -250,7 +262,7 @@ impl ProjectStore {
         vote: Option<Vote>,
     ) -> Result<Option<Checkpoint>, StoreError> {
         let (version, flow) = self.head()?;
-        let active = flow.filter(|flow| flow.status == Life::Active);
+        let active = flow.filter(|flow| flow.status == Life::Active && flow.pending.is_empty());
         if let Some(v) = vote {
             if let Some(key) = self.pending(&v.command, v.expected, &("vote", &v))? {
                 let flow = active.ok_or(StoreError::Busy)?;
@@ -266,11 +278,41 @@ impl ProjectStore {
                 {
                     return Err(StoreError::Unsupported);
                 }
-                let (next, label) = if v.accept {
-                    (flow.approve(&v.revision), point.action)
+                // 正常退回需求始终可用。额外问题只能在同阶段处理，不能复用同一票放行。
+                let (next, label, action) = if let Some(question) = v.review {
+                    let next = flow.review(&v.revision, &question, v.accept);
+                    let label = if v.accept {
+                        "通过附加评审"
+                    } else {
+                        "附加评审要求修改"
+                    };
+                    (
+                        next,
+                        label,
+                        Action::Review {
+                            question,
+                            accept: v.accept,
+                            revision: point.revision,
+                            files: point.files,
+                        },
+                    )
                 } else {
-                    (flow.revise(), "退回需求")
+                    let (next, label) = if v.accept {
+                        (flow.approve(&v.revision), point.action)
+                    } else {
+                        (flow.revise(), "退回需求")
+                    };
+                    (
+                        next,
+                        label,
+                        Action::Decision {
+                            accept: v.accept,
+                            revision: point.revision,
+                            files: point.files,
+                        },
+                    )
                 };
+                let next = next.ok_or(StoreError::Unsupported)?;
                 if docs != documents(root) || source != stage_source(root, &flow)? {
                     return Err(StoreError::Busy);
                 }
@@ -278,7 +320,7 @@ impl ProjectStore {
                     "本机用户 · {:?} · {label} · {}\n{note}",
                     flow.stage, v.revision
                 );
-                let archive = if v.accept && flow.stage == Stage::Test {
+                let archive = if next.status == Life::Delivered {
                     Some(
                         serde_json::to_string(&(docs.0, source))
                             .map_err(|_| StoreError::Unsupported)?,
@@ -286,23 +328,9 @@ impl ProjectStore {
                 } else {
                     None
                 };
-                let mut event = self.audit.local(
-                    &flow,
-                    Action::Decision {
-                        accept: v.accept,
-                        revision: point.revision,
-                        files: point.files,
-                    },
-                );
+                let mut event = self.audit.local(&flow, action);
                 event.archive = archive;
-                self.record(
-                    &v.command,
-                    version,
-                    &key,
-                    &next.ok_or(StoreError::Unsupported)?,
-                    &detail,
-                    event,
-                )?;
+                self.record(&v.command, version, &key, &next, &detail, event)?;
             }
             return self.checkpoint(root, None);
         }
@@ -350,6 +378,7 @@ mod tests {
         assert_eq!(point.files[0].name, FILES[1]);
         let vote = |note: &str| {
             Some(Vote {
+                review: None,
                 scope: point.scope.clone(),
                 expected: 1,
                 command: "yes".into(),
@@ -396,6 +425,7 @@ mod tests {
         assert!(stale.issues.iter().any(|i| i.contains("确认与环境")));
         let vote = |accept| {
             Some(Vote {
+                review: None,
                 scope: stale.scope.clone(),
                 command: "review".into(),
                 expected: 2,

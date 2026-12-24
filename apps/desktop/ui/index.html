@@ -180,7 +180,7 @@
       <p id="center-empty">从项目首页打开本机目录，即可查看研发运行。</p>
       <details class="panel" id="recipe" hidden>
         <summary>流水线编辑器 · 新运行模板</summary>
-        <p>调整编译前的附加检查。点击图中节点配置前置依赖与分支。保存只影响新建运行，审批和测试仍须通过。</p>
+        <p>为阶段出口添加评审，或在下方编排编译前的节点与分支。保存只影响新建运行。</p>
         <details id="templates" hidden>
           <summary>模板中心 · 历史版本与跨项目复用</summary>
           <div class="tools">
@@ -210,6 +210,14 @@
         </div>
         <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
+        <section id="recipe-phases" aria-label="阶段编排" hidden>
+          <h3>阶段编排</h3>
+          <div id="recipe-stages" role="group" aria-label="选择需要评审的阶段"></div>
+          <label for="recipe-review" id="recipe-label"></label>
+          <input id="recipe-review" maxlength="160" placeholder="留空沿用原流程，例如填写「是否兼容旧版接口？」">
+          <small id="recipe-guidance"></small>
+          <h3>编译前检查</h3>
+        </section>
         <section id="recipe-library" hidden aria-label="节点库">
           <div class="tools">
             <b>节点库</b>
@@ -384,6 +392,7 @@
       <p id="review-status" role="status">请先打开项目并创建运行。</p>
       <div id="review-body" hidden>
         <div class="panel"><h2 id="review-title"></h2><p id="review-version"></p>
+          <p id="review-question" hidden></p>
           <details id="review-evidence">
             <summary id="review-count"></summary>
             <p id="review-identity"></p>
@@ -395,7 +404,7 @@
         <div class="panel">
           <label for="review-note">本机用户 · 审阅意见</label>
           <textarea rows="3" id="review-note" maxlength="500" placeholder="记录核对内容、环境限制或退回理由。请勿输入凭据。"></textarea>
-          <div class="tools"><button type="button" class="primary" id="approve-stage"></button><button type="button" id="reject-stage">退回需求</button></div>
+          <div class="tools"><button type="button" class="primary" id="approve-stage"></button><button type="button" id="revise-review" hidden>要求修改，留在本阶段</button><button type="button" id="reject-stage">退回需求</button></div>
         </div>
       </div>
     </section>

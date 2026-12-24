@@ -67,6 +67,16 @@ fn serial() -> u8 {
     1
 }
 
+/// 插入固定阶段出口之前的单次本机评审。配置不能更换阶段顺序或关闭门禁。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageReview {
+    /// 评审所绑定的阶段材料。
+    pub stage: crate::Stage,
+    /// 与模板一起冻结的单行问题，不解释为可执行指令。
+    pub question: String,
+}
+
 /// 不可变的项目模板快照。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +89,9 @@ pub struct Recipe {
     /// 当前实例内同时运行的最大角色任务数，范围 1 至 4。
     #[serde(default = "serial")]
     pub parallel: u8,
+    /// 每个阶段最多一项。无评审的旧图维持原序列化结果和断点摘要。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<StageReview>,
     /// 节点与边，不包含任何命令行。
     pub steps: Vec<Step>,
 }
@@ -108,6 +121,7 @@ impl Default for Recipe {
             version: 0,
             name: String::new(),
             parallel: serial(),
+            reviews: Vec::new(),
             steps: vec![
                 Step {
                     kind: Kind::Source,
@@ -130,6 +144,14 @@ impl Default for Recipe {
     }
 }
 impl Recipe {
+    /// 在根模板中按固定阶段查找附加问题。旧图没有额外停点。
+    pub fn question(&self, stage: crate::Stage) -> Option<&str> {
+        self.reviews
+            .iter()
+            .find(|item| item.stage == stage)
+            .map(|item| item.question.as_str())
+    }
+
     /// 校验依赖并计算稳定拓扑顺序，允许界面先放出口后添检查。
     ///
     /// # Errors
@@ -144,6 +166,22 @@ impl Recipe {
         }
         if !(1..=4).contains(&self.parallel) {
             return Err("Agent 并发上限须在 1 至 4 之间。".into());
+        }
+        for (i, item) in self.reviews.iter().enumerate() {
+            let question = &item.question;
+            if self.reviews[..i]
+                .iter()
+                .any(|seen| seen.stage == item.stage)
+            {
+                return Err("每个阶段只能配置一次附加评审。".into());
+            }
+            if question.is_empty()
+                || question.trim() != question
+                || question.chars().count() > 160
+                || question.chars().any(char::is_control)
+            {
+                return Err("评审问题须为 1 至 160 个字符的单行文字，首尾不能留空。".into());
+            }
         }
         let kinds: BTreeSet<_> = self.steps.iter().map(|s| s.kind).collect();
         if self.version < 0 || kinds.len() != self.steps.len() || !kinds.contains(&Execute) {
@@ -224,6 +262,11 @@ impl Recipe {
                 .checked_sub(graph.steps.len())
                 .ok_or("流程展开不能超过 64 个节点。")?;
             graph.validate()?;
+            if depth > 0 && !graph.reviews.is_empty() {
+                return Err(
+                    "含阶段评审的模板不能作为编译前子流程，请复制并移除评审后再引用。".into(),
+                );
+            }
             for version in graph.steps.iter().filter_map(|step| step.subflow) {
                 if let std::collections::btree_map::Entry::Vacant(slot) = library.entry(version) {
                     let child = fetch(version)?;

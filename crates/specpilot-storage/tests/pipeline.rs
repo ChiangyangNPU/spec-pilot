@@ -20,7 +20,7 @@ use std::{
 };
 
 /// 准备完整级契约和真实源码，报告必须由运行器产生。
-fn prepare(root: &Path, strategy: Strategy) -> ProjectStore {
+fn start_project(root: &Path, strategy: Strategy) -> ProjectStore {
     let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/rust-echo");
     for i in [0, 1, 2, 3, 4, 5, 7, 8] {
         publish(root, i, "", &artifact(&example, i).unwrap()).unwrap()
@@ -36,6 +36,12 @@ fn prepare(root: &Path, strategy: Strategy) -> ProjectStore {
             None,
         )
         .unwrap();
+    store
+}
+
+/// 无额外前置评审的运行可直接冻结样例设计。
+fn prepare(root: &Path, strategy: Strategy) -> ProjectStore {
+    let mut store = start_project(root, strategy);
     approve(root, &mut store);
     approve(root, &mut store);
     store
@@ -49,6 +55,7 @@ fn approve(root: &Path, store: &mut ProjectStore) {
         .checkpoint(
             root,
             Some(Vote {
+                review: None,
                 scope: point.scope.clone(),
                 accept: true,
                 command: format!("vote-{}", point.version),
@@ -251,6 +258,7 @@ fn fail_repair_accept() {
         .checkpoint(
             root,
             Some(Vote {
+                review: None,
                 scope: point.scope.clone(),
                 accept: true,
                 command: "late".into(),
@@ -275,6 +283,7 @@ fn fail_repair_accept() {
         .checkpoint(
             root,
             Some(Vote {
+                review: None,
                 scope: point.scope,
                 accept: true,
                 command: format!("vote-{}", point.version),
@@ -324,6 +333,121 @@ fn fail_repair_accept() {
     )
     .unwrap();
     assert!(store.delivery(event).is_err());
+}
+
+/// 按最新显示的问题作答。重发同一份票不会代替正式批准或多记一次。
+fn answer(root: &Path, store: &mut ProjectStore, stage: Stage, accept: bool) {
+    let seen = store.checkpoint(root, None).unwrap().unwrap();
+    assert_eq!(seen.stage, stage);
+    assert!(seen.issues.is_empty(), "{:?}", seen.issues);
+    assert!(seen.review.is_some());
+    let vote = |question: Option<String>| {
+        Some(Vote {
+            review: question,
+            scope: seen.scope.clone(),
+            command: format!("review-{}", seen.version),
+            expected: seen.version,
+            accept,
+            revision: seen.revision.clone(),
+            note: "本次核对意见".into(),
+        })
+    };
+    if accept {
+        assert!(store.checkpoint(root, vote(None)).is_err());
+    }
+    assert!(store
+        .checkpoint(root, vote(Some("其他问题".into())))
+        .is_err());
+    for _ in 0..2 {
+        let next = store
+            .checkpoint(root, vote(seen.review.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.version, seen.version + 1);
+        assert_eq!(next.stage, stage);
+        assert_eq!(next.review.is_none(), accept);
+        assert!(store.delivery(next.version).is_err());
+    }
+}
+
+/// 配置全部阶段并发布另一模板。真实单测与行为验证必须分开，附加问题不代替正式审批。
+#[test]
+fn stage_reviews_bind_frozen_inputs() {
+    use specpilot_core::recipe::{Recipe, StageReview};
+    use Stage::*;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    let graph = Recipe {
+        reviews: [Requirements, Design, Implementation, Test]
+            .into_iter()
+            .map(|stage| StageReview {
+                stage,
+                question: format!("{stage:?} 阶段是否兼容？"),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for invalid in ["", " 空格", "两\n行", &"字".repeat(161)] {
+        let mut bad = graph.clone();
+        bad.reviews[1].question = invalid.into();
+        assert!(db.recipe(root, Some(bad), true).is_err());
+    }
+    let mut duplicate = graph.clone();
+    duplicate.reviews.push(graph.reviews[0].clone());
+    assert!(db.recipe(root, Some(duplicate), false).is_err());
+    db.recipe(root, Some(graph), true).unwrap();
+    assert!(db.recipe(root, Some(parent(1, 1)), true).is_err());
+    drop(db);
+    let mut store = start_project(root, Strategy::Automatic);
+    store
+        .recipe(
+            root,
+            Some(Recipe {
+                version: 1,
+                ..Default::default()
+            }),
+            true,
+        )
+        .unwrap();
+    answer(root, &mut store, Requirements, true);
+    approve(root, &mut store);
+    answer(root, &mut store, Design, false);
+    let original = artifact(root, 2).unwrap();
+    let updated = format!("{original}\n");
+    publish(root, 2, &original, &updated).unwrap();
+    answer(root, &mut store, Design, true);
+    drop(store);
+    let mut store = ProjectStore::open(root, root).unwrap();
+    let point = store.checkpoint(root, None).unwrap().unwrap();
+    assert_eq!(point.scope.template, 1);
+    assert!(point.review.is_none());
+    publish(root, 2, &updated, &original).unwrap();
+    answer(root, &mut store, Design, true);
+    approve(root, &mut store);
+    assert!(!store.pipeline(root).unwrap().behavior);
+    verify(root, &mut store, false).unwrap();
+    assert!(artifact(root, 6).unwrap().is_empty());
+    answer(root, &mut store, Implementation, true);
+    approve(root, &mut store);
+    assert!(store.pipeline(root).unwrap().behavior);
+    verify(root, &mut store, false).unwrap();
+    answer(root, &mut store, Test, true);
+    approve(root, &mut store);
+    let timeline = store.workflow(None, None).unwrap();
+    assert_eq!(timeline.current.unwrap().status, Life::Delivered);
+    assert!(store.delivery(timeline.version).is_ok());
+    let count = timeline
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.audit.as_ref().unwrap().action,
+                specpilot_core::audit::Action::Review { .. }
+            )
+        })
+        .count();
+    assert_eq!(count, 6);
 }
 
 /// 两种非自动策略在编码后等待，进入测试仍必须跑冻结用例才能签收。

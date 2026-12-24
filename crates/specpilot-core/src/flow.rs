@@ -52,6 +52,9 @@ pub struct Flow {
     /// 设计、任务和用例的冻结摘要。
     #[serde(default)]
     pub frozen: String,
+    /// 本阶段附加评审同意的材料摘要。与运行内冻结模板共同决定是否需要再次审阅。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<String>,
     /// 正在执行的宿主任务名，仅作中断恢复标记。
     #[serde(default)]
     pub pending: String,
@@ -88,6 +91,7 @@ impl Flow {
                 status: Life::Active,
                 confirmed: String::new(),
                 frozen: String::new(),
+                reviewed: None,
                 pending: String::new(),
                 recipe: Default::default(),
                 library: Default::default(),
@@ -112,13 +116,47 @@ impl Flow {
 
 /// 每次审批只放行一个阶段。缺少前置确认或运行不活跃时不产生新状态。
 impl Flow {
+    /// 只有自动流且编码出口无附加评审时允许在编码阶段直接执行行为断言。
+    pub fn run_behavior(&self) -> bool {
+        self.stage == Stage::Test
+            || (self.stage == Stage::Implementation
+                && self.strategy == Strategy::Automatic
+                && self.recipe.question(Stage::Implementation).is_none())
+    }
+
+    /// 返回当前材料尚缺的评审问题。材料发生变化后不能沿用旧结论。
+    pub fn pending_review(&self, revision: &str) -> Option<&str> {
+        self.recipe
+            .question(self.stage)
+            .filter(|_| self.reviewed.as_deref() != Some(revision))
+    }
+
+    /// 仅记录附加评审，决定不得直接推进阶段。问题缺失、内容不符或已完成时拒绝。
+    pub fn review(&self, revision: &str, question: &str, accept: bool) -> Option<Self> {
+        if self.status != Life::Active
+            || !self.pending.is_empty()
+            || revision.is_empty()
+            || self.pending_review(revision) != Some(question)
+        {
+            return None;
+        }
+        let mut next = self.clone();
+        next.reviewed = accept.then(|| revision.to_owned());
+        Some(next)
+    }
+
     /// 由宿主在复核门禁和当前修订后调用。人工决定与策略出口使用相同的检查点。
     pub fn approve(&self, revision: &str) -> Option<Self> {
-        if self.status != Life::Active || revision.is_empty() {
+        if self.status != Life::Active
+            || !self.pending.is_empty()
+            || revision.is_empty()
+            || self.pending_review(revision).is_some()
+        {
             return None;
         }
         let mut next = self.clone();
         next.handoff = None;
+        next.reviewed = None;
         match self.stage {
             Stage::Requirements => {
                 next.confirmed = revision.into();

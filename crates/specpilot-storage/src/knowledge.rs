@@ -353,6 +353,7 @@ impl ProjectStore {
                         return Err("没有更新的知识。".into());
                     }
                     flow.knowledge = version;
+                    flow.reviewed = None;
                     flow.handoff = None;
                     self.record(
                         &ticket.command,

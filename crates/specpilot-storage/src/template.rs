@@ -104,7 +104,12 @@ mod tests {
         source
             .recipe(a.path(), Some(Recipe::default()), true)
             .unwrap();
-        source.recipe(a.path(), Some(graph()), true).unwrap();
+        let mut root = graph();
+        root.reviews.push(specpilot_core::recipe::StageReview {
+            stage: specpilot_core::Stage::Design,
+            question: "是否兼容旧接口？".into(),
+        });
+        source.recipe(a.path(), Some(root), true).unwrap();
         let bytes = source.template_bundle(2).unwrap().encode().unwrap();
         let bundle = TemplateBundle::decode(&bytes).unwrap();
         assert!(bundle.plan(i64::MAX).is_err());
@@ -129,6 +134,13 @@ mod tests {
         assert_eq!(target.recipe_version(1).unwrap().name, "本机");
         assert_eq!(target.recipe_version(2).unwrap().name, "");
         assert_eq!(target.recipe_version(3).unwrap().name, "复合");
+        assert_eq!(
+            target
+                .recipe_version(3)
+                .unwrap()
+                .question(specpilot_core::Stage::Design),
+            Some("是否兼容旧接口？")
+        );
         assert_eq!(
             target.template_bundle(3).unwrap().plan(0).unwrap(),
             bundle.plan(0).unwrap()
