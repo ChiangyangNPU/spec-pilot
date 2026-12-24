@@ -41,6 +41,7 @@ fn main() {
             environment::inspect_environment,
             codex::check_codex,
             codex::agent_turn,
+            codex::agent_schedule,
             codex::cancel_codex,
             probe::run_probe,
             probe::cancel_probe,

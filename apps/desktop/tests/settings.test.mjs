@@ -106,6 +106,11 @@ function installDesktop(config = {}) {
       case 'cancel_pipeline':
         if (args.id === 0) window.cancelExecution('已取消')
         return true
+      case 'agent_schedule':
+        window.queued = (window.queued ?? 0) + 1
+        args.onStarted.onmessage(0)
+        args.onText.onmessage('起草 → 评审')
+        return {completed: 2, candidate: '完整初稿', feedback: '需要修订', stopped: '已放弃授权'}
       case 'agent_turn':
         window.assignment = args.assignment
         args.onStarted.onmessage(0)
@@ -1010,4 +1015,21 @@ test('traceability distinguishes live and archived evidence', async function tra
   await page.click('#trace-live')
   await page.waitForSelector('#trace-body')
   assert.match(await page.textContent('#trace-status'), /工作区/)
+})
+
+/** 一次调度交给 Rust，拒绝最后一轮后评审仍与初稿配对，前端不能擅自补发。 */
+test('agent schedule preserves a reviewed draft on refusal', async function scheduled(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#agent"]')
+  await page.fill('#agent-input', '核对入口')
+  await page.click('#agent-schedule')
+  await page.waitForSelector('#agent-revise:enabled')
+  assert.equal(await page.textContent('#agent-draft'), '完整初稿')
+  assert.equal(await page.textContent('#agent-feedback'), '需要修订')
+  assert.match(await page.textContent('#agent-status'), /2 \/ 3/)
+  assert.equal(await page.evaluate(() => window.queued), 1)
+  assert.equal(await page.evaluate(() => window.assignment), undefined)
 })

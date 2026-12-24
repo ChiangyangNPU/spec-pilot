@@ -8,6 +8,7 @@ function initializeAgent(bridge, refresh) {
   const prompt = document.querySelector('#agent-input')
   const output = document.querySelector('#agent-output')
   const send = document.querySelector('#agent-send')
+  const schedule = document.querySelector('#agent-schedule')
   const stop = document.querySelector('#agent-cancel')
   const title = document.querySelector('#agent-run')
   const status = document.querySelector('#agent-status')
@@ -43,7 +44,7 @@ function initializeAgent(bridge, refresh) {
     document.querySelector('#pipeline').inert = busy
     prompt.disabled = role.disabled = busy
     peer.disabled = revise.disabled = busy || current?.flow?.status !== 'Active'
-    send.disabled = busy || current?.flow?.status !== 'Active'
+    schedule.disabled = send.disabled = busy || current?.flow?.status !== 'Active'
     stop.hidden = true
   }
 
@@ -86,6 +87,14 @@ function initializeAgent(bridge, refresh) {
     status.textContent = '请在系统窗口核对发送内容。'
     try {
       const assignment = {role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback}
+      if (button === schedule) {
+        const group = await bridge('agent_schedule', {selection: current.selection, ticket, assignment, onStarted, onText})
+        if (active !== request) return
+        if (group.candidate) present({...task, candidate: group.candidate, feedback: group.feedback})
+        output.dataset.completed = String(group.completed === 3)
+        status.textContent = '连续调度 · ' + group.completed + ' / 3 · ' + (group.stopped || '修订完成，请核对作者候选。')
+        return
+      }
       const result = await bridge('agent_turn', {selection: current.selection, ticket, assignment, onStarted, onText})
       if (active === request) {
         const done = result.status === 'Completed' && !!result.body?.trim()
@@ -103,7 +112,7 @@ function initializeAgent(bridge, refresh) {
       if (active === request) {
         active = null
         lock(false)
-        send.disabled = peer.disabled = revise.disabled = true
+        schedule.disabled = send.disabled = peer.disabled = revise.disabled = true
         await refresh()
       }
     }
@@ -124,7 +133,7 @@ function initializeAgent(bridge, refresh) {
       }
     }
   }
-  for (const button of [send, peer, revise]) button.addEventListener('click', start)
+  for (const button of [send, schedule, peer, revise]) button.addEventListener('click', start)
   stop.addEventListener('click', cancel)
   /** 仅在项目、运行或阶段发生变化时清空输出，刷新同一运行保留最后一轮回复。 */
   return function select(selection, snapshot) {
@@ -139,7 +148,7 @@ function initializeAgent(bridge, refresh) {
       status.textContent = '等待提交任务'
     }
     current = {selection, flow, version: snapshot?.version}
-    send.disabled = peer.disabled = revise.disabled = !!active || flow?.status !== 'Active'
+    schedule.disabled = send.disabled = peer.disabled = revise.disabled = !!active || flow?.status !== 'Active'
     title.textContent = flow?.status === 'Active' ? '当前运行 #' + flow.run : '请在运行中心创建或恢复运行。'
   }
 }

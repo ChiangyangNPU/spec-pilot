@@ -166,10 +166,12 @@
         <textarea rows="5" aria-label="Agent 任务" id="agent-input" placeholder="输入问题或粘贴已核对的材料，请勿包含凭据…"></textarea>
         <div class="tools">
           <button type="button" class="primary" disabled id="agent-send">核对并发送</button>
+          <button type="button" id="agent-schedule" disabled>连续起草、评审、修订</button>
           <button type="button" hidden id="agent-cancel">取消任务</button>
           <button type="button" class="jump" data-page="center">运行中心 →</button>
         </div>
       </div>
+      <p>连续调度最多发送三次请求，每次均须确认。中途停止后可以从已完成的候选手动接续。</p>
       <div id="handoff" hidden>
         <div class="tools"><h2 id="agent-author"></h2>
           <button type="button" id="agent-peer">发起独立评审</button>

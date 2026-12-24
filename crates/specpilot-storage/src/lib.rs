@@ -9,6 +9,7 @@ pub mod operation;
 pub mod pipeline;
 pub mod project;
 pub mod repairs;
+pub mod schedule;
 pub mod trace;
 pub mod workflow;
 

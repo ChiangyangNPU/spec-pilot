@@ -110,3 +110,68 @@ pub(crate) async fn agent_turn(
     })
     .await
 }
+
+/// 将整组任务绑定到同一项目、窗口与取消编号。每轮在后台线程独立确认后才能启动 CLI。
+///
+/// # Errors
+/// 项目锁、版本或程序不可用时拒绝。中途退出由调度结果携带最后有效候选。
+#[tauri::command]
+pub(crate) async fn agent_schedule(
+    window: WebviewWindow,
+    state: State<'_, CodexState>,
+    selection: u32,
+    ticket: specpilot_storage::operation::Ticket,
+    assignment: specpilot_storage::collaboration::Assignment,
+    on_started: Channel<u32>,
+    on_text: Channel<String>,
+) -> Result<specpilot_storage::schedule::Schedule, String> {
+    use tauri::Manager;
+    let run = state.0.begin()?;
+    let cli = Installation::locate().ok_or("未发现 Codex 原生程序。")?;
+    let app = window.app_handle().clone();
+    crate::project::with_project(app, selection, move |_, store| {
+        on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
+        // 原生确认覆盖本轮已合成的材料。下一轮的文本只能在前一轮成功后构造。
+        let authorize = |label: &str, prompt: &str| {
+            on_text
+                .send(format!("\n—— {label} ——\n"))
+                .map_err(|_| "输出通道已关闭。")?;
+            let notice = format!(
+                "{}\n{label}\n本轮将使用 OPENAI_API_KEY 连接 OpenAI，可能产生费用。\
+                 只发送以下材料和 CLI 必要上下文。禁止工具，临时目录不保证系统级隔离。\
+                 取消将停止后续任务。\n\n{prompt}",
+                cli.path().display()
+            );
+            if window
+                .dialog()
+                .message(notice)
+                .parent(&window)
+                .title("允许本轮模型请求？")
+                .buttons(MessageDialogButtons::OkCancel)
+                .blocking_show()
+            {
+                Ok(())
+            } else {
+                Err("已放弃本轮授权。".into())
+            }
+        };
+        // 每次 stream 启动独立进程。只把正常完成的正文交给下一个角色。
+        let dispatch = |step: usize, prompt: String| {
+            let mut body = String::new();
+            let id = u64::from(run.id) * 3 + step as u64;
+            let report = cli
+                .stream(id, prompt, &run.cancelled, |text| {
+                    body.push_str(text);
+                    on_text.send(text.to_owned()).is_ok()
+                })
+                .map_err(String::from)?;
+            if report.completed() {
+                Ok(body)
+            } else {
+                Err(format!("会话未完成 · {:?}", report.status))
+            }
+        };
+        store.schedule(ticket, assignment, &run.cancelled, authorize, dispatch)
+    })
+    .await
+}
