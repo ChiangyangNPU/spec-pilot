@@ -22,11 +22,11 @@ pub(super) fn task_id(text: &str) -> bool {
     TASK.is_match(text)
 }
 /// 仅取显式编号，排序去重方便覆盖集合比对。
-fn ids(text: &str) -> BTreeSet<&str> {
+pub(super) fn ids(text: &str) -> BTreeSet<&str> {
     IDS.find_iter(text).map(|m| m.as_str()).collect()
 }
 /// 判断需求编号，拒绝空后缀和嵌入正文的编号。
-fn requirement(id: &str) -> bool {
+pub(super) fn requirement(id: &str) -> bool {
     (id.starts_with("FR-") || id.starts_with("NFR-")) && ids(id).contains(id)
 }
 /// 提取定义并检查重复与必填内容。相同 ID 不得以末行覆盖前行。

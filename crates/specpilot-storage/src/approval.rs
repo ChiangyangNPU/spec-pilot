@@ -179,6 +179,15 @@ impl ProjectStore {
     /// # Errors
     /// 事件缺失、类型错误或历史副本变化时拒绝。
     pub fn delivery(&self, event: i64) -> Result<String, StoreError> {
+        let (flow, docs, source) = self.archived(event)?;
+        Ok(inspect(&flow, event, &docs, &source).material)
+    }
+
+    /// 矩阵与归档查看共用同一份已核验的历史输入，拒绝回退到工作树。
+    ///
+    /// # Errors
+    /// 非验收事件、材料损坏或证明不匹配时拒绝。
+    pub(crate) fn archived(&self, event: i64) -> Result<(Flow, Documents, Source), StoreError> {
         let (json, state): (String, String) = self.db.query_row(
             "SELECT files,state FROM deliveries JOIN workflow ON seq=event WHERE event=?",
             [event],
@@ -193,7 +202,7 @@ impl ProjectStore {
         {
             return Err(StoreError::Unsupported);
         }
-        Ok(inspect(&flow, event, &docs, &source).material)
+        Ok((flow, docs, source))
     }
 
     /// 查看或提交检查点。提交后返回最新检查点，终态和非活动运行返回空。

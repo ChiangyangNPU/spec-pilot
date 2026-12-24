@@ -1,8 +1,10 @@
 //! 固定版 Markdown 契约。仅分析快照，绝不执行文档中的命令、链接和代码块。
 #![deny(missing_docs)]
 mod rules;
+mod trace;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+pub use trace::TraceRow;
 
 /// 编号固定，最后一项位于根目录。
 pub const FILES: [&str; 8] = [

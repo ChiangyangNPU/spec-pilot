@@ -81,6 +81,10 @@ function installDesktop(config = {}) {
         args.onStarted.onmessage(0)
         if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
         return new Promise(resolve => { window.codexDone = resolve })
+      case 'trace_matrix':
+        window.traceRequest = args
+        if (window.traceFailure) throw '无法核验交付副本。'
+        return {...config.trace, event: args.event}
       case 'compare_text': {
         window.comparison = args
         const removed = args.before.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0
@@ -962,4 +966,48 @@ test('review pages preserve drafts and reject stale input', async function diff(
   await page.waitForFunction(() => document.querySelector('#pipe-status').textContent.includes('已变化'))
   assert.equal(await page.evaluate(() => window.change), undefined)
   assert.equal(await page.evaluate(() => publicationText('a\r\n', 'a\nb\n')), 'a\r\nb\r\n')
+})
+
+/** 按具体任务反查需求，共享用例只计一次。切换历史失败时禁止沿用旧矩阵。 */
+test('traceability distinguishes live and archived evidence', async function traceView(t) {
+  const shared = {requirement: 'FR-1', title: '<b>回显</b>', line: 2, criteria: ['AC-1'], modules: ['M-1'],
+    interfaces: ['IF-1'], tasks: ['T1'], code: ['T1 · src/lib.rs:1'], cases: {'TC-1': true}, gaps: []}
+  const trace = {run: 1, revision: 'current01', execution: 'run-1-attempt-3', issues: ['需要重试'],
+    rows: [shared, {...shared, requirement: 'NFR-2', title: '耗时', tasks: ['T2'], code: [], gaps: ['未关联'],
+      cases: {'TC-1': true, 'TC-2': false, 'TC-3': null}}]}
+  const page = await open(t, installDesktop, {home: true, project: sampleProject(), trace})
+  await page.setViewportSize({width: 640, height: 540})
+  /** 建立可打开矩阵的归档事件，无磁盘与模型副作用。 */
+  await page.evaluate(function deliveryEvent() {
+    const flow = {run: 1, status: 'Delivered', strategy: 'Automatic', stage: 'Test'}
+    window.timeline = {version: 8, current: flow, events: [{seq: 8, flow, detail: '交付', at: 1}]}
+  })
+  await page.click('#home-open')
+  await page.click('a[href="#trace"]')
+  await page.waitForSelector('#trace-body')
+  assert.equal(await page.textContent('#trace-passed'), '1 / 3')
+  assert.equal(await page.locator('#trace-rows b').count(), 0)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 640)
+  await page.fill('#trace-search', 'src/lib.rs')
+  assert.equal(await page.locator('#trace-rows tr').count(), 1)
+  await page.fill('#trace-search', '')
+  for (const mode of ['gaps', 'missing', 'failed']) {
+    await page.selectOption('#trace-filter', mode)
+    assert.equal(await page.locator('#trace-rows tr').count(), 1)
+    assert.match(await page.textContent('#trace-rows'), /NFR-2/)
+  }
+  await page.click('a[href="#center"]')
+  await page.click('#flow-events summary')
+  await page.getByRole('button', {name: '查看交付矩阵'}).click()
+  await page.waitForSelector('#trace-body')
+  assert.match(await page.textContent('#trace-status'), /历史交付 · 事件 #8/)
+  assert.deepEqual(await page.evaluate(() => window.traceRequest), {event: 8, selection: 0})
+  await page.evaluate(() => { window.traceFailure = true })
+  await page.click('#trace-refresh')
+  await page.waitForSelector('#trace-body', {state: 'hidden'})
+  assert.equal(await page.locator('#trace-rows tr').count(), 0)
+  await page.evaluate(() => { window.traceFailure = false })
+  await page.click('#trace-live')
+  await page.waitForSelector('#trace-body')
+  assert.match(await page.textContent('#trace-status'), /工作区/)
 })

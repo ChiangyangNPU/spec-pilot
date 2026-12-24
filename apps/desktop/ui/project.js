@@ -27,7 +27,8 @@ function initializeProject(invoke) {
   const pipeline = initializePipeline(invoke, published)
   const editor = initializeEditor(invoke, published)
   const selectApproval = initializeApproval(invoke)
-  const selectCenter = initializeCenter(invoke)
+  const trace = initializeTrace(invoke)
+  const selectCenter = initializeCenter(invoke, trace.open)
   const selectRuns = initializeRuns(invoke)
   const button = document.querySelector('#choose-project')
   const remove = document.querySelector('#clear-project')
@@ -48,6 +49,7 @@ function initializeProject(invoke) {
     display(null)
     hint.textContent = ''
     selectApproval(null)
+    trace.select(null)
     selectCenter(null)
     selectRuns(null)
     report.hidden = true
@@ -69,6 +71,7 @@ function initializeProject(invoke) {
       pipeline.select(snapshot.selection)
       editor.select(snapshot.selection)
       selectApproval(snapshot.selection)
+      trace.select(snapshot.selection)
       selectCenter(snapshot.selection)
       selectRuns(snapshot.selection)
     }

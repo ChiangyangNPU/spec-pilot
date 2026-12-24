@@ -86,3 +86,20 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
   #changes-lines > div { grid-template-columns: 1fr auto; }
   #changes-lines code { grid-area: 2 / 1 / 3 / -1; }
 }
+
+/* 矩阵仅在表格内部横向滚动，窄屏保留版本标识、过滤器和导航。 */
+.trace-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.trace-summary div { border: 1px solid var(--line); border-radius: 12px; padding: 12px; color: var(--muted); }
+.trace-summary b { display: block; color: var(--text); font-size: 22px; margin-top: 6px; }
+#trace-search { flex: 1; min-width: min(220px, 100%); padding: 8px; border-radius: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--line); cursor: text; }
+.trace-scroll { margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; overflow: auto; max-height: 55vh; }
+.trace-scroll table { table-layout: fixed; border-collapse: collapse; width: 100%; min-width: 800px; text-align: left; font-size: var(--sample); }
+.trace-scroll th, .trace-scroll td { white-space: pre-wrap; padding: 12px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.trace-scroll th { background: var(--nav); position: sticky; top: 0; }
+.trace-scroll th:nth-child(3) { width: 26%; }
+.trace-scroll th:nth-child(2) { width: 14%; }
+.trace-scroll tr:hover { background: var(--nav); }
+.trace-scroll span { display: block; width: fit-content; border-radius: 5px; padding: 3px 7px; margin-bottom: 4px; font-size: 13px; }
+.trace-scroll .gap { color: var(--remove); }
+.trace-scroll .pending { background: var(--track); color: var(--muted); }
+#trace-issues { max-height: 30vh; overflow: auto; }

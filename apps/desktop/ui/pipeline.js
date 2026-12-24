@@ -29,7 +29,7 @@ function initializePipeline(bridge, published) {
     '记录实现、单测与已知限制。',
     '仅由真实行为测试生成。',
     '提供运行指南和人工验收步骤。',
-    '仅支持标准库，至少包含一项 #[test]，编译时禁止警告。'
+    '仅支持标准库，至少包含一项 #[test]，编译时禁止警告。用独立行注释 // specpilot: T1 关联实际任务。'
   ]
   let session
 
@@ -42,7 +42,7 @@ function initializePipeline(bridge, published) {
     field.value = data.files[index]
     field.readOnly = !data.editable.includes(index)
     save.hidden = compose.hidden = insert.hidden = field.readOnly
-    document.querySelector('#pipe-help').textContent = (data.names[index] === 'Cargo.toml' ? '项目清单只读。仅支持标准布局、无外部依赖的 CLI。' : hints[index] ?? '已纳入编译、审批和交付的模块或集成测试。')
+    document.querySelector('#pipe-help').textContent = (data.names[index] === 'Cargo.toml' ? '项目清单只读。仅支持标准布局、无外部依赖的 CLI。' : hints[index] ?? '已纳入编译、审批和交付。src 下可用独立行注释 // specpilot: T1 标注实际任务。')
   }
 
   /** 逐项展示真实编码任务，未核对的条目不预先选中。 */

@@ -1,9 +1,10 @@
 /**
  * 用一份不可变的查询结果驱动首页与运行中心。选择切换后只接受新会话的回包。
  * @param {Function} bridge 桌面 IPC，不从页面接收状态结论。
+ * @param {Function} openTrace 按验收事件打开历史矩阵。
  * @returns {Function} 接收原生选择号或空值的切换函数。
  */
-function initializeCenter(bridge) {
+function initializeCenter(bridge, openTrace) {
   const panel = document.querySelector('#center-panel')
   const hint = document.querySelector('#center-status')
   const home = document.querySelector('#home-flow')
@@ -81,7 +82,15 @@ function initializeCenter(bridge) {
           }
         }
         read.addEventListener('click', loadDelivery)
-        detail.append(read, archive)
+        const matrix = document.createElement('button')
+        matrix.type = 'button'
+        matrix.textContent = '查看交付矩阵'
+        /** 限定当前项目的验收事件，过期历史按钮不能跳到其他项目。 */
+        function inspectMatrix() {
+          if (session === selected) openTrace(entry.seq)
+        }
+        matrix.addEventListener('click', inspectMatrix)
+        detail.append(read, matrix, archive)
       }
       events.append(detail)
     }

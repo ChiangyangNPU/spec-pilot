@@ -99,3 +99,16 @@ pub(crate) async fn run_pipeline(
 pub(crate) fn cancel_pipeline(state: State<'_, PipelineState>, id: u32) -> Result<bool, String> {
     state.0.cancel(id)
 }
+
+/// 仅查询已选择项目的工作树或同项目历史验收副本，无模型或命令副作用。
+///
+/// # Errors
+/// 目录选择失效、锁冲突、文件异常或历史无法复核时返回原因。
+#[tauri::command]
+pub(crate) async fn trace_matrix(
+    app: AppHandle,
+    selection: u32,
+    event: Option<i64>,
+) -> Result<specpilot_storage::trace::Trace, String> {
+    with_project(app, selection, move |root, store| store.trace(root, event)).await
+}

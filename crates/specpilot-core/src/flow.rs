@@ -52,6 +52,9 @@ pub struct Flow {
     /// 最近一次已完成的作者或评审交接摘要。旧事件默认无可复用交接。
     #[serde(default)]
     pub handoff: Option<String>,
+    /// 已观测失败的计划，仅供追踪矩阵展示，不能用于审批。旧运行默认缺失。
+    #[serde(default)]
+    pub observations: Option<ObservationSet>,
     /// 当前候选的构建与验收证明，旧运行默认空。
     #[serde(default)]
     pub proof: Option<Proof>,
@@ -78,6 +81,7 @@ impl Flow {
                 frozen: String::new(),
                 pending: String::new(),
                 handoff: None,
+                observations: None,
                 proof: None,
                 repairs: Vec::new(),
                 failed_source: String::new(),
@@ -126,6 +130,17 @@ impl Flow {
         }
         Self::transition(None, self.run, Control::Create(self.strategy))
     }
+}
+
+/// 整轮真实行为观测，失败轮次同样绑定报告与源码。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationSet {
+    /// 八份文档与完整模板源码的摘要。
+    pub revision: String,
+    /// 含运行号和派发事件的审计编号。
+    pub execution: String,
+    /// 用例编号对应的实际判定。
+    pub results: std::collections::BTreeMap<String, bool>,
 }
 
 /// 运行服务取得的执行证据，未执行的计划不能通过空集合推断成功。

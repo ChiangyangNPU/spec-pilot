@@ -104,6 +104,10 @@ fn fail_repair_accept() {
     assert_eq!(p.repair.phase, Phase::Ready);
     assert_eq!(p.stage, Stage::Implementation);
     assert!(artifact(root, 6).unwrap().contains("FAIL"));
+    let failure = store.trace(root, None).unwrap();
+    assert_eq!(failure.rows[0].cases["TC-1"], Some(false));
+    assert_eq!(failure.rows[1].cases["TC-2"], Some(true));
+    assert!(failure.execution.is_some());
     assert!(!store
         .checkpoint(root, None)
         .unwrap()
@@ -152,6 +156,15 @@ fn fail_repair_accept() {
     assert!(store.pipeline(root).is_err());
     let event = store.head().unwrap().0;
     publish(root, 8, &source, &wrong).unwrap();
+    let live = store.trace(root, None).unwrap();
+    assert!(live.execution.is_none());
+    assert_eq!(live.rows[0].cases["TC-1"], None);
+    let past = store.trace(root, Some(event)).unwrap();
+    assert!(past.issues.is_empty());
+    assert_eq!(past.rows[2].cases.len(), 2);
+    assert_eq!(past.rows[0].cases["TC-1"], Some(true));
+    assert!(past.rows[0].gaps.is_empty());
+    assert!(store.trace(root, Some(event - 1)).is_err());
     let history = store.delivery(event).unwrap();
     assert!(history.contains(&source));
     assert!(!history.contains(&wrong));
@@ -248,6 +261,9 @@ fn cargo_module_delivery() {
     fs::write(root.join("src/parser/mod.rs"), format!("{module}\n")).unwrap();
     approve(root, &mut store);
     fs::remove_dir_all(root.join("src")).unwrap();
+    let history = store.trace(root, Some(store.head().unwrap().0)).unwrap();
+    assert_eq!(history.rows.len(), 3);
+    assert!(history.execution.is_some());
     let delivered = store.delivery(store.head().unwrap().0).unwrap();
     assert!(delivered.contains("src/parser/mod.rs"));
     assert!(delivered.contains("tests/smoke.rs"));

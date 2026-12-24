@@ -2,7 +2,7 @@
 use crate::{approval::evidence, manuscript::digest, operation::Ticket, project::ProjectStore};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
-    flow::{Flow, Life, Proof},
+    flow::{Flow, Life, ObservationSet, Proof},
     repair::*,
     Stage, Strategy,
 };
@@ -112,7 +112,7 @@ fn replay(flow: &Flow) -> Result<Repair, String> {
 ///
 /// # Errors
 /// 文件不安全、超出预算或正在被替换时拒绝执行。
-fn load(root: &Path) -> Result<(Documents, Source), String> {
+pub(crate) fn load(root: &Path) -> Result<(Documents, Source), String> {
     let mut docs = Documents::default();
     for (index, body) in docs.0.iter_mut().enumerate() {
         *body = artifact(root, index).map_err(|_| format!("无法安全读取 {}。", FILES[index]))?;
@@ -338,6 +338,7 @@ impl ProjectStore {
             .1
             .ok_or("运行不存在。")?;
         flow.proof = None;
+        flow.observations = None;
         if change.index >= 8 {
             let (docs, source) = load(root)?;
             if candidate(&docs, &source) != change.revision {
@@ -478,6 +479,15 @@ pub fn execute(
         ));
         if !state.failed.is_empty() {
             flow.proof = None;
+            flow.observations = Some(ObservationSet {
+                revision: candidate(&docs, &source),
+                execution: id,
+                results: result
+                    .results
+                    .into_iter()
+                    .map(|(k, (_, pass))| (k, pass))
+                    .collect(),
+            });
             flow.handoff = None;
             flow.stage = Stage::Implementation;
             return Ok(format!("{summary}\n待修复 {:?}", state.failed));
@@ -491,6 +501,7 @@ pub fn execute(
     if load(root)? != (docs.clone(), source) {
         return Err("候选版本发生变化，请重新核对。".into());
     }
+    flow.observations = None;
     flow.proof = Some(Proof {
         revision,
         execution: id,

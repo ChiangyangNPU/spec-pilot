@@ -21,6 +21,7 @@
   <script src="changes.js" defer></script>
   <script src="agent.js" defer></script>
   <script src="pipeline.js" defer></script>
+  <script src="trace.js" defer></script>
   <script src="project.js" defer></script>
   <script src="settings.js" defer></script>
 </head>
@@ -37,6 +38,7 @@
       <a href="#review"><svg viewBox="0 0 24 24"><path d="M8 4h-4v17h16V4h-4 M8 2h8v5H8z M8 14l3 3 5-6"/></svg>阶段审批</a>
       <a href="#agent"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4"/></svg>Agent 输出</a>
       <a href="#pipeline"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3z M14 13h7v6h-7z M10 8h7v5 M6 11v5h8"/></svg>研发流水线</a>
+      <a href="#trace"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/></svg>追踪矩阵</a>
       <a href="#project"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m9 14 2 2 4-5"/></svg>项目预检</a>
       <div class="caption">设置</div>
       <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
@@ -76,7 +78,7 @@
           <ol class="intro">
             <li>打开项目，在运行中心创建研发运行。</li>
             <li>发布需求，核对设计和用例后冻结版本。</li>
-            <li>运行Rust CLI 模板，查看真实测试结果并验收。</li>
+            <li>运行 Rust CLI 模板，查看真实测试结果并验收。</li>
           </ol>
           <p>已有其他类型的项目也可以预检和编辑需求。</p>
         </div>
@@ -105,6 +107,7 @@
         </div>
         <p id="center-status" role="status"></p>
         <div class="panel"><h2 id="flow-title"></h2><p id="flow-next"></p><button type="button" class="jump" data-page="editor">编辑需求 →</button> <button type="button" class="jump" data-page="review">查看审批 →</button> <button type="button" class="jump" data-page="agent">Agent 输出 →</button> <button type="button" class="jump" data-page="pipeline">研发流水线 →</button>
+          <button type="button" class="jump" data-page="trace">追踪矩阵 →</button>
           <ol class="route" id="stage-line" aria-label="当前阶段"><li>需求</li><li>设计</li><li>编码</li><li>测试</li></ol>
         </div>
         <div class="panel"><h2>运行时间线</h2>
@@ -184,14 +187,45 @@
         <p>回复仅保留在本窗口。切换运行或项目时清除。</p>
       </div>
     </section>
+    <section id="trace" class="workspace" hidden>
+      <div class="tools">
+        <button type="button" id="trace-refresh">刷新矩阵</button>
+        <button type="button" id="trace-live" hidden>返回当前工作区</button>
+        <button type="button" class="jump" data-page="center">运行中心 →</button>
+      </div>
+      <p id="trace-status" role="status">请先在项目首页选择目录。</p>
+      <div id="trace-body" hidden>
+        <div class="trace-summary">
+          <div><span>源需求</span><b id="trace-total"></b></div>
+          <div><span>关联有缺口</span><b id="trace-gaps"></b></div>
+          <div><span>用例通过 / 关联用例</span><b id="trace-passed"></b></div>
+        </div>
+        <div class="tools">
+          <input type="search" id="trace-search" placeholder="查找需求、任务、用例或源码路径" aria-label="搜索追踪矩阵">
+          <select id="trace-filter" aria-label="选择追踪状态">
+            <option value="all">全部需求</option><option value="gaps">关联有缺口</option>
+            <option value="failed">存在失败</option><option value="missing">待验证</option>
+          </select>
+          <span id="trace-count"></span>
+        </div>
+        <div class="trace-scroll" tabindex="0" aria-label="需求关联表">
+          <table><thead><tr><th>需求与验收标准</th><th>设计与接口</th><th>任务与源码</th><th>用例结果</th><th>关联缺口</th></tr></thead>
+            <tbody id="trace-rows"></tbody>
+          </table>
+        </div>
+        <p>在 src 下用独立行注释 <code>// specpilot: T1</code> 标注任务位置。关联来自文本声明，执行结果来自匹配版本的真实观测。</p>
+        <details class="panel"><summary id="trace-issues-title"></summary><pre id="trace-issues"></pre></details>
+      </div>
+    </section>
     <section id="pipeline" class="workspace" hidden>
       <div class="tools">
         <button type="button" id="pipe-refresh">刷新材料</button>
+        <button type="button" class="jump" data-page="trace">追踪矩阵 →</button>
         <button type="button" class="jump" data-page="center">运行中心 →</button>
         <button type="button" class="jump" data-page="editor">需求编辑 →</button>
         <button type="button" class="jump" data-page="review">阶段审批 →</button>
       </div>
-      <p id="pipe-status" role="status">打开项目并创建运行后，可使用Rust CLI 模板。</p>
+      <p id="pipe-status" role="status">打开项目并创建运行后，可使用 Rust CLI 模板。</p>
       <div id="pipe-body" hidden>
         <div class="panel">
           <h2 id="pipe-title"></h2><p id="pipe-next"></p>
