@@ -16,6 +16,7 @@
   <script src="runs.js" defer></script>
   <script src="home.js" defer></script>
   <script src="templates.js" defer></script>
+  <script src="board.js" defer></script>
   <script src="recipe.js" defer></script>
   <script src="node-logs.js" defer></script>
   <script src="replay.js" defer></script>
@@ -171,6 +172,15 @@
         </div>
         <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
+        <div id="recipe-tools" hidden>
+          <div class="tools">
+            <button id="recipe-undo">撤销</button><button id="recipe-redo">重做</button>
+            <button id="recipe-link" aria-pressed="false">连接或断开</button>
+            <button id="recipe-layout">自动布局</button>
+            <button id="recipe-smaller" aria-label="缩小">−</button><button id="recipe-zoom" title="恢复原始比例">100%</button><button id="recipe-larger" aria-label="放大">＋</button>
+          </div>
+          <small id="recipe-hint" role="status"></small>
+        </div>
         <div class="flow-map" id="recipe-map"></div>
         <div id="recipe-edit" hidden>
           <div class="tools"><b id="recipe-name"></b><select id="recipe-when" aria-label="分支条件"></select>

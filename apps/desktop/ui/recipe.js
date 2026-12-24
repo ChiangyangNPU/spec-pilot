@@ -62,10 +62,12 @@ function initializeRecipe(bridge) {
     view.graph = convertGraph(graph,nodeKey)
     view.focus = 'Execute'
     view.dirty = dirty
+    board.reset()
     catalog.reset(true)
     draw()
     status.textContent = dirty ? '已复制为草稿，请核对名称及内容后保存。' : '已导入模板 v'+graph.version+' · 下次新建运行时生效'
   }
+  const board = initializeBoard(field,currentView,draw)
   const catalog = initializeCatalog(bridge,currentView,applyTemplate)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
 
@@ -74,7 +76,7 @@ function initializeRecipe(bridge) {
     field('title').value = view.graph.name ?? ''
     field('parallel').value = String(view.graph.parallel ?? 1)
     const steps = view.graph.steps
-    const points = drawGraph(map,steps,view.focus)
+    const points = board.refresh()
     const active = steps.find(s => s.kind === view.focus)
     field('edit').hidden = false
     field('name').textContent = stepNames[active.kind]
@@ -115,22 +117,21 @@ function initializeRecipe(bridge) {
     return !view || (!view.busy && (!view.dirty || await confirmAction('丢弃尚未保存的流水线修改？')))
   }
 
-  /** 点击不同节点只改变焦点。 */
-  map.addEventListener('click', function focus(event) {
-    const button = event.target.closest('[data-kind]')
-    if (!button) return
-    view.focus = button.dataset.kind
-    draw()
-  })
-
   /** 单一入口更新图模型，删除时同时断开所有引用。 */
   function change(event) {
     if (!view?.graph || view.busy) return
     const graph = view.graph
     const step = graph.steps.find(s => s.kind === view.focus)
+    if (event.currentTarget.id === 'recipe-needs' && event.target.checked && circularEdge(graph.steps,event.target.value,step.kind)) {
+      event.target.checked = false
+      status.textContent = '无法连接，会形成循环依赖。'
+      return
+    }
+    board.record()
     switch (event.currentTarget.id) {
       case 'recipe-parallel': graph.parallel = Number(field('parallel').value); break
       case 'recipe-use': {
+        view.positions = {}
         graph.parallel = 1
         const mode = field('template').value
         const checks = mode==='basic' ? ['Source'] : mode==='cargo' ? ['Source','Cargo','Cases'] : ['Source','Docs','Trace','Cases']
@@ -144,6 +145,7 @@ function initializeRecipe(bridge) {
       case 'recipe-when': step.when = when.value; break
       case 'recipe-needs': step.needs = Array.from(field('needs').querySelectorAll(':checked'), box => box.value); break
       case 'recipe-remove':
+        delete view.positions[step.kind]
         graph.steps = graph.steps.filter(s => s !== step)
         for (const s of graph.steps) s.needs = s.needs.filter(dep => dep !== step.kind)
         view.focus = 'Execute'
@@ -168,6 +170,7 @@ function initializeRecipe(bridge) {
     const step = view.graph.steps.find(s => s.kind === view.focus)
     const key = event.currentTarget.id.slice(7)
     const value = event.currentTarget.value
+    board.record(event.currentTarget.matches('textarea,input') ? key : null)
     if (key === 'title') view.graph.name = value.trim()
     else if (key === 'mode' && step.kind.startsWith('Command')) step.action = value
     else if (key === 'approval' && step.kind.startsWith('Approval')) step.action = {Approval:value}
@@ -215,6 +218,7 @@ function initializeRecipe(bridge) {
       current.focus = read ? 'Execute' : current.focus
       if (!route) {
         current.dirty = false
+        board.reset(save)
         catalog.reset(true)
       }
       status.textContent = '模板 v' + graph.version + ' · ' + (route ? '预演 · '+routeDescription(route) : '下次新建运行时生效')
@@ -234,6 +238,7 @@ function initializeRecipe(bridge) {
   /** 清除旧图和输入，不为未选择项目开放模板操作。 */
   function select(selection) {
     view = selection == null ? null : {selection}
+    board.reset()
     panel.hidden = !view
     panel.inert = panel.open = false
     catalog.reset(false)
@@ -255,9 +260,11 @@ const conditions = {Passed:'全部通过', Failed:'任一失败', Finished:'全�
  * @param {HTMLElement} map 承载独立滚动的图容器。
  * @param {Array} steps 已转换编号的节点列表，编辑中允许临时环。
  * @param {string} focus 当前选中的节点。
+ * @param {object} positions 编辑会话覆盖的节点位置，默认自动布局。
+ * @param {number} scale 视图显示倍数，运行与回放固定为一。
  * @returns {Map} 已放置的节点坐标。
  */
-function drawGraph(map, steps, focus) {
+function drawGraph(map, steps, focus, positions = {}, scale = 1) {
   const columns = new Map()
   const counts = new Map()
   const points = new Map()
@@ -281,8 +288,8 @@ function drawGraph(map, steps, focus) {
     const col = columns.get(step.kind) ?? 0
     const row = counts.get(col) ?? 0
     counts.set(col, row+1)
-    const x = 8+col*284
-    const y = 8+row*78+(height-sizes.get(col))*39
+    const x = positions[step.kind]?.x ?? 8+col*284
+    const y = positions[step.kind]?.y ?? 8+row*78+(height-sizes.get(col))*39
     points.set(step.kind,{x,y})
     const button = document.createElement('button')
     button.dataset.kind = step.kind
@@ -294,8 +301,10 @@ function drawGraph(map, steps, focus) {
     button.append(stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : ''),hint)
     board.append(button)
   }
-  board.style.width = (Math.max(0,...columns.values())*284 + 160)+'px'
-  board.style.height = (Math.max(...counts.values())*78 + 8)+'px'
+  const width = Math.max(...Array.from(points.values(),p => p.x)) + 152
+  const size = Math.max(...Array.from(points.values(),p => p.y)) + 78
+  board.style.width = width+'px'
+  board.style.height = size+'px'
   for (const s of steps) {
     const to = points.get(s.kind)
     for (const dep of s.needs) {
@@ -306,6 +315,13 @@ function drawGraph(map, steps, focus) {
       svg.append(edge)
     }
   }
-  map.replaceChildren(board)
+  if (map.id === 'recipe-map') {
+    const frame = document.createElement('div')
+    frame.style.width = width*scale+'px'
+    frame.style.height = size*scale+'px'
+    board.style.transform = 'scale('+scale+')'
+    frame.append(board)
+    map.replaceChildren(frame)
+  } else map.replaceChildren(board)
   return points
 }

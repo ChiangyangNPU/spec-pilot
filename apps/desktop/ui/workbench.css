@@ -228,3 +228,12 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #quick-options span, .quick-foot { color: var(--muted); font-size: 12px; font-weight: 400; }
 #quick-dialog #quick-empty { margin: 0; padding: 26px 18px; color: var(--muted); }
 .quick-foot { border-top: 1px solid var(--line); background: var(--nav); padding: 10px 18px; }
+
+/* 缩放占位和原始坐标分离，滚动范围以实际像素为准。 */
+#recipe-map { max-height: 48vh; margin-top: 8px; background-image: radial-gradient(var(--line) 1px,transparent 1px); background-size: 16px 16px; }
+#recipe-map > div { margin: 0; overflow: hidden; }
+#recipe-map > div > div { position: relative; transform-origin: top left; }
+#recipe-map button { cursor: grab; user-select: none; touch-action: none; }
+#recipe-map button:active { cursor: grabbing; }
+#recipe-link[aria-pressed=true] { color: var(--accent); background: var(--soft); border-color: var(--accent); }
+#recipe-zoom { min-width: 68px; }
