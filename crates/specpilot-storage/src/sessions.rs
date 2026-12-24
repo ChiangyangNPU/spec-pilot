@@ -16,7 +16,18 @@ pub struct Context {
     job: Assignment,
 }
 
-/// 只允许保存新副本、选择历史或删除指定副本。
+/// 每次整理仅改变一个字段，不允许更新任务正文或提供方。
+#[derive(Deserialize)]
+pub enum Change {
+    /// 单行显示名称，最多八十个字符。
+    Rename(String),
+    /// 是否排在普通记录之前。
+    Pin(bool),
+    /// 是否移入归档视图，仍占保存配额。
+    Archive(bool),
+}
+
+/// 保存、查看、整理和删除项目内的指定副本。
 #[derive(Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Request {
@@ -32,14 +43,25 @@ pub enum Request {
         /// 项目内唯一副本号。
         id: i64,
     },
+    /// 只修改用户选定副本的管理属性。
+    Organize {
+        /// 项目内唯一副本号。
+        id: i64,
+        /// 显示摘要时看到的记录修订。
+        expected: i64,
+        /// 单一整理意图。
+        change: Change,
+    },
     /// 删除本地副本，不改变审计事件。
     Remove {
         /// 未复用的副本号。
         id: i64,
+        /// 避免误删已在其他窗口整理过的记录。
+        expected: i64,
     },
 }
 
-/// 列表仅展示时间、运行编号和标题。
+/// 列表只返回索引与管理属性，无须反序列化任务内容。
 #[derive(Serialize)]
 pub struct Summary {
     /// 选择用序号。
@@ -48,8 +70,14 @@ pub struct Summary {
     run: i64,
     /// 保存时刻，Unix 秒。
     at: i64,
-    /// 用户已保存的原任务前 36 字符。
+    /// 初始为原任务前 36 个字符，用户可单独重命名。
     title: String,
+    /// 用户选择优先展示。
+    pinned: bool,
+    /// 已归档记录仍可手动恢复。
+    archived: bool,
+    /// 独立于工作流版本，每次整理递增。
+    revision: i64,
 }
 
 /// 用户选中后才读取正文。旧候选可查阅，但不能作为新交接。
@@ -66,7 +94,7 @@ pub struct Preview {
 /// 一次项目级查询结果，不隐式读取其他记录正文。
 #[derive(Serialize)]
 pub struct History {
-    /// 最近保存排在前面。
+    /// 置顶优先，同组最近保存排在前面。
     items: Vec<Summary>,
     /// 最近三十次派发的开始事件，只有时间、事件号和宿主标签。
     events: Vec<(i64, i64, String)>,
@@ -104,6 +132,39 @@ impl Context {
 }
 
 impl ProjectStore {
+    /// 独占锁内按摘要版本比较更新，只修改单个元数据字段。
+    ///
+    /// # Errors
+    /// 拒绝空名、控制字符、超长标题、失效编号、旧修订和写盘失败。
+    fn organize(&self, id: i64, expected: i64, change: Change) -> Result<(), String> {
+        let (title, pinned, archived) = match change {
+            Change::Rename(value) => {
+                let name = value.trim();
+                if name.is_empty()
+                    || name.chars().count() > 80
+                    || value.chars().any(char::is_control)
+                {
+                    return Err("名称应为 1～80 个字符的单行文字。".into());
+                }
+                (Some(name.to_owned()), None, None)
+            }
+            Change::Pin(value) => (None, Some(value), None),
+            Change::Archive(value) => (None, None, Some(value)),
+        };
+        let count = self
+            .db
+            .execute(
+                "UPDATE sessions SET title=coalesce(?1,title),pinned=coalesce(?2,pinned),
+              archived=coalesce(?3,archived),revision=revision+1 WHERE id=?4 AND revision=?5",
+                rusqlite::params![title, pinned, archived, id, expected],
+            )
+            .map_err(|_| "无法保存会话变更。")?;
+        if count != 1 {
+            return Err("会话已更改或移除，请刷新历史。".into());
+        }
+        Ok(())
+    }
+
     /// 项目独占锁内保存或读取会话。展示与后续实际派发分别核对资格。
     ///
     /// # Errors
@@ -168,19 +229,27 @@ impl ProjectStore {
                     same,
                 });
             }
-            Some(Request::Remove { id }) => {
+            Some(Request::Organize {
+                id,
+                expected,
+                change,
+            }) => self.organize(id, expected, change)?,
+            Some(Request::Remove { id, expected }) => {
                 let removed = self
                     .db
-                    .execute("DELETE FROM sessions WHERE id=?", [id])
+                    .execute(
+                        "DELETE FROM sessions WHERE id=? AND revision=?",
+                        [id, expected],
+                    )
                     .map_err(|_| error)?;
                 if removed != 1 {
-                    return Err("会话已移除，请刷新。".into());
+                    return Err("会话已更改或移除，请刷新历史。".into());
                 }
             }
         }
         let items = self
             .db
-            .prepare("SELECT id,run,at,title FROM sessions ORDER BY id DESC LIMIT 100")
+            .prepare("SELECT id,run,at,title,pinned,archived,revision FROM sessions ORDER BY pinned DESC,id DESC LIMIT 100")
             .map_err(|_| error)?
             .query_map([], |r| {
                 Ok(Summary {
@@ -188,6 +257,9 @@ impl ProjectStore {
                     run: r.get(1)?,
                     at: r.get(2)?,
                     title: r.get(3)?,
+                    pinned:r.get(4)?,
+                    archived:r.get(5)?,
+                    revision:r.get(6)?,
                 })
             })
             .map_err(|_| error)?
@@ -218,6 +290,76 @@ mod tests {
     use super::*;
     use crate::{operation::Ticket, workflow::Request as ControlRequest};
     use specpilot_core::{flow::Control, Strategy};
+
+    /// 旧版副本迁移后可整理，过期修订无法覆盖或移除，原任务与运行版本保持不变。
+    #[test]
+    fn organize_legacy_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || ProjectStore::open(dir.path(), dir.path()).unwrap();
+        let mut db = open();
+        db.workflow(
+            Some(ControlRequest {
+                command: "new".into(),
+                control: Control::Create(Strategy::Automatic),
+                expected: 0,
+            }),
+            None,
+        )
+        .unwrap();
+        for task in ["第一份", "第二份"] {
+            let context=serde_json::from_value(serde_json::json!({"provider":"Claude","target":"","job":{"role":"Developer","task":task}})).unwrap();
+            db.sessions(Some(Request::Save {
+                context,
+                expected: 1,
+            }))
+            .unwrap();
+        }
+        db.db.execute_batch("ALTER TABLE sessions DROP COLUMN pinned; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN revision; PRAGMA user_version=11;").unwrap();
+        drop(db);
+        let mut db = open();
+        let history = db.sessions(None).unwrap();
+        assert_eq!(history.items[0].id, 2);
+        assert!(history
+            .items
+            .iter()
+            .all(|row| !row.pinned && !row.archived && row.revision == 0));
+        let edit = |expected, change| {
+            Some(Request::Organize {
+                id: 1,
+                expected,
+                change,
+            })
+        };
+        for name in ["   ", "两\n行", &"名".repeat(81)] {
+            assert!(db.sessions(edit(0, Change::Rename(name.into()))).is_err());
+        }
+        db.sessions(edit(0, Change::Rename("  接口核对  ".into())))
+            .unwrap();
+        let pinned = db.sessions(edit(1, Change::Pin(true))).unwrap();
+        assert_eq!(pinned.items[0].id, 1);
+        assert!(db.sessions(edit(1, Change::Pin(false))).is_err());
+        assert!(db
+            .sessions(Some(Request::Remove { id: 1, expected: 1 }))
+            .is_err());
+        db.sessions(edit(2, Change::Archive(true))).unwrap();
+        drop(db);
+        let mut db = open();
+        let saved = db.sessions(Some(Request::Read { id: 1 })).unwrap();
+        let row = &saved.items[0];
+        assert!(row.pinned && row.archived);
+        assert_eq!(row.revision, 3);
+        assert_eq!(row.title, "接口核对");
+        assert_eq!(saved.preview.unwrap().context.job.task, "第一份");
+        db.sessions(edit(3, Change::Archive(false))).unwrap();
+        assert_eq!(
+            db.sessions(Some(Request::Remove { id: 1, expected: 4 }))
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        assert_eq!(db.head().unwrap().0, 1);
+    }
 
     /// 本地模拟回复不会执行模型，完整交接重启后可接续。换任务后只能取回原输入。
     #[test]
@@ -309,7 +451,7 @@ mod tests {
         db.db.execute("UPDATE sessions SET body='bad'", []).unwrap();
         assert!(db.sessions(Some(Request::Read { id })).is_err());
         assert!(db
-            .sessions(Some(Request::Remove { id }))
+            .sessions(Some(Request::Remove { id, expected: 0 }))
             .unwrap()
             .items
             .is_empty());

@@ -231,12 +231,24 @@ function installDesktop(config = {}) {
         window.recent = window.recent.filter(item => item.id !== args.remove)
         return structuredClone(window.recent)
       case 'sessions': {
-        window.saves ??= []
+        window.saves ??= config.sessions ?? []
         const req = args.request
-        if (req?.kind === 'Save') window.saves.push(structuredClone(req.context))
-        if (req?.kind === 'Remove') window.saves[req.id-1] = null
-        const items = window.saves.map((e,i) => e && {id:i+1,title:e.job.task,run:1,at:2}).filter(Boolean)
-        const context = window.saves[req?.id-1]
+        window.sessionRequest = req
+        const record = window.saves[req?.id-1]
+        if (req?.kind === 'Save') window.saves.push({context:structuredClone(req.context),title:req.context.job.task,run:1,revision:0})
+        if (req?.kind === 'Organize' || req?.kind === 'Remove') {
+          if (req.expected !== record.revision) throw '会话已更改或移除，请刷新历史。'
+          if (req.kind === 'Remove') window.saves[req.id-1] = null
+          else {
+            record.title = req.change.Rename ?? record.title
+            record.pinned = req.change.Pin ?? record.pinned
+            record.archived = req.change.Archive ?? record.archived
+            record.revision++
+          }
+        }
+        const items = window.saves.map((e,i) => e && {id:i+1,title:e.title,run:e.run,revision:e.revision,at:2,
+          pinned:!!e.pinned,archived:!!e.archived}).filter(Boolean).sort((a,b) => b.pinned-a.pinned || b.id-a.id)
+        const context = record?.context
         return {items,events:[],preview:req?.kind === 'Read' ? {context,same:true,resume:!!context.job.candidate} : null}
       }
       case 'choose_project':
@@ -1662,4 +1674,55 @@ test('node logs isolate filters, pages and project selection', async function no
   await page.click('a[href="#project"]')
   await page.click('#clear-project')
   assert.equal(await page.textContent('#logs-list'),'')
+})
+
+/** 整理历史不改变当前输入或派发模型，切换范围后正文和旧操作目标必须一起清除。 */
+test('session organization survives pagination, search, archive and conflicts', async function organize(t) {
+  const sessions = []
+  for (let i=1; i<=12; i++) {
+    const title = '草稿 '+i
+    sessions.push({title,revision:0,run:i===1?1:2,context:{provider:'Codex',target:'',job:{task:title,role:'General'}}})
+  }
+  const page = await open(t, installDesktop, {home:true,project:sampleProject(),sessions})
+  await page.setViewportSize({width:640,height:630})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#agent"]')
+  await page.fill('#agent-input','保留输入')
+  await page.click('#sessions > summary')
+  await page.click('#session-next')
+  assert.equal(await page.locator('#session-list button').count(),2)
+  await page.click('#session-list [data-id="1"]')
+  await page.click('#session-pin')
+  assert.equal(await page.locator('#session-list button').first().getAttribute('data-id'),'1')
+  await page.fill('#session-name','<i>接口核对</i>')
+  await page.click('#session-rename')
+  assert.equal(await page.locator('#session-list i').count(),0)
+  assert.match(await page.textContent('#session-content'),/草稿 1/)
+  await page.fill('#session-search','接口')
+  assert.equal(await page.locator('#session-list button').count(),1)
+  await page.click('#session-archive')
+  await page.waitForSelector('#session-preview',{state:'hidden'})
+  assert.equal(await page.textContent('#session-content'),'')
+  await page.selectOption('#session-filter','archived')
+  await page.click('#session-list button')
+  assert.equal(await page.textContent('#session-archive'),'移回列表')
+  await page.click('#session-archive')
+  await page.selectOption('#session-filter','current')
+  await page.fill('#session-search','#1')
+  await page.click('#session-list button')
+  assert.equal(await page.textContent('#session-pin'),'取消置顶')
+  await page.evaluate(() => { window.saves[0].revision++ })
+  await page.fill('#session-name','保留旧窗口输入')
+  await page.click('#session-rename')
+  assert.match(await page.textContent('#session-status'),/刷新历史/)
+  assert.equal(await page.inputValue('#session-name'),'保留旧窗口输入')
+  assert.equal(await page.inputValue('#agent-input'),'保留输入')
+  assert.equal(await page.evaluate(() => window.assignment),undefined)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.click('a[href="#project"]')
+  await page.click('#clear-project')
+  assert.equal(await page.inputValue('#session-search'),'')
+  assert.equal(await page.inputValue('#session-name'),'')
 })

@@ -344,8 +344,20 @@
         <div class="tools"><button id="session-draft">保存当前输入</button><button id="session-save" disabled>保存已完成交接</button>
           <button id="session-clear">清空当前上下文</button><button id="session-refresh">刷新历史</button></div>
         <p id="session-status" role="status"></p>
+        <div class="tools" id="session-filters">
+          <input type="search" id="session-search" aria-label="搜索会话标题或运行号" placeholder="搜索标题或运行号">
+          <select id="session-filter" aria-label="会话范围">
+            <option value="active">未归档</option><option value="current">当前运行 · 未归档</option>
+            <option value="pinned">已置顶 · 未归档</option><option value="archived">已归档</option><option value="all">全部记录</option>
+          </select>
+        </div>
         <div id="session-list"></div>
+        <div class="tools"><small id="session-count"></small><button id="session-prev" hidden>上一页</button><button id="session-next" hidden>下一页</button></div>
         <div id="session-preview" hidden>
+          <div class="tools">
+            <input type="text" id="session-name" aria-label="会话名称" placeholder="会话名称">
+            <button id="session-rename">重命名</button><button id="session-pin">置顶</button><button id="session-archive">归档</button>
+          </div>
           <pre id="session-content"></pre>
           <div class="tools"><button id="session-restore" class="primary">恢复任务</button><button id="session-remove">移除此副本</button></div>
         </div>

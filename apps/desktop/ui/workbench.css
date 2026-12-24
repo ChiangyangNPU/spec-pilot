@@ -184,8 +184,15 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #replay-map button:disabled { opacity: 1; cursor: default; }
 
 /* 日志筛选与明细共用工作台颜色，窄窗口允许控件换行。 */
-#logs-filters input { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); min-width: 0; cursor: text; }
+#logs-filters input, #sessions input { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); min-width: 0; cursor: text; }
 #logs-filters input[type=number] { width: 105px; }
 #logs-filters input[type=search] { flex: 1 1 200px; }
 #logs-list details { border-top: 1px solid var(--line); padding: 12px 0; }
 #logs-list [data-state=Failed] summary { color: var(--remove); }
+
+/* 管理操作与恢复任务分行，筛选和标题在窄屏内可换行。 */
+#session-filters, #session-preview { margin-top: 16px; }
+#sessions input { flex: 1 1 190px; }
+#session-count { flex: 1; }
+#session-list button[aria-pressed=true] { background: var(--soft); color: var(--accent); border-color: var(--accent); }
+#session-content { max-height: 40vh; overflow: auto; }
