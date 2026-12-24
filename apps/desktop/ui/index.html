@@ -147,8 +147,16 @@
               <label>引用模板 v<input id="recipe-version" type="number" min="1" step="1" aria-label="子流程版本"></label>
               <button id="recipe-inspect">查看版本</button>
             </div>
-            <small>仅引用本项目已保存的版本。子流程返回检查结果，编译和测试由主流程统一执行。</small>
+            <small>仅引用本项目已保存的版本。子流程返回检查结果，最终编译和测试由主流程统一执行。</small>
             <pre id="recipe-history" hidden></pre>
+          </div>
+          <div id="recipe-command" hidden>
+            <label>受控命令 <select id="recipe-mode"><option value="Check">代码检查</option><option value="Build">构建</option><option value="Test">单元测试</option></select></label>
+            <small>在临时副本运行固定 Rust 命令，失败将停止本次执行。根出口仍会重新验证。</small>
+          </div>
+          <div id="recipe-question" hidden>
+            <label>人工审批问题 <input type="text" id="recipe-approval" maxlength="1024" placeholder="例如，是否已核对接口变更？"></label>
+            <small>每次在原生窗口确认，不代签阶段审批。问题随模板保存，最多 1024 字节。</small>
           </div>
           <div id="recipe-agent" hidden>
             <div class="tools">

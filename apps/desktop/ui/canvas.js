@@ -58,8 +58,8 @@ function initializeRunCanvas() {
       const depends = step.needs.length ? step.needs.map(dep => stepNames[dep]).join('、')+' · '+conditions[step.when] : '起点'
       const task = step.agent
       const content = task ? [task.provider,task.role,materials[task.material],task.task].join(' · ') :
-        step.subflow ? '子流程 v'+step.subflow : prefix && key === 'Execute' ? '返回父图' : inputs[key]
-      const scheduled = task || (!prefix && key === 'Execute')
+        step.action ? actionName(step.action) : step.subflow ? '子流程 v'+step.subflow : prefix && key === 'Execute' ? '返回父图' : inputs[key]
+      const scheduled = task || step.action || (!prefix && key === 'Execute')
       const state = value == null ? 'Skipped' : scheduled ? 'Pending' : key === 'Block' ? '命中阻断' :
         step.subflow || key === 'Execute' ? value ? '条件命中' : '条件阻断' : value ? '检查通过' : '检查失败'
       const row = {id,button,state,input:depends+'\n输入 · '+content,output:''}
@@ -95,7 +95,7 @@ function initializeRunCanvas() {
 
   /** 仅处理已知路径，主命令输出和角色输出均以纯文本呈现。 */
   function update(message) {
-    const [id,value,summary] = message.State ?? message.Detail ?? message.Agent ?? ['Execute',message.Command+'\n']
+    const [id,value,summary] = message.State ?? message.Detail ?? message.Diagnostic ?? message.Agent ?? ['Execute',message.Command+'\n']
     const row = records.get(id)
     if (!row) return
     if (message.State) {

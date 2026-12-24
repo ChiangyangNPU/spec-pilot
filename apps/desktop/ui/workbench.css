@@ -164,3 +164,6 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 .flow-map [data-state=Succeeded] { box-shadow: inset 4px 0 var(--ok, var(--accent)); }
 .flow-map [data-state=Failed], .flow-map [data-state="检查失败"] { box-shadow: inset 4px 0 var(--remove); }
 .flow-map [data-state=Skipped], .flow-map [data-state=Blocked] { color: var(--muted); }
+#recipe-command, #recipe-question { margin-block: 14px; }
+#recipe-approval { width: min(100%,480px); padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#resume-target { max-width: 100%; }

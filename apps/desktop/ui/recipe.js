@@ -2,12 +2,20 @@
 const stepNames = {Source:'源码入口', Docs:'说明与 README', Cases:'行为用例', Trace:'任务标注', Cargo:'Cargo 工程', Execute:'进入执行', Block:'阻断执行'}
 for (let i=1; i<=8; i++) stepNames['Agent'+i] = 'Agent '+i
 for (let i=1; i<=4; i++) stepNames['Subflow'+i] = '子流程 '+i
+for (let i=1; i<=4; i++) {
+  stepNames['Command'+i] = '命令 '+i
+  stepNames['Approval'+i] = '人工审批 '+i
+}
+/** 固定操作与审阅问题共用只读文案，预演中不解释为任意命令。 */
+function actionName(action) {
+  return action?.Approval ?? ({Check:'代码检查',Build:'构建',Test:'单元测试'})[action]
+}
 /** 将 Rust 的带编号节点映射到画布使用的稳定键。 */
-function nodeKey(kind) { return typeof kind === 'string' ? kind : kind.Subflow ? 'Subflow'+kind.Subflow : 'Agent'+kind.Agent }
+function nodeKey(kind) { return typeof kind === 'string' ? kind : Object.keys(kind)[0]+Object.values(kind)[0] }
 /** 恢复原生枚举，只发送声明式节点引用。 */
 function nodeKind(key) {
-  if (key.startsWith('Subflow')) return {Subflow:Number(key.slice(7))}
-  return key.startsWith('Agent') ? {Agent:Number(key.slice(5))} : key
+  const match = key.match(/^(Agent|Subflow|Command|Approval)([1-8])$/)
+  return match ? {[match[1]]:Number(match[2])} : key
 }
 /**
  * 在 IPC 边界同时转换节点和每一条依赖，保持原图不变。
@@ -21,7 +29,7 @@ function convertGraph(graph, convert) {
 /** 空结果表示未触发。出口命中只代表额外条件，不表示测试已通过。 */
 function routeDescription(route) {
   const results = route.outcomes.map(([kind, value]) => stepNames[nodeKey(kind)] + ' ' +
-    (value == null ? '跳过' : kind.Agent ? '待授权' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
+    (value == null ? '跳过' : kind.Approval ? '待确认' : kind.Agent || kind.Command ? '待授权' : ['Execute','Block'].includes(kind) ? '命中' : value ? '通过' : '失败'))
   for (const [slot,version,child] of route.children ?? []) {
     results.push('子流程 '+slot+' · v'+version+'〔'+routeDescription(child)+'〕')
   }
@@ -62,6 +70,10 @@ function initializeRecipe(bridge) {
     field('history').hidden = true
     field('version').max = view.graph.version
     field('version').value = active.subflow ?? ''
+    field('command').hidden = !active.kind.startsWith('Command')
+    field('question').hidden = !active.kind.startsWith('Approval')
+    field('mode').value = typeof active.action === 'string' ? active.action : 'Check'
+    field('approval').value = active.action?.Approval ?? ''
     field('agent').hidden = !active.agent
     if (active.agent) for (const key of ['provider','role','material','task']) field(key).value = active.agent[key]
     when.value = active.when
@@ -78,7 +90,7 @@ function initializeRecipe(bridge) {
     kind.replaceChildren()
     for (const [key,name] of Object.entries(stepNames)) if (!points.has(key)) kind.add(new Option(name,key))
     // 每次仅列出第一个空闲编号，已有节点仍保留原编号。
-    for (const type of ['Agent','Subflow']) {
+    for (const type of ['Agent','Subflow','Command','Approval']) {
       const options = [...kind.querySelectorAll('option[value^='+type+']')]
       for (const option of options.slice(type==='Subflow' && !view.graph.version ? 0 : 1)) option.remove()
     }
@@ -127,6 +139,8 @@ function initializeRecipe(bridge) {
         view.focus = kind.value
         graph.steps.push({kind:view.focus,needs:[],when:view.focus==='Block' ? 'Failed' : 'Passed'})
         if (view.focus.startsWith('Subflow')) graph.steps.at(-1).subflow = graph.version
+        if (view.focus.startsWith('Command')) graph.steps.at(-1).action = 'Check'
+        if (view.focus.startsWith('Approval')) graph.steps.at(-1).action = {Approval:''}
         if (view.focus.startsWith('Agent')) graph.steps.at(-1).agent = {provider:'Codex',role:'General',material:'Task',task:''}
         break
     }
@@ -139,13 +153,16 @@ function initializeRecipe(bridge) {
   function configure(event) {
     if (!view?.graph || view.busy) return
     const step = view.graph.steps.find(s => s.kind === view.focus)
-    if (!step?.agent) return
     const key = event.currentTarget.id.slice(7)
-    step.agent[key] = event.currentTarget.value
+    const value = event.currentTarget.value
+    if (key === 'mode' && step.kind.startsWith('Command')) step.action = value
+    else if (key === 'approval' && step.kind.startsWith('Approval')) step.action = {Approval:value}
+    else if (step.agent) step.agent[key] = value
+    else return
     view.dirty = true
     status.textContent = '基于 v' + view.graph.version + ' · 尚未保存'
   }
-  for (const key of ['provider','role','material','task']) field(key).addEventListener('input',configure)
+  for (const key of ['provider','role','material','task','mode','approval']) field(key).addEventListener('input',configure)
 
   /** 只读查看选中的定义，不覆盖当前父图草稿。超出本项目历史时由宿主拒绝。 */
   async function inspect() {
@@ -164,6 +181,7 @@ function initializeRecipe(bridge) {
         const before = step.needs.map(key => stepNames[key]).join('、')
         const name = stepNames[step.kind]+(step.subflow ? ' · v'+step.subflow : '')
         lines.push(name+' · '+(before ? before+' '+conditions[step.when] : '起点'))
+        if (step.action) lines.push('  '+actionName(step.action))
         if (step.agent) {
           const {provider,role,material,task} = step.agent
           lines.push('  '+[provider,role,material,task].join(' · '))
@@ -213,7 +231,7 @@ function initializeRecipe(bridge) {
     panel.hidden = !view
     panel.inert = panel.open = false
     field('edit').hidden = true
-    field('task').value = ''
+    field('task').value = field('approval').value = ''
     field('history').textContent = ''
     map.replaceChildren()
     status.textContent = ''

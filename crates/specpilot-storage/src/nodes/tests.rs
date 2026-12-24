@@ -152,6 +152,10 @@ fn authorizations_join_and_cancel() {
             &host,
             &mut audit,
             None,
+            (
+                std::path::Path::new("."),
+                &specpilot_workspace::Source::Single(String::new()),
+            ),
         );
         assert_eq!(result.is_ok(), mode == Success, "{mode:?} {result:?}");
         assert_eq!(

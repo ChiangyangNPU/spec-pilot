@@ -1,5 +1,5 @@
 //! 无副作用的流程图编译和条件求值。类型唯一，节点编号与界面排列顺序无关。
-use crate::node::{AgentSpec, Batch, Job, Material};
+use crate::node::{Action, AgentSpec, Batch, Job, Material, Task};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +18,10 @@ pub enum Kind {
     Trace,
     /// 图内独立编号的角色任务。
     Agent(u8),
+    /// 固定模式的本机操作。
+    Command(u8),
+    /// 必须由用户当次确认的步骤。
+    Approval(u8),
     /// 同图内可重复调用一个历史版本，按调用位置区分。
     Subflow(u8),
     /// 继续原有受控执行。
@@ -46,6 +50,9 @@ pub struct Step {
     /// 只在角色节点存在，旧图默认缺省。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentSpec>,
+    /// 仅用于命令和审批，旧模板不包含此字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
     /// 项目内显式引用的已发布版本，不能内嵌图或指向路径。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subflow: Option<i64>,
@@ -81,7 +88,7 @@ pub type Library = BTreeMap<i64, Recipe>;
 pub struct Route {
     /// 仅允许继续原有验证流程。
     pub allowed: bool,
-    /// 已命中的角色任务仅供宿主派发，界面预演不接收材料。
+    /// 已命中的任务仅供宿主派发，界面预演不接收材料。
     #[serde(skip)]
     pub jobs: Vec<Job>,
     /// 仅根图生成发送计划，不含提示正文。
@@ -101,6 +108,7 @@ impl Default for Recipe {
                 Step {
                     kind: Kind::Source,
                     agent: None,
+                    action: None,
                     subflow: None,
                     needs: vec![],
                     when: When::Passed,
@@ -108,6 +116,7 @@ impl Default for Recipe {
                 Step {
                     kind: Kind::Execute,
                     agent: None,
+                    action: None,
                     subflow: None,
                     needs: vec![Kind::Source],
                     when: When::Passed,
@@ -137,6 +146,18 @@ impl Recipe {
                 (Subflow(_), _) | (_, Some(_)) => {
                     return Err("子流程只可引用本项目已保存的较早版本，编号为 1 至 4。".into())
                 }
+                _ => {}
+            }
+            match (s.kind, &s.action) {
+                (Command(1..=4), Some(Action::Build | Action::Check | Action::Test)) => {}
+                (Approval(1..=4), Some(Action::Approval(question)))
+                    if !question.trim().is_empty()
+                        && question.len() <= 1024
+                        && !question.chars().any(char::is_control) => {}
+                (Command(_) | Approval(_), _) | (_, Some(_)) => return Err(
+                    "命令或审批配置无效。编号限 1 至 4，审批问题应为非空单行且不超过 1024 字节。"
+                        .into(),
+                ),
                 _ => {}
             }
             match (s.kind, &s.agent) {
@@ -266,7 +287,7 @@ impl Recipe {
         Ok(plan)
     }
 
-    /// 为已验证的图计算本地条件。子出口只返回布尔值，所有角色任务合并到根计划一次派发。
+    /// 为已验证的图计算本地条件。子出口只返回布尔值，所有可执行任务合并到根计划一次派发。
     ///
     /// # Errors
     /// 子图失效时不能将其解释为跳过。
@@ -312,8 +333,17 @@ impl Recipe {
                 plan.jobs.append(&mut child.jobs);
                 plan.children.push((slot, version, child));
             }
-            if let Some(spec) = &step.agent {
-                let sources = if spec.material == Material::Upstream {
+            let task = step
+                .agent
+                .clone()
+                .map(Task::Agent)
+                .or_else(|| step.action.clone().map(Task::Local));
+            if let Some(task) = task {
+                let sources = if step
+                    .agent
+                    .as_ref()
+                    .is_some_and(|spec| spec.material == Material::Upstream)
+                {
                     step.needs
                         .iter()
                         .map(|k| format!("{prefix}{k:?}"))
@@ -327,7 +357,7 @@ impl Recipe {
                     after: std::mem::take(&mut upstream),
                     limits: vec![],
                     sources,
-                    spec: spec.clone(),
+                    task,
                 });
                 upstream.insert(id);
             }
@@ -368,7 +398,10 @@ fn route(steps: &[&Step], mut check: impl FnMut(Kind) -> bool) -> Route {
                 .all(|k| matches!(facts.get(k), Some(Some(_)))),
         };
         let result = hit.then(|| {
-            matches!(step.kind, Kind::Execute | Kind::Block | Kind::Agent(_)) || check(step.kind)
+            matches!(
+                step.kind,
+                Kind::Execute | Kind::Block | Kind::Agent(_) | Kind::Command(_) | Kind::Approval(_)
+            ) || check(step.kind)
         });
         facts.insert(step.kind, result);
         outcomes.push((step.kind, result));
@@ -395,6 +428,7 @@ mod tests {
         r.steps.push(Step {
             kind: Docs,
             agent: None,
+            action: None,
             subflow: None,
             needs: vec![Source],
             when: Passed,
@@ -404,6 +438,7 @@ mod tests {
         r.steps.push(Step {
             kind: Block,
             agent: None,
+            action: None,
             subflow: None,
             needs: vec![Source, Docs],
             when: Failed,
@@ -438,6 +473,7 @@ mod subflow_tests {
                 graph.steps.push(Step {
                     kind,
                     agent: None,
+                    action: None,
                     subflow: Some(v - 1),
                     needs: vec![],
                     when: When::Passed,

@@ -56,6 +56,28 @@ pub struct AgentSpec {
     pub material: Material,
 }
 
+/// 独占本机操作，不接受文件名、参数、环境变量或可执行路径。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    /// 编译器静态检查并将警告当成错误。
+    Check,
+    /// 只编译正式目标。
+    Build,
+    /// 实际构建并运行单测。
+    Test,
+    /// 每次在原生对话框显示待确认事项。
+    Approval(String),
+}
+
+/// 已经校验且配置完整的计划任务，不从 IPC 直接接收。
+#[derive(Debug)]
+pub enum Task {
+    /// 支持按配额并发的角色调用。
+    Agent(AgentSpec),
+    /// 在协调线程独占执行的任务。
+    Local(Action),
+}
+
 /// 已命中的节点。仅由领域层生成，不从 IPC 读取。
 #[derive(Debug)]
 pub struct Job {
@@ -63,12 +85,12 @@ pub struct Job {
     pub id: String,
     /// 需要作为正文传递的直接上游标识。
     pub sources: Vec<String>,
-    /// 所有必须先完成的角色节点，包括经纯检查和子流程传递的依赖。
+    /// 所有必须先完成的任务节点，包括经纯检查和子流程传递的依赖。
     pub after: BTreeSet<String>,
     /// 从当前实例到根图的各级并发配额，空路径表示整次运行。
     pub limits: Vec<(String, u8)>,
-    /// 冻结的任务配置。
-    pub spec: AgentSpec,
+    /// 同一任务只能由一种执行器完成。
+    pub task: Task,
 }
 impl Provider {
     /// 原生授权和审计共用的程序名。
@@ -135,6 +157,13 @@ impl Batch {
                 if done.contains(&job.id) || !job.after.is_subset(&done) {
                     continue;
                 }
+                // 独占节点不能与角色任务同批，也不越过排在前面的待授权角色。
+                if matches!(job.task, Task::Local(_)) {
+                    if nodes.is_empty() {
+                        nodes.push(job.id.clone());
+                    }
+                    break;
+                }
                 if job
                     .limits
                     .iter()
@@ -148,7 +177,7 @@ impl Batch {
                 nodes.push(job.id.clone());
             }
             if nodes.is_empty() {
-                return Err("存在无法调度的 Agent 依赖或并发限制。".into());
+                return Err("存在无法调度的任务依赖或并发限制。".into());
             }
             done.extend(nodes.iter().cloned());
             batches.push(Self { nodes });

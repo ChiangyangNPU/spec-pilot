@@ -231,12 +231,7 @@ fn cargo_targets(
         return Err("请将 cargo 与 rustc 安装到同一工具目录。".into());
     }
     let root = work.root.path();
-    for (name, body) in source.entries() {
-        let file = root.join(name);
-        fs::create_dir_all(file.parent().ok_or("缺少目录。")?)
-            .and_then(|_| fs::write(file, body))
-            .map_err(|_| "无法准备工程副本。")?;
-    }
+    copy_cargo(source, work)?;
     let mut program = None;
     let mut units = Vec::new();
     for (step, action) in [("build", "build"), ("compile-tests", "test")] {
@@ -308,9 +303,103 @@ fn cargo_targets(
     Ok((program.ok_or("未构建 CLI 入口。")?, units))
 }
 
+/// 按已校验的清单和相对路径复制受限工程，禁止调用者附加文件。
+///
+/// # Errors
+/// 准备目录或写入任一文件失败时终止本次构建。
+fn copy_cargo(source: &Source, work: &Workspace) -> Result<(), String> {
+    let root = work.root.path();
+    for (name, body) in source.entries() {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().ok_or("缺少目录。")?)
+            .and_then(|_| fs::write(file, body))
+            .map_err(|_| "无法准备工程副本。")?;
+    }
+    Ok(())
+}
+
+/// 统一准备一次性本机工作目录。
+///
+/// # Errors
+/// 无法创建独立目录时拒绝回退到源码树。
+fn compilation_dir() -> Result<Workspace, String> {
+    let work = Plan {
+        id: 1,
+        required: Permission::Local,
+        isolated: false,
+        inputs: vec![],
+    }
+    .authorize(Permission::Local)
+    .and_then(|g| g.prepare())
+    .map_err(|_| "无法准备编译目录。")?;
+    Ok(work)
+}
+
+/// 界面可选的预检模式。真实阶段验证始终独立执行。
+pub enum CommandMode {
+    /// 只做编译检查。
+    Check,
+    /// 编译正式目标。
+    Build,
+    /// 编译并执行单测。
+    Test,
+}
+
 /// 两种 Rust 运行器只在临时副本构建。
 pub struct RustRunner;
 impl RustRunner {
+    /// 使用固定参数在临时副本预检，返回真实命令退出码。只读诊断通过回调发送。
+    ///
+    /// # Errors
+    /// 工具缺失、异常退出、警告、测试失败、超时、取消或输出溢出时不放行。
+    pub fn preflight(
+        source: &Source,
+        mode: CommandMode,
+        cancel: &AtomicBool,
+        mut log: impl FnMut(&str),
+    ) -> Result<BTreeMap<String, i32>, String> {
+        if matches!(mode, CommandMode::Test) {
+            return Ok(Self::verify(source, &[], cancel, log)?.commands);
+        }
+        let check = matches!(mode, CommandMode::Check);
+        let action = if check { "check" } else { "build" };
+        let compiler = compiler()?;
+        let work = compilation_dir()?;
+        let root = work.root.path();
+        let mut cmd = match source {
+            Source::Single(body) => {
+                fs::write(root.join("main.rs"), body).map_err(|_| "无法准备代码副本。")?;
+                let mut cmd = single_build(&work, &compiler, false);
+                if check {
+                    cmd.arg("--emit=metadata");
+                }
+                cmd
+            }
+            Source::Cargo { .. } => {
+                source.package()?;
+                copy_cargo(source, &work)?;
+                let cargo = compiler.with_file_name(format!("cargo{}", env::consts::EXE_SUFFIX));
+                if !cargo.is_file() {
+                    return Err("未找到同目录 cargo。".into());
+                }
+                let mut cmd = build(&work, &cargo);
+                cmd.env("CARGO_HOME", root.join("cargo-home"))
+                    .env("RUSTC", &compiler)
+                    .env("RUSTFLAGS", "-Dwarnings")
+                    .args([action, "--offline", "--workspace", "--target-dir", "target"]);
+                if check {
+                    cmd.arg("--all-targets");
+                }
+                cmd
+            }
+        };
+        let reading = observe(&mut cmd, cancel, 60, &mut log)?;
+        if reading.code != 0 {
+            return Err(format!("{action} 失败，退出码 {}", reading.code));
+        }
+        Ok(BTreeMap::from([(action.into(), reading.code)]))
+    }
+
     /// 编译、执行单元测试并按需逐例比较。空计划只用于阶段间的构建检查。
     ///
     /// # Errors
@@ -322,15 +411,7 @@ impl RustRunner {
         mut log: impl FnMut(&str),
     ) -> Result<Verification, String> {
         let compiler = compiler()?;
-        let work = Plan {
-            id: 1,
-            required: Permission::Local,
-            isolated: false,
-            inputs: vec![],
-        }
-        .authorize(Permission::Local)
-        .and_then(|g| g.prepare())
-        .map_err(|_| "无法准备编译目录。")?;
+        let work = compilation_dir()?;
         let root = work.root.path();
         let mut result = Verification::default();
         let (program, units) = match source {

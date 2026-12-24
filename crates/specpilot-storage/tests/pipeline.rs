@@ -61,6 +61,8 @@ fn approve(root: &Path, store: &mut ProjectStore) {
 /// 测试只允许显式配置模拟服务，普通执行绝不连接真实模型。
 #[derive(Default)]
 struct FakeNodes {
+    /// 记录原生确认顺序，拒绝时不能有后续调用。
+    actions: std::sync::Mutex<Vec<String>>,
     /// 记录实际获准发送的提示，供核对交接来源。
     sent: std::sync::Mutex<Vec<String>>,
     /// 当前测试选择的断点策略。
@@ -80,6 +82,22 @@ struct FakeNodes {
 }
 impl NodeHost for FakeNodes {
     type Permit = ();
+    /// 以测试用户确认临时目录内的固定命令，模拟拒绝和确认中材料漂移。
+    ///
+    /// # Errors
+    /// 只要配置拒绝此标识，独占任务都应中止。
+    fn decide(&self, id: &str, _action: &specpilot_core::node::Action) -> Result<(), String> {
+        self.actions.lock().unwrap().push(id.into());
+        if let Some(root) = &self.drift {
+            let old = artifact(root, 8).unwrap();
+            publish(root, 8, &old, &format!("{old}\n")).unwrap();
+        }
+        if self.reject.as_deref() == Some(id) {
+            Err("拒绝审批".into())
+        } else {
+            Ok(())
+        }
+    }
     /// 测试授权由本例固定，拒绝后不得继续派发。
     ///
     /// # Errors
@@ -646,6 +664,7 @@ fn parent(version: i64, count: u8) -> specpilot_core::recipe::Recipe {
             when: When::Passed,
             subflow: Some(version),
             agent: None,
+            action: None,
         });
         graph.steps[1].needs.push(kind);
     }
@@ -729,6 +748,7 @@ fn nested_block() {
         needs: vec![Kind::Subflow(1)],
         when: When::Passed,
         agent: None,
+        action: None,
         subflow: None,
     });
     let plan = root.expand(&library, |k| k == Kind::Source).unwrap();
@@ -786,6 +806,7 @@ fn transitive_dependencies() {
         needs: vec![Kind::Agent(1)],
         when: When::Passed,
         agent: None,
+        action: None,
         subflow: None,
     });
     graph.steps.push(Step {
@@ -793,6 +814,7 @@ fn transitive_dependencies() {
         needs: vec![Kind::Docs],
         when: When::Passed,
         agent: None,
+        action: None,
         subflow: Some(1),
     });
     let mut child = agent_graph();
@@ -966,4 +988,165 @@ fn recover_after_host_exit() {
     };
     verify_with(root, &mut store, false, &recover).unwrap();
     assert_eq!(recover.sent.lock().unwrap().len(), 1);
+}
+
+/// 生成含代码检查、审批、构建和单测的同一冻结计划，验证串行独占。
+fn local_graph() -> specpilot_core::recipe::Recipe {
+    serde_json::from_str(r#"{"version":0,"parallel":4,"steps":[
+        {"kind":{"Command":1},"action":"Check","needs":[],"when":"Passed"},
+        {"kind":{"Approval":1},"action":{"Approval":"是否已核对兼容性？"},"needs":[{"Command":1}],"when":"Passed"},
+        {"kind":{"Command":2},"action":"Build","needs":[{"Approval":1}],"when":"Passed"},
+        {"kind":{"Command":3},"action":"Test","needs":[{"Approval":1}],"when":"Passed"},
+        {"kind":"Execute","needs":[{"Command":2},{"Command":3}],"when":"Passed"}
+    ]}"#).unwrap()
+}
+
+/// 单文件和离线 Cargo 工程都使用真实进程。恢复时重新请求人工确认并重做本机命令。
+#[test]
+fn controlled_commands_and_approval() {
+    for cargo in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut db = ProjectStore::open(root, root).unwrap();
+        db.recipe(root, Some(local_graph()), true).unwrap();
+        drop(db);
+        let mut store = prepare(root, Strategy::Automatic);
+        if cargo {
+            std::fs::write(
+                root.join("Cargo.toml"),
+                "[package]\nname='echo-tool'\nedition='2021'\nversion='0.1.0'\n[dependencies]\n",
+            )
+            .unwrap();
+        }
+        let p = store.pipeline(root).unwrap();
+        assert_eq!(p.route.batches.len(), 4);
+        let reject = FakeNodes {
+            keep: true,
+            reject: Some("Approval(1)".into()),
+            ..Default::default()
+        };
+        let err = verify_with(root, &mut store, false, &reject).unwrap_err();
+        assert!(err.contains("拒绝审批") && !err.contains("兼容性"), "{err}");
+        assert_eq!(
+            *reject.actions.lock().unwrap(),
+            ["Command(1)", "Approval(1)"]
+        );
+        assert!(store.head().unwrap().1.unwrap().proof.is_none());
+        let host = FakeNodes {
+            keep: true,
+            resume: Some("Continue".into()),
+            ..Default::default()
+        };
+        let result = verify_with(root, &mut store, false, &host).unwrap();
+        assert!(
+            result.contains("人工同意") && result.contains("退出码") && !result.contains("兼容性")
+        );
+        assert_eq!(
+            *host.actions.lock().unwrap(),
+            ["Command(1)", "Approval(1)", "Command(2)", "Command(3)"]
+        );
+        assert_eq!(
+            store
+                .head()
+                .unwrap()
+                .1
+                .unwrap()
+                .proof
+                .unwrap()
+                .results
+                .len(),
+            2
+        );
+        assert!(!root.join("target").exists());
+    }
+}
+
+/// 非零退出、取消与授权期间的外部修改都不得进入人工审批或证据签发。
+#[test]
+fn controlled_command_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    db.recipe(root, Some(local_graph()), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    let host = FakeNodes::default();
+    assert!(verify_with(root, &mut store, true, &host).is_err());
+    assert!(host.actions.lock().unwrap().is_empty());
+    let drift = FakeNodes {
+        drift: Some(root.to_owned()),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &drift)
+        .unwrap_err()
+        .contains("材料已变化"));
+    let original = artifact(root, 8).unwrap();
+    publish(
+        root,
+        8,
+        &original,
+        &format!("{original}\ncompile_error!(\"stop\");"),
+    )
+    .unwrap();
+    let reason = verify_with(root, &mut store, false, &host).unwrap_err();
+    assert!(reason.contains("退出码"), "{reason}");
+    assert_eq!(*host.actions.lock().unwrap(), ["Command(1)"]);
+    assert!(store.head().unwrap().1.unwrap().proof.is_none());
+}
+
+/// 本机任务不能注入外部程序、调换操作类型或把用户确认编码进模板。
+#[test]
+fn controlled_graph_contract() {
+    use specpilot_core::node::Action;
+    let mut graph = local_graph();
+    let mut data = serde_json::to_value(&graph).unwrap();
+    data["steps"][0]["action"] = "Shell".into();
+    assert!(serde_json::from_value::<specpilot_core::recipe::Recipe>(data).is_err());
+    for action in [
+        None,
+        Some(Action::Check),
+        Some(Action::Approval(" ".into())),
+        Some(Action::Approval("a".repeat(1025))),
+    ] {
+        graph.steps[1].action = action;
+        assert!(graph.validate().is_err());
+    }
+}
+
+/// 子图恢复时只复用角色正文。人工确认无论在已完成角色之前还是之后都重新取得。
+#[test]
+fn nested_approval_is_never_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    let graph=serde_json::from_str(r#"{"version":0,"parallel":4,"steps":[
+        {"kind":{"Approval":1},"action":{"Approval":"已批准发送？"},"needs":[],"when":"Passed"},
+        {"kind":{"Agent":1},"needs":[{"Approval":1}],"when":"Passed","agent":{"provider":"Claude","role":"Analyst","material":"Task","task":"检查"}},
+        {"kind":{"Approval":2},"action":{"Approval":"继续？"},"needs":[{"Agent":1}],"when":"Passed"},
+        {"kind":"Execute","needs":[{"Approval":2}],"when":"Passed"}
+    ]}"#).unwrap();
+    db.recipe(root, Some(graph), true).unwrap();
+    db.recipe(root, Some(parent(1, 1)), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    let host = FakeNodes {
+        keep: true,
+        reject: Some("子流程1@v1/Approval(2)".into()),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &host)
+        .unwrap_err()
+        .contains("拒绝审批"));
+    let recover = FakeNodes {
+        keep: true,
+        resume: Some("Continue".into()),
+        ..Default::default()
+    };
+    let summary = verify_with(root, &mut store, false, &recover).unwrap();
+    assert!(summary.contains("已复用"));
+    assert_eq!(
+        *recover.actions.lock().unwrap(),
+        ["子流程1@v1/Approval(1)", "子流程1@v1/Approval(2)"]
+    );
+    assert!(recover.sent.lock().unwrap().is_empty());
 }

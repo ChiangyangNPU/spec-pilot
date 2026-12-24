@@ -10,6 +10,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 pub(crate) enum Output {
     /// 运行器诊断。
     Command(String),
+    /// 临时副本中某个独占命令的可见输出。
+    Diagnostic(String, String),
     /// 节点标识及其文本片段。
     Agent(String, String),
     /// 标识与独立的调度状态，不解析模型文字。
@@ -43,6 +45,48 @@ impl NodeHost for DesktopNodes {
         self.output
             .send(Output::Detail(id.into(), ms, summary.into()))
             .is_ok()
+    }
+    /// 使用独立类型传递命令文本，防止将其作为角色回复或根验证结果。
+    fn diagnostic(&self, id: &str, line: &str) -> bool {
+        self.output
+            .send(Output::Diagnostic(id.into(), format!("{line}\n")))
+            .is_ok()
+    }
+
+    /// 向本机用户逐项列出操作，模板中的问题与宿主说明分隔展示。
+    ///
+    /// # Errors
+    /// 用户关闭或拒绝原生窗口时不启动命令，不解锁后继。
+    fn decide(&self, id: &str, action: &specpilot_core::node::Action) -> Result<(), String> {
+        use specpilot_core::node::Action;
+        let description = match action {
+            Action::Check => {
+                "代码检查 · rustc 元数据检查或 cargo check --offline --workspace --all-targets"
+            }
+            Action::Build => "构建 · rustc 编译或 cargo build --offline --workspace",
+            Action::Test => "单测 · 编译并运行全部单元测试",
+            Action::Approval(_) => "人工审批",
+        };
+        let notice = if let Action::Approval(question) = action {
+            format!("{id} · 仅同意本次节点继续，不代签阶段审批。\n\n模板中的审阅问题\n{question}")
+        } else {
+            format!(
+                "{id} · {description}\n临时副本中的代码具有本机用户权限。仅允许已审阅的可信内容。"
+            )
+        };
+        if self
+            .window
+            .dialog()
+            .message(notice)
+            .parent(&self.window)
+            .title("同意本次节点继续？")
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+        {
+            Ok(())
+        } else {
+            Err("用户未同意本次节点。".into())
+        }
     }
     /// 在任何模型调用前固定程序，展示材料全文和所用凭据名。
     ///

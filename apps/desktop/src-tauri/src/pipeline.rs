@@ -57,26 +57,12 @@ pub(crate) async fn run_pipeline(
     let revision = review.revision.clone();
     let keep = review.keep;
     let resume = review.resume.clone();
-    let notice=with_project(app.clone(),selection,move|root,store|{
-        let p=store.pipeline(root)?;
-        if p.version!=expected||p.revision!=revision{return Err("输入已变化，请刷新。".into())}
-        if !p.route.allowed{return Err("流程分支阻断执行，请刷新查看检查结果。".into())}
-        if let Some(id)=&resume {
-            if !keep || !p.recovery.is_some_and(|r|r.valid) || (id!="Continue" && !p.route.jobs.iter().any(|j| &j.id==id)) {
-                return Err("断点或重试目标已失效，请刷新。".into())
-            }
-        }
-        let privacy=match resume {
-            Some(target)=>format!("恢复断点 · {target}。复用已复核的有效结果，继续在本机明文保存回复。"),
-            None if keep=>"替换旧断点，并允许在本机明文保存有效回复。".into(),
-            None=>"从头执行，清除旧断点，本轮不保存模型回复。".into(),
-        };
-        let compiler=specpilot_executor::rust_runner::compiler()?;
-        let mode=if let Some(name)=p.package{format!("Cargo 包 {name} · 入口 {} · {} 份清单及源码 · 离线构建并执行全部成员测试",p.names[8],p.names.len()-8)}else{"单文件 src/main.rs · 编译和单测".into()};
-        let scope=if p.behavior{"执行冻结用例并创建或替换 docs/06-test-report.md。"}else{"本次只编译和运行单元测试。"};
-        let agents=if p.route.jobs.is_empty(){"本次不会调用模型。".into()}else{format!("将先逐项确认 {} 个 Agent 请求，授权后才发送，可能产生费用。",p.route.jobs.len())};
-        Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。{agents}\n{privacy}",root.display(),p.run,p.revision,compiler.display()))
-    }).await?;
+    // 构造授权摘要只读所选项目，真正派发仍重新获取锁并复核版本。
+    let notice = with_project(app.clone(), selection, move |root, store| {
+        let p = store.pipeline(root)?;
+        execution_notice(root, p, expected, revision, keep, resume)
+    })
+    .await?;
     let host = crate::nodes::DesktopNodes {
         window: window.clone(),
         output: on_text.clone(),
@@ -188,4 +174,65 @@ pub(crate) async fn clear_resume(
     expected: i64,
 ) -> Result<(), String> {
     with_project(app, selection, move |_, store| store.clear_resume(expected)).await
+}
+
+/// 由原生宿主解释冻结计划和恢复范围，用户在发起任何真实命令前可拒绝本轮。
+///
+/// # Errors
+/// 输入过期、断点无效、节点不存在、条件阻断或编译器不可用时不展示授权。
+fn execution_notice(
+    root: &std::path::Path,
+    p: Pipeline,
+    expected: i64,
+    revision: String,
+    keep: bool,
+    resume: Option<String>,
+) -> Result<String, String> {
+    if p.version != expected || p.revision != revision {
+        return Err("输入已变化，请刷新。".into());
+    }
+    if !p.route.allowed {
+        return Err("流程分支阻断执行，请刷新查看检查结果。".into());
+    }
+    if let Some(id) = &resume {
+        if !keep
+            || !p.recovery.is_some_and(|r| r.valid)
+            || (id != "Continue" && !p.route.jobs.iter().any(|j| &j.id == id))
+        {
+            return Err("断点或重试目标已失效，请刷新。".into());
+        }
+    }
+    let privacy = match resume {
+        Some(target) => {
+            format!("恢复断点 · {target}。复用已复核的有效结果，继续在本机明文保存回复。")
+        }
+        None if keep => "替换旧断点，并允许在本机明文保存有效回复。".into(),
+        None => "从头执行，清除旧断点，本轮不保存模型回复。".into(),
+    };
+    let compiler = specpilot_executor::rust_runner::compiler()?;
+    let mode = if let Some(name) = p.package {
+        format!(
+            "Cargo 包 {name} · 入口 {} · {} 份清单及源码 · 离线构建并执行全部成员测试",
+            p.names[8],
+            p.names.len() - 8
+        )
+    } else {
+        "单文件 src/main.rs · 编译和单测".into()
+    };
+    let scope = if p.behavior {
+        "执行冻结用例并创建或替换 docs/06-test-report.md。"
+    } else {
+        "本次只编译和运行单元测试。"
+    };
+    let count = p
+        .route
+        .jobs
+        .iter()
+        .filter(|job| matches!(job.task, specpilot_core::node::Task::Agent(_)))
+        .count();
+    let agents = format!(
+        "最多 {count} 个 Agent 请求，可能产生费用。另有 {} 个命令或审批。逐项原生确认后才执行。",
+        p.route.jobs.len() - count
+    );
+    Ok(format!("项目 {}\n运行 #{} · {}\n编译器 {}\n临时目录执行 {mode}。{scope}\n\n被测代码具有当前用户权限，可能访问网络或修改本机文件。仅对已核对的可信源码授权。{agents}\n{privacy}",root.display(),p.run,p.revision,compiler.display()))
 }

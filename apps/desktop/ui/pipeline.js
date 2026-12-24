@@ -343,8 +343,8 @@ function initializePipeline(bridge, published) {
       if (view.attempt !== attempt || session !== view) return
       canvas.update(message)
       if (message.Detail || message.State?.[0] === 'Execute') return
-      if (message.Agent || message.State) {
-        const [id,part] = message.Agent ?? message.State
+      if (message.Agent || message.Diagnostic || message.State) {
+        const [id,part] = message.Agent ?? message.Diagnostic ?? message.State
         if (!attempt.outputs.has(id)) {
           const area = document.createElement('section')
           const title = document.createElement('strong')
@@ -362,7 +362,8 @@ function initializePipeline(bridge, published) {
           area.dataset.state = part
           return
         }
-        body.append(part)
+        if (message.Diagnostic) body.textContent = (body.textContent + part).slice(-64000)
+        else body.append(part)
         body.scrollTop = body.scrollHeight
         return
       }

@@ -475,6 +475,7 @@ pub fn execute(
         host,
         &mut route_summary,
         resume.as_mut(),
+        (root, &source),
     )
     .map_err(|reason| format!("{route_summary} · 中止 · {reason}"))?;
     // 派发之后的所有失败都随本次节点摘要记账，工作区损坏也不丢失模型调用记录。

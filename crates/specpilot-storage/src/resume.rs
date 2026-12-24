@@ -147,11 +147,19 @@ impl Snapshot {
             return Err(invalid.into());
         }
         let mut verified = BTreeMap::new();
+        let mut available = std::collections::BTreeSet::new();
         for job in &route.jobs {
+            // 独占操作没有可复用的正文，恢复时会在派发下游前再次逐一确认。
+            if matches!(job.task, specpilot_core::node::Task::Local(_)) {
+                if job.after.is_subset(&available) {
+                    available.insert(job.id.clone());
+                }
+                continue;
+            }
             let Some(entry) = snapshot.replies.get(&job.id) else {
                 continue;
             };
-            if !job.after.iter().all(|id| verified.contains_key(id))
+            if !job.after.is_subset(&available)
                 || entry.text.len() > 8192
                 || entry.text.contains('\0')
                 || entry.text.trim().is_empty()
@@ -159,6 +167,7 @@ impl Snapshot {
             {
                 return Err(invalid.into());
             }
+            available.insert(job.id.clone());
             verified.insert(job.id.clone(), entry.text.clone());
         }
         if verified.len() != snapshot.replies.len() {
@@ -194,8 +203,10 @@ impl<'a> Resume<'a> {
             if target != "Continue" && !route.jobs.iter().any(|j| &j.id == target) {
                 return Err("重试目标不属于本次运行。".into());
             }
+            let mut invalid = std::collections::BTreeSet::new();
             for job in &route.jobs {
-                if job.id == *target || job.after.iter().any(|id| !old.replies.contains_key(id)) {
+                if job.id == *target || !job.after.is_disjoint(&invalid) {
+                    invalid.insert(job.id.clone());
                     old.replies.remove(&job.id);
                 }
             }

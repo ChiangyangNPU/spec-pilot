@@ -1,6 +1,6 @@
-//! 冻结图中的角色任务。只有明确授权的断点可保留完整回复，时间线只接收摘要。
+//! 冻结图中的并行角色、独占命令和原生审批。只有明确授权的断点可保留完整回复，时间线只接收摘要。
 use crate::{collaboration::Assignment, manuscript::digest};
-use specpilot_core::node::{Batch, Job, Material, Provider};
+use specpilot_core::node::{Action, Batch, Job, Material, Provider, Task};
 use specpilot_core::recipe::Route;
 use specpilot_workspace::Documents;
 use std::{
@@ -53,6 +53,17 @@ pub trait NodeHost: Sync {
     fn detail(&self, _id: &str, _elapsed: Option<Duration>, _summary: &str) -> bool {
         true
     }
+    /// 请求本次原生确认，命令和审批均默认拒绝，不接受来自模板的同意标志。
+    ///
+    /// # Errors
+    /// 无交互能力或人未同意时阻断后继。
+    fn decide(&self, _id: &str, _action: &Action) -> Result<(), String> {
+        Err("本机未授权该节点。".into())
+    }
+    /// 发送受控命令的临时诊断，返回假触发整次取消。
+    fn diagnostic(&self, _id: &str, _line: &str) -> bool {
+        true
+    }
     /// 就完整提示向用户申请本轮发送权限。
     ///
     /// # Errors
@@ -79,7 +90,9 @@ pub(crate) fn prepare(
     docs: &Documents,
     replies: &BTreeMap<String, String>,
 ) -> Result<Invocation, String> {
-    let spec = &job.spec;
+    let Task::Agent(spec) = &job.task else {
+        return Err("节点不是角色任务。".into());
+    };
     let task = Assignment {
         provider: spec.provider,
         role: spec.role,
@@ -223,6 +236,8 @@ struct Dispatch<'a, 'db, H> {
     cancel: &'a AtomicBool,
     /// 来自已核对快照的正式材料。
     docs: &'a Documents,
+    /// 与本次材料绑定的项目目录和源码快照，独占任务前后重新核对。
+    local: (&'a std::path::Path, &'a specpilot_workspace::Source),
     /// 当前交接可用的回复，含本次明确选取并已复核的断点。
     replies: BTreeMap<String, String>,
     /// 未收到终态的任务，失败时全部标记阻断。
@@ -261,6 +276,77 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
         Ok((call, permit))
     }
 
+    /// 在原生确认之前和真实执行结束时复核工作区，拒绝使用外部修改后的材料。
+    ///
+    /// # Errors
+    /// 取消、读取异常或内容变化时不允许继续。
+    fn unchanged(&self) -> Result<(), String> {
+        active(self.cancel)?;
+        let (docs, source) = crate::pipeline::load(self.local.0)?;
+        if &docs != self.docs || &source != self.local.1 {
+            return Err("材料已变化，请刷新。".into());
+        }
+        Ok(())
+    }
+
+    /// 本机节点在协调线程独占，成功仅解除依赖，不能贡献审批证据或复用执行结果。
+    ///
+    /// # Errors
+    /// 未确认、取消、真实命令失败或内容漂移都停止整轮。
+    fn exclusive(&mut self, id: &str, action: &Action) -> Result<(), String> {
+        use specpilot_executor::rust_runner::{CommandMode, RustRunner};
+        let (label, mode) = match action {
+            Action::Approval(question) => {
+                (format!("人工审批 · 问题摘要 {}", digest(question)), None)
+            }
+            Action::Check => ("代码检查".into(), Some(CommandMode::Check)),
+            Action::Build => ("构建".into(), Some(CommandMode::Build)),
+            Action::Test => ("单测".into(), Some(CommandMode::Test)),
+        };
+        self.audit.push_str(&format!("\n{id} · {label}"));
+        if !self.host.state(id, NodeState::Running) {
+            self.cancel.store(true, Ordering::Release)
+        }
+        let start = std::time::Instant::now();
+        // 计时包含本机确认等待。诊断只通过监督通道送往当前窗口。
+        let perform = || -> Result<String, String> {
+            self.unchanged()?;
+            self.host.decide(id, action)?;
+            self.unchanged()?;
+            let Some(mode) = mode else {
+                return Ok("人工同意".into());
+            };
+            let output = |line: &str| {
+                if !self.host.diagnostic(id, line) {
+                    self.cancel.store(true, Ordering::Release)
+                }
+            };
+            let codes = RustRunner::preflight(self.local.1, mode, self.cancel, output)?;
+            self.unchanged()?;
+            Ok(format!("退出码 {codes:?}"))
+        };
+        let result = perform();
+        let detail = match &result {
+            Ok(text) | Err(text) => text,
+        };
+        self.audit.push_str(&format!(" · {detail}"));
+        if !self.host.detail(id, Some(start.elapsed()), detail) {
+            self.cancel.store(true, Ordering::Release)
+        }
+        let state = if self.cancel.load(Ordering::Acquire) {
+            NodeState::Cancelled
+        } else if result.is_ok() {
+            NodeState::Succeeded
+        } else {
+            NodeState::Failed
+        };
+        self.finish(id, state);
+        active(self.cancel)?;
+        result
+            .map(|_| ())
+            .map_err(|reason| format!("{id} · {reason}"))
+    }
+
     /// 逐个构造授权，任何拒绝都不能启动本批中已获得许可的兄弟任务。
     ///
     /// # Errors
@@ -275,10 +361,15 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
                 .iter()
                 .find(|j| &j.id == id)
                 .ok_or("冻结计划缺少节点。")?;
+            let spec = match &job.task {
+                Task::Agent(spec) => spec,
+                Task::Local(action) if batch.nodes.len() == 1 => return self.exclusive(id, action),
+                Task::Local(_) => return Err("独占节点不能并行。".into()),
+            };
             self.audit.push_str(&format!(
                 "\n{id} · {} · {}",
-                job.spec.provider.name(),
-                job.spec.role.name()
+                spec.provider.name(),
+                spec.role.name()
             ));
             if let Some(text) = self.resume.as_deref().and_then(|r| r.reuse(id)) {
                 self.audit
@@ -337,7 +428,7 @@ impl<H: NodeHost> Dispatch<'_, '_, H> {
     }
 }
 
-/// 只调度已命中的只读 Agent。任一批未完整结束，后继和本机编译都不能启动。
+/// 按冻结计划调度并行角色与独占命令和审批。任一批未完整结束，后继和本机编译都不能启动。
 ///
 /// # Errors
 /// 预演被阻断、授权失败、取消或无完整结果时返回脱敏原因，仅授权断点可保留先前成功的正文。
@@ -348,11 +439,13 @@ pub(crate) fn dispatch(
     host: &impl NodeHost,
     audit: &mut String,
     resume: Option<&mut crate::resume::Resume<'_>>,
+    local: (&std::path::Path, &specpilot_workspace::Source),
 ) -> Result<(), String> {
     if !route.allowed {
         return Err("流程已阻断。".into());
     }
     let mut state = Dispatch {
+        local,
         resume,
         host,
         cancel,
