@@ -151,6 +151,19 @@ pub(crate) async fn change_impact(
     .await
 }
 
+/// 诊断所选项目的模板草稿，条件来自合成输入，不申请执行权限或保存版本。
+///
+/// # Errors
+/// 选择或版本过期、模板库不可用时返回可展示的错误。
+#[tauri::command]
+pub(crate) async fn diagnose_recipe(
+    app: AppHandle,
+    selection: u32,
+    draft: specpilot_core::recipe::Recipe,
+) -> Result<specpilot_core::recipe::Diagnosis, String> {
+    with_project(app, selection, move |_, store| store.diagnose_recipe(draft)).await
+}
+
 /// 处理项目流程模板，预演只读取固定材料，不运行程序。
 ///
 /// # Errors

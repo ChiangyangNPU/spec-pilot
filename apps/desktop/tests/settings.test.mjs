@@ -150,6 +150,11 @@ function installDesktop(config = {}) {
         window.layout = {revision:args.expected+1,layout:structuredClone(args.layout)}
         return window.layout.revision
       }
+      case 'diagnose_recipe':
+        window.diagnosticCalls ??= []
+        window.diagnosticCalls.push(structuredClone(args))
+        if (window.diagnosticError) throw '模板已在其他窗口修改，请重新加载。'
+        return config.diagnosis
       case 'recipe': {
         window.graph ??= {version:0,steps:[{kind:'Source',needs:[],when:'Passed'},{kind:'Execute',needs:['Source'],when:'Passed'}]}
         window.versions ??= {}
@@ -2717,4 +2722,63 @@ test('inbox ignores stale results after leaving a project', async function stale
   await page.evaluate(() => window.finishInbox())
   assert.equal(await page.textContent('#inbox-team'),'')
   assert.equal(await page.textContent('#inbox-local'),'')
+})
+
+/** 定位直接退出连线模式，保持依赖和撤销栈。修改后销毁所有旧标记，消息只能按文本展示。 */
+test('recipe diagnostics locate the problem without editing an edge',async function locateProblem(t) {
+  const diagnosis = {findings:[{node:'Docs',message:'<b>缺少后续</b>',hint:'检查出口依赖'},{node:null,message:'全图提示',hint:'检查模板'}],scenarios:[]}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),diagnosis})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.selectOption('#recipe-kind','Docs')
+  await page.click('#recipe-add')
+  await page.click('#recipe-map [data-kind=Source]')
+  await page.click('#recipe-link')
+  await page.click('#recipe-diagnose')
+  await page.waitForSelector('#recipe-findings button')
+  assert.equal(await page.locator('#recipe-findings b').count(),0)
+  assert.equal(await page.locator('#recipe-findings li').count(),2)
+  assert.equal(await page.locator('#recipe-findings button').count(),1)
+  assert.equal(await page.locator('#recipe-map [data-finding=error]').count(),1)
+  assert.equal(await page.isVisible('#recipe-scenario'),false)
+  await page.focus('#recipe-findings button')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement.dataset.kind === 'Docs')
+  assert.equal(await page.isChecked('#recipe-needs input[value=Source]'),false)
+  assert.equal(await page.getAttribute('#recipe-link','aria-pressed'),'false')
+  await page.click('#recipe-undo')
+  assert.equal(await page.locator('#recipe-map [data-kind=Docs]').count(),0)
+  assert.equal(await page.isVisible('#recipe-diagnosis'),false)
+  assert.equal(await page.evaluate(() => window.graph.version),0)
+})
+
+/** 每次诊断只读一次草稿，切换假设不请求宿主，冲突后不丢失未保存内容。 */
+test('recipe diagnostic scenarios stay local and clear after edits',async function simulateRecipe(t) {
+  const inputs = ['Source','Docs','Cases','Cargo','Trace']
+  const scenarios = Array.from({length:32},(_,i) => ({allowed:!!(i&1),hits:i&1?['Source','Execute']:['Source'],batches:0}))
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),diagnosis:{findings:[],inputs,scenarios}})
+  await page.setViewportSize({width:640,height:540})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#recipe > summary')
+  await page.waitForSelector('#recipe-map button')
+  await page.fill('#recipe-title','测试草稿')
+  await page.click('#recipe-diagnose')
+  await page.waitForSelector('#recipe-sample')
+  assert.match(await page.textContent('#recipe-summary'),/16 \/ 32/)
+  assert.match(await page.textContent('#recipe-sample'),/可继续/)
+  await page.locator('#recipe-inputs input').first().uncheck()
+  assert.match(await page.textContent('#recipe-sample'),/被阻断/)
+  assert.equal(await page.evaluate(() => window.diagnosticCalls.length),1)
+  assert.equal(await page.evaluate(() => window.diagnosticCalls[0].draft.name),'测试草稿')
+  assert.equal(await page.evaluate(() => window.graph.version),0)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
+  await page.fill('#recipe-title','冲突后保留')
+  assert.equal(await page.isVisible('#recipe-diagnosis'),false)
+  await page.evaluate(() => {window.diagnosticError = true})
+  await page.click('#recipe-diagnose')
+  await page.waitForFunction(() => document.querySelector('#recipe-status').textContent.includes('其他窗口'))
+  assert.equal(await page.inputValue('#recipe-title'),'冲突后保留')
+  assert.equal(await page.isVisible('#recipe-diagnosis'),false)
 })

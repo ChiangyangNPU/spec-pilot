@@ -5,7 +5,7 @@ use crate::{
     StoreError,
 };
 use rusqlite::OptionalExtension;
-use specpilot_core::recipe::{Kind, Library, Recipe, Route};
+use specpilot_core::recipe::{Diagnosis, Kind, Library, Recipe, Route};
 use specpilot_workspace::{Documents, Source};
 use std::path::Path;
 
@@ -87,6 +87,28 @@ impl ProjectStore {
         self.recipe_with_layout(root, draft, save, None)
     }
 
+    /// 草稿携带比较版本。诊断、预演和保存均按将要生成的新版本检查子流程引用。
+    ///
+    /// # Errors
+    /// 版本已变化或超出数据库整数范围时拒绝替换。
+    fn prepare_draft(graph: &mut Recipe, version: i64) -> Result<(), String> {
+        if version != graph.version {
+            return Err("模板已在其他窗口修改，请重新加载。".into());
+        }
+        graph.version = version.checked_add(1).ok_or("版本号超限。")?;
+        Ok(())
+    }
+
+    /// 仅访问模板历史，不读取正式需求、源码或布局，允许项目尚未创建任何运行。
+    ///
+    /// # Errors
+    /// 版本不可用时保留窗口原稿。结构问题以报告返回。
+    pub fn diagnose_recipe(&self, mut draft: Recipe) -> Result<Diagnosis, String> {
+        let old = self.latest_recipe().map_err(|_| "模板版本损坏。")?;
+        Self::prepare_draft(&mut draft, old.version)?;
+        Ok(draft.diagnose(|v| self.recipe_version(v)))
+    }
+
     /// 同时提交新模板与可选的初始视图，原模板的布局不随新版本变化。
     ///
     /// # Errors
@@ -105,11 +127,7 @@ impl ProjectStore {
         let Some(mut graph) = draft else {
             return Ok((old, None));
         };
-        if old.version != graph.version {
-            return Err("模板已在其他窗口修改，请重新加载。".into());
-        }
-        // 草稿传入的是比较版本，校验时使用将要发布的新版本，预演返回时还原。
-        graph.version = graph.version.checked_add(1).ok_or("版本号超限。")?;
+        Self::prepare_draft(&mut graph, old.version)?;
         let library = graph.resolve(|v| self.recipe_version(v))?;
         if !save {
             let (docs, source) = load(root)?;
@@ -129,5 +147,40 @@ impl ProjectStore {
         }
         tx.commit().map_err(|_| "模板保存失败。")?;
         Ok((graph, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 空项目无需材料即可诊断。草稿按下一版引用已保存子图，且不会写入模板、运行或布局。
+    #[test]
+    fn diagnostics_preserve_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut store = ProjectStore::open(root, root).unwrap();
+        let base = Recipe::default();
+        let before = store.head().unwrap();
+        let report = store.diagnose_recipe(base.clone()).unwrap();
+        assert_eq!(report.scenarios.iter().filter(|s| s.allowed).count(), 16);
+        assert_eq!(store.latest_recipe().unwrap(), base);
+        let (saved, _) = store.recipe(root, Some(base.clone()), true).unwrap();
+        assert!(store.diagnose_recipe(base).is_err());
+        let mut draft = saved.clone();
+        draft.steps.push(specpilot_core::recipe::Step {
+            kind: Kind::Subflow(1),
+            subflow: Some(1),
+            ..draft.steps[0].clone()
+        });
+        draft.steps[1].needs.push(Kind::Subflow(1));
+        let layout = serde_json::to_value(store.layout(&saved).unwrap()).unwrap();
+        assert_eq!(store.diagnose_recipe(draft).unwrap().scenarios.len(), 32);
+        assert_eq!(store.latest_recipe().unwrap(), saved);
+        assert_eq!(store.head().unwrap(), before);
+        assert_eq!(
+            serde_json::to_value(store.layout(&saved).unwrap()).unwrap(),
+            layout
+        );
     }
 }

@@ -145,6 +145,21 @@ function initializeBoard(field,current,draw,bridge) {
     status.textContent = (redo ? '已重做' : '已撤销') + (view.dirty ? ' · 尚未保存' : ' · 与已加载版本一致')
   }
 
+  /**
+   * 诊断定位只改变焦点。直接消费连线模式，避免模拟单击时意外增删边。
+   * @param {string} key 当前根图中的节点键。
+   */
+  function locate(key) {
+    const view = editable()
+    if (!view || drag || !view.graph.steps.some(step => step.kind === key)) return
+    source = group = null
+    view.focus = key
+    draw()
+    const button = map.querySelector('[aria-pressed=true]')
+    button?.focus({preventScroll:true})
+    button?.scrollIntoView({block:'center',inline:'center'})
+  }
+
   /** 首次单击选择节点。连线时第二次点击切换依赖，非法请求不污染撤销记录。 */
   function choose(event) {
     const view = editable()
@@ -266,5 +281,5 @@ function initializeBoard(field,current,draw,bridge) {
   /** 指针预览时的临时滚动不写入已保存版本。 */
   function scrolled() { if (!drag) layout.schedule() }
   map.addEventListener('scroll',scrolled)
-  return {reset,record,refresh,capture:layout.capture,flush:layout.flush}
+  return {reset,record,refresh,locate,capture:layout.capture,flush:layout.flush}
 }

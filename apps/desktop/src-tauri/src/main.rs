@@ -72,6 +72,7 @@ fn main() {
             project::delivery,
             pipeline::trace_matrix,
             pipeline::change_impact,
+            pipeline::diagnose_recipe,
             pipeline::recipe,
             pipeline::node_registry,
             pipeline::compile_instance,

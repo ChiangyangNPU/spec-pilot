@@ -66,6 +66,7 @@ function initializeRecipe(bridge) {
   function currentView() { return view }
   /** 只在明确复制或确认导入成功时替换编辑器，复制仍需用户手工保存。 */
   function applyTemplate(graph, dirty) {
+    diagnostics.clear()
     custom.clearInstances()
     view.graph = convertGraph(graph,nodeKey)
     view.focus = 'Execute'
@@ -78,6 +79,7 @@ function initializeRecipe(bridge) {
   const library = initializeNodeLibrary(field,currentView)
   const board = initializeBoard(field,currentView,draw,bridge)
   const custom = initializeCustom(bridge,currentView,board,draw)
+  const diagnostics = initializeDiagnostics(field,currentView,bridge,board.locate,custom.unapplied)
   const catalog = initializeCatalog(bridge,currentView,applyTemplate,board.flush,custom.unapplied)
   for (const [id, label] of Object.entries(conditions)) when.add(new Option(label,id))
 
@@ -127,6 +129,7 @@ function initializeRecipe(bridge) {
   /** 按固定阶段顺序写回同一份草稿，空问题删除配置，复用画布的撤销与重做历史。 */
   function changeReview() {
     if (!view?.graph || view.busy) return
+    diagnostics.clear()
     board.record('review-' + selected)
     const graph = view.graph
     const entries = new Map((graph.reviews ?? []).map(item => [item.stage,item.question]))
@@ -150,6 +153,7 @@ function initializeRecipe(bridge) {
     field('library').hidden = false
     library.render(active,view.graph.version)
     custom.render(active)
+    diagnostics.refresh()
     when.disabled = mappedKeys(active).length > 0
     if (steps.some(s => mappedKeys(s).includes(active.kind))) field('remove').disabled = true
     when.value = active.when
@@ -227,6 +231,7 @@ function initializeRecipe(bridge) {
     const step = view.graph.steps.find(s => s.kind === view.focus)
     const key = event.currentTarget.id.slice(7)
     const value = event.currentTarget.value
+    diagnostics.clear()
     board.record(event.currentTarget.matches('textarea,input') ? key : null)
     if (key === 'title') view.graph.name = value.trim()
     else if (key === 'mode' && nodeIndex.get(step.kind).panel === 'Command') step.action = value
@@ -280,6 +285,7 @@ function initializeRecipe(bridge) {
       current.graph = convertGraph(graph,nodeKey)
       current.focus = read ? 'Execute' : current.focus
       if (!route) {
+        diagnostics.clear()
         custom.clearInstances()
         current.dirty = false
         board.reset(saved)
@@ -301,6 +307,7 @@ function initializeRecipe(bridge) {
 
   /** 清除旧图和输入，不为未选择项目开放模板操作。 */
   function select(selection) {
+    diagnostics.clear()
     view = selection == null ? null : {selection}
     selected = 'Design'
     renderStages()

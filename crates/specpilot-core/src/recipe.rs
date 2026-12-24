@@ -1,5 +1,7 @@
 //! 无副作用的流程图编译和条件求值。类型唯一，节点编号与界面排列顺序无关。
+mod diagnostics;
 use crate::node::{Action, AgentSpec, Batch, Job, Material};
+pub use diagnostics::{Diagnosis, Finding, Scenario};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -157,92 +159,14 @@ impl Recipe {
     /// # Errors
     /// 拒绝重复节点、终点出边、孤立检查、环、悬空引用及无效出口。
     pub fn validate(&self) -> Result<Vec<&Step>, String> {
-        use Kind::*;
-        if self.name.chars().count() > 80
-            || self.name.chars().any(char::is_control)
-            || self.name.trim() != self.name
-        {
-            return Err("模板名称须为单行，去除首尾空白后最多 80 个字符。".into());
-        }
-        if !(1..=4).contains(&self.parallel) {
-            return Err("Agent 并发上限须在 1 至 4 之间。".into());
-        }
-        for (i, item) in self.reviews.iter().enumerate() {
-            let question = &item.question;
-            if self.reviews[..i]
-                .iter()
-                .any(|seen| seen.stage == item.stage)
-            {
-                return Err("每个阶段只能配置一次附加评审。".into());
-            }
-            if question.is_empty()
-                || question.trim() != question
-                || question.chars().count() > 160
-                || question.chars().any(char::is_control)
-            {
-                return Err("评审问题须为 1 至 160 个字符的单行文字，首尾不能留空。".into());
-            }
-        }
-        let kinds: BTreeSet<_> = self.steps.iter().map(|s| s.kind).collect();
-        if self.version < 0 || kinds.len() != self.steps.len() || !kinds.contains(&Execute) {
-            return Err("节点不能重复，必须保留执行出口。".into());
-        }
-        let mut used = BTreeSet::new();
-        for s in &self.steps {
-            s.validate_config(self.version)?;
-            if let Some(instance) = s.agent.as_ref().and_then(|a| a.custom.as_deref()) {
-                instance.verify(s, &self.steps)?;
-            }
-            let deps: BTreeSet<_> = s.needs.iter().copied().collect();
-            if deps.len() != s.needs.len()
-                || !deps.is_subset(&kinds)
-                || deps.contains(&Execute)
-                || deps.contains(&Block)
-            {
-                return Err("依赖需要指向不同的检查节点。".into());
-            }
-            if deps.is_empty() && (s.when != When::Passed || matches!(s.kind, Execute | Block)) {
-                return Err("出口和条件分支需要前置检查。".into());
-            }
-            used.extend(deps);
-        }
-        if kinds
-            .difference(&used)
-            .any(|k| !matches!(k, Execute | Block))
-        {
-            return Err("请将每个检查连接到后续节点。".into());
-        }
-        let mut sorted = Vec::new();
-        let mut done = BTreeSet::new();
-        while sorted.len() < kinds.len() {
-            let next = self
-                .steps
-                .iter()
-                .find(|s| !done.contains(&s.kind) && s.needs.iter().all(|k| done.contains(k)))
-                .ok_or("存在循环依赖，请检查连线。")?;
-            done.insert(next.kind);
-            sorted.push(next);
-        }
-        // 穷举至多五个布尔检查，避免保存所有输入都会被阻断的图。
-        if !(0..32).any(|bits| {
-            route(&sorted, |k| {
-                if matches!(k, Subflow(_)) {
-                    return true;
-                }
-                let Some(index) = [Source, Docs, Cases, Cargo, Trace]
-                    .iter()
-                    .position(|test| *test == k)
-                else {
-                    return false;
-                };
-                bits & (1 << index) != 0
-            })
-            .allowed
-        }) {
-            return Err("所有路径都被阻断，请检查出口条件。".into());
-        }
-        Ok(sorted)
+        self.compile().map_err(|issues| {
+            issues
+                .into_iter()
+                .next()
+                .map_or_else(|| "模板结构无效。".to_owned(), |issue| issue.message)
+        })
     }
+
     /// 从项目级版本读取器收集引用闭包，重复引用仍按调用次数检查展开预算。
     ///
     /// # Errors
@@ -288,7 +212,7 @@ impl Recipe {
     pub fn expand(
         &self,
         library: &Library,
-        mut check: impl FnMut(Kind) -> bool,
+        check: impl FnMut(Kind) -> bool,
     ) -> Result<Route, String> {
         let verified = self.resolve(|v| {
             library
@@ -296,7 +220,19 @@ impl Recipe {
                 .cloned()
                 .ok_or_else(|| format!("缺少冻结子流程 v{v}。"))
         })?;
-        let mut plan = self.plan(&verified, "", &mut check)?;
+        self.planned(&verified, check)
+    }
+
+    /// 复用已经解析的子图生成批次。条件推演只改变事实输入，不改变授权或批次规则。
+    ///
+    /// # Errors
+    /// 子图、任务映射或并发计划不完整时拒绝输出部分结果。
+    fn planned(
+        &self,
+        verified: &Library,
+        mut check: impl FnMut(Kind) -> bool,
+    ) -> Result<Route, String> {
+        let mut plan = self.plan(verified, "", &mut check)?;
         if plan.allowed {
             plan.batches = Batch::compile(&plan.jobs)?;
         }

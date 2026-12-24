@@ -21,6 +21,7 @@
   <script src="templates.js" defer></script>
   <script src="layout.js" defer></script>
   <script src="board.js" defer></script>
+  <script src="diagnostics.js" defer></script>
   <script src="recipe.js" defer></script>
   <script src="node-logs.js" defer></script>
   <script src="audit.js" defer></script>
@@ -274,10 +275,20 @@
           <button id="recipe-use">套用模板</button>
           <label>Agent 并发上限 <select id="recipe-parallel"><option value="1">1 · 串行</option><option>2</option><option>3</option><option>4</option></select></label>
           <button id="recipe-reload">重新加载</button>
+          <button id="recipe-diagnose">诊断草稿</button>
           <button id="recipe-preview">只读预演</button><button id="recipe-save" class="primary">保存为新版本</button>
         </div>
         <small>同批节点逐项授权，全部同意后同时启动。任一失败会等待本批结束并阻止后续执行。</small>
         <p id="recipe-status" role="status"></p>
+        <section id="recipe-diagnosis" hidden aria-labelledby="recipe-summary">
+          <h3 id="recipe-summary" aria-live="polite"></h3>
+          <ol id="recipe-findings"></ol>
+          <div id="recipe-scenario" hidden>
+            <small>勾选表示假设该检查通过。所有子流程使用同一组条件，实际项目请用只读预演。</small>
+            <div id="recipe-inputs" class="tools" role="group" aria-label="假设通过的检查"></div>
+            <p id="recipe-sample" aria-live="polite"></p>
+          </div>
+        </section>
         <section id="recipe-phases" aria-label="阶段编排" hidden>
           <h3>阶段编排</h3>
           <div id="recipe-stages" role="group" aria-label="选择需要评审的阶段"></div>
