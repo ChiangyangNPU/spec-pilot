@@ -9,7 +9,11 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::PathBuf;
 use tempfile::NamedTempFile;
 
-/// 文件格式独立于应用版本。调整字段或合法值时需考虑已有客户端。
+/// 设置文件格式版本，独立于应用版本。
+///
+/// 尚处开发期、没有外部发布用户，[`SettingsFile::decode`] 只接受当前版本：
+/// 调整字段或合法值时直接递增本常量，旧文件按“版本不受支持”拒绝并保留原件。
+/// 正式发布、需要兼容真实用户配置后，再在解码层恢复按版本迁移的逻辑与测试。
 const VERSION: u32 = 4;
 /// 常规快照不足 1 KiB，限制异常文件的读取量，避免启动时占用过多内存。
 const MAX_BYTES: u64 = 64 * 1024;
@@ -127,52 +131,27 @@ struct SettingsFile {
 }
 
 impl SettingsFile {
-    /// 旧版本在内存补齐新增字段，下一次主动保存再升级为当前版本。
+    /// 解码当前版本的完整偏好快照。
     ///
-    /// 迁移脉络：v1 补入默认关闭的启动检查选项 `autoCheck`；v3 及更早补入默认开启的
-    /// 诊断日志开关 `logging`（v4 引入）。v2 保留原值。
+    /// 开发阶段没有外部用户，不保留 v1～v3 的内存补字段与旧色板分级：版本不是
+    /// [`VERSION`] 即拒绝并保留原件；字段缺失、多余字段或非法枚举由 serde 反序列化拒绝。
+    /// 正式发布需要兼容旧配置时，再在此按版本补齐字段并安排“下一次显式保存才升级”。
     ///
     /// # Errors
     ///
-    /// 未知版本、伪装成旧版本的新增字段、缺字段或错误类型均拒绝，保留原件。
+    /// 文件不是合法 JSON、缺少版本号、版本不是当前版本或偏好结构不合法时返回固定提示。
     fn decode(bytes: &[u8]) -> Result<Preferences, String> {
         const INVALID: &str = "settings.json 格式不兼容或已损坏，请备份并检查原文件。";
-        let mut doc: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        let version = match doc["version"].as_u64() {
-            Some(version) => version,
-            None => return Err(INVALID.into()),
-        };
-        match version {
-            1 => {
-                let fields = doc["settings"].as_object_mut().ok_or(INVALID)?;
-                if fields.contains_key("autoCheck") {
-                    return Err(INVALID.into());
-                }
-                fields.insert("autoCheck".into(), false.into());
-            }
-            2 | 3 => {}
-            version if version == u64::from(VERSION) => {}
-            _ => return Err("不支持此设置版本，请使用匹配版本的应用打开。".into()),
-        }
-        // logging 为 v4 新增；v1/v2/v3 缺省时按“默认开启”补齐，已显式配置则尊重原值。
-        if (1..VERSION as u64).contains(&version) {
-            let fields = doc["settings"].as_object_mut().ok_or(INVALID)?;
-            if !fields.contains_key("logging") {
-                fields.insert("logging".into(), true.into());
-            }
+        // 先单独识别版本，使旧版本得到“请使用匹配版本”的准确提示，而不是字段缺失提示。
+        let doc: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        let version = doc
+            .get("version")
+            .and_then(|value| value.as_u64())
+            .ok_or(INVALID)?;
+        if version != u64::from(VERSION) {
+            return Err("不支持此设置版本，请使用匹配版本的应用打开。".into());
         }
         let file: Self = serde_json::from_value(doc).map_err(|_| INVALID)?;
-        // 旧版本色板必须是该版本已存在的枚举，避免“新版扩展枚举让原本损坏的旧档突然有效”。
-        // v1/v2 只有松石/靛蓝/暖砂三色；v3 起加入简约白基础板（default）与 TMD 扩展色卡，
-        // 因此 v3 文件中的 default 必须正常迁移（例如旧版手动选过简约白的用户）。
-        if file.version < 3
-            && !matches!(
-                file.settings.palette,
-                Palette::Pine | Palette::Indigo | Palette::Sand
-            )
-        {
-            return Err(INVALID.into());
-        }
         Ok(file.settings)
     }
 }
@@ -323,38 +302,9 @@ mod tests {
         assert_eq!(SettingsStore::new(dir).load().unwrap(), Some(changed));
     }
 
-    /// 读取旧版不写盘、不启动联网。用户明确保存时才生成当前版本文件。
+    /// 当前版本下逐张切换全部八张色卡：每次保存后重开都能还原，文件版本始终为 VERSION。
     #[test]
-    fn migrates_v1_only_on_explicit_save() {
-        let root = tempfile::tempdir().unwrap();
-        let store = SettingsStore::new(root.path().into());
-        let path = root.path().join("settings.json");
-        // 真实 v1 文件只可能使用 v1 时代的松石色板；sample 默认已是 v3 引入的 default，
-        // 这里显式钉回 Pine，保证迁移快照是合法 v1 形状。
-        let old = Preferences {
-            mode: Mode::Dark,
-            palette: Palette::Pine,
-            ..sample()
-        };
-        let mut doc = serde_json::json!({"version":1, "settings":old});
-        assert!(SettingsFile::decode(doc.to_string().as_bytes()).is_err());
-        // 真实 v1 文件既没有 autoCheck 也没有 logging，两个新增字段都由迁移补齐。
-        doc["settings"].as_object_mut().unwrap().remove("autoCheck");
-        doc["settings"].as_object_mut().unwrap().remove("logging");
-        fs::write(&path, doc.to_string()).unwrap();
-        assert_eq!(store.load().unwrap(), Some(old));
-        assert_eq!(fs::read_to_string(&path).unwrap(), doc.to_string());
-        let new = Preferences {
-            auto_check: true,
-            ..old
-        };
-        store.save(Some(old), new).unwrap();
-        assert_eq!(store.load().unwrap(), Some(new));
-    }
-
-    /// v2 读取保留原件与现有偏好。每次主题变更通过同一比较基准写入，重开可还原。
-    #[test]
-    fn upgrades_v2_and_round_trips_all_themes() {
+    fn round_trips_all_palettes() {
         let root = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(root.path().into());
         let path = root.path().join("settings.json");
@@ -364,10 +314,7 @@ mod tests {
             auto_check: true,
             ..sample()
         };
-        let raw = serde_json::json!({"version": 2, "settings": previous}).to_string();
-        fs::write(&path, &raw).unwrap();
-        assert_eq!(store.load().unwrap(), Some(previous));
-        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        store.save(None, previous).unwrap();
         for name in [
             "default", "sepia", "green", "glass", "liquid", "sand", "pine", "indigo",
         ] {
@@ -389,70 +336,38 @@ mod tests {
         }
     }
 
-    /// v3 旧文件没有 logging 字段：读取时内存补默认开启且不改写原文件；
-    /// 显式 `logging:false` 的旧文件必须被尊重，不能被迁移强制打开。
-    #[test]
-    fn migrates_v3_logging_without_rewrite() {
-        let root = tempfile::tempdir().unwrap();
-        let store = SettingsStore::new(root.path().into());
-        let path = root.path().join("settings.json");
-
-        // 构造真实 v3 形状：从当前 sample 序列化后移除 logging，再把版本钉为 3。
-        // sample 使用 default 简约白基础板，因此本用例同时锁定“v3 + default 不得被旧档色板守卫误拒”。
-        let mut doc = serde_json::json!({"version": 3, "settings": sample()});
-        doc["settings"].as_object_mut().unwrap().remove("logging");
-        let raw = doc.to_string();
-        fs::write(&path, &raw).unwrap();
-        let migrated = store.load().unwrap().expect("v3 file should load");
-        assert!(migrated.logging, "missing logging must default to enabled");
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            raw,
-            "load must not rewrite"
-        );
-
-        // 用户曾显式关闭日志：迁移不得覆盖该选择。
-        let mut disabled = doc.clone();
-        disabled["settings"]
-            .as_object_mut()
-            .unwrap()
-            .insert("logging".into(), false.into());
-        fs::write(&path, disabled.to_string()).unwrap();
-        assert!(!store.load().unwrap().unwrap().logging);
-    }
-
-    /// 未知版本、损坏内容和过大文件都不能触发首次导入，也不能被修改操作覆盖。
+    /// 旧版本、未知版本、损坏内容和过大文件都不能触发首次导入，也不能被修改操作覆盖。
     #[test]
     fn refuses_to_replace_unsupported_or_invalid_files() {
         let root = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(root.path().into());
         let path = root.path().join("settings.json");
-        // 合法 v2 基底：v2 只接受松石/靛蓝/暖砂，故显式使用 Pine，与出厂默认无关。
-        let valid = serde_json::json!({
-            "version":2,
-            "settings": Preferences { palette: Palette::Pine, ..sample() }
-        })
-        .to_string();
-        // 当前版本的完整合法快照，用于构造“当前版本缺新字段”等变异。
-        let current = serde_json::json!({"version":VERSION, "settings":sample()}).to_string();
+        // 当前版本的完整合法快照，作为各类损坏变异的基底。
+        let valid = serde_json::json!({"version": VERSION, "settings": sample()}).to_string();
+        // 把当前版本号替换成指定旧版或未知版本；开发期不做迁移，必须一律拒绝。
+        let with_version = |version: u32| {
+            valid.replace(
+                &format!("\"version\":{VERSION}"),
+                &format!("\"version\":{version}"),
+            )
+        };
         for raw in [
             "{".to_string(),
             "{}".to_string(),
             " ".repeat(MAX_BYTES as usize + 1),
-            valid.replace("\"version\":2", "\"version\":99"),
-            // v2 旧档出现 v3 才引入的简约白基础板或玻璃扩展色板，均按损坏拒绝。
-            valid.replace("\"pine\"", "\"default\""),
-            valid.replace("\"pine\"", "\"liquid\""),
-            valid
-                .replace("\"version\":2", "\"version\":3")
-                .replace("\"pine\"", "\"custom.css\""),
-            valid.replace("\"autoCheck\":false,", ""),
+            with_version(1),
+            with_version(2),
+            with_version(3),
+            with_version(99),
+            // 非法枚举、类型错误、缺字段和未知字段在当前版本下按损坏拒绝。
+            // json! 输出按键名字母序排列，autoCheck 是首个键，删字段需匹配尾逗号。
             valid.replace("\"system\"", "\"invalid\""),
+            valid.replace("\"default\"", "\"custom.css\""),
             valid.replace("\"contrast\":false", "\"contrast\":0"),
-            valid.replace("\"compact\":false,", ""),
+            valid.replace("\"autoCheck\":false,", ""),
+            valid.replace(",\"compact\":false", ""),
             valid.replace("\"compact\":false", "\"extra\":0,\"compact\":false"),
-            // 当前版本缺少 logging 不属于可迁移旧档，必须按缺字段拒绝。
-            current.replace(",\"logging\":true", ""),
+            valid.replace(",\"logging\":true", ""),
         ] {
             fs::write(&path, &raw).unwrap();
             assert!(store.load().is_err());
