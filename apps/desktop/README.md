@@ -21,7 +21,7 @@
 
 ## 工作台扩展
 
-在「环境检查」或「Agent 输出」的[执行器选择](../../docs/多执行器接入详细设计.md)中选择 Codex、Claude Code 或 Gemini CLI。调用模型需要分别向桌面进程提供 OPENAI_API_KEY、ANTHROPIC_API_KEY 或 GEMINI_API_KEY。先检查本机，再按需授权模型验证。
+在「环境检查」或「Agent 输出」的[执行器选择](../../docs/多执行器接入详细设计.md)中选择 Codex、Claude Code 或 Gemini CLI。Claude/Gemini 调用模型需分别向桌面进程提供 ANTHROPIC_API_KEY、GEMINI_API_KEY；Codex 优先使用 OPENAI_API_KEY，缺失时可只读复用本机 Codex/CC Switch 当前供应商配置（如 `~/.codex/config.toml` 中的 DeepSeek 端点与访问令牌），子进程仍运行在隔离临时 CODEX_HOME 中。先检查本机，再按需授权模型验证。
 
 在侧栏「[流水线编辑器](../../docs/可视化流水线详细设计.md)」套用模板，点击节点改依赖。用[诊断草稿](../../docs/流水线草稿诊断详细设计.md)定位问题或切换假设条件，检查分支与任务批次。再用「只读预演」核对当前项目。保存后新建运行才会采用该版本。
 

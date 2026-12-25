@@ -612,7 +612,7 @@
             <option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option>
           </select>
         </div>
-        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。<span id="agent-key">需要 OPENAI_API_KEY</span>，逐次授权，可能产生费用。</p>
+        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。<span id="agent-key">Codex 可使用 OPENAI_API_KEY 或本机 Codex/CC Switch 当前供应商配置</span>，逐次授权，可能产生费用。</p>
         <details id="agent-library">
           <summary>引用项目知识 · 默认不附加</summary>
           <p id="agent-library-status">创建运行后可选择已固定的知识。</p>
@@ -671,6 +671,7 @@
         <p>评审使用独立上下文，可能使用同一账号。只有作者候选可载入编辑器，仍需人工核对。</p>
       </div>
       <div class="panel"><h2>实时输出</h2><p id="agent-status" tabindex="-1" role="status">等待提交任务</p>
+        <div id="agent-error" class="inline-error" role="alert" hidden></div>
         <pre id="agent-output" tabindex="0" role="log" aria-label="Agent 输出"></pre>
         <p>回复仅保留在本窗口。切换运行或项目时清除。</p>
       </div>

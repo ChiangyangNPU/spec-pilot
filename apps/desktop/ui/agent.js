@@ -13,14 +13,34 @@ function initializeAgent(bridge, refresh) {
   const stop = document.querySelector('#agent-cancel')
   const title = document.querySelector('#agent-run')
   const status = document.querySelector('#agent-status')
+  const errorBox = document.querySelector('#agent-error')
   const provider = document.querySelector('#agent-provider')
+  /** 各执行器凭证来源的中文说明；Codex 还可只读复用本机 Codex/CC Switch 供应商配置。 */
+  const keyHints = {
+    Codex: 'OPENAI_API_KEY 或本机 Codex/CC Switch 当前供应商配置（如 DeepSeek）',
+    Claude: 'ANTHROPIC_API_KEY',
+    Gemini: 'GEMINI_API_KEY'
+  }
+  /**
+   * 在实时输出上方展示醒目错误并滚动到反馈区；传入空消息时隐藏横幅。
+   * @param {string} message 已脱敏、可直接展示的错误文本。
+   */
+  function showError(message) {
+    errorBox.textContent = message || ''
+    errorBox.hidden = !message
+    if (message) {
+      errorBox.scrollIntoView({block: 'nearest', behavior: 'smooth'})
+      status.focus({preventScroll: true})
+    }
+  }
   /** 改换服务时丢弃旧输出，保留可手工核对的输入。 */
   provider.addEventListener('change', function switchProvider() {
     present(null)
     output.replaceChildren()
     output.dataset.completed = 'false'
+    showError('')
     status.textContent = '请核对任务后重新起草。'
-    document.querySelector('#agent-key').textContent = '需要 ' + {Codex:'OPENAI_API_KEY', Claude:'ANTHROPIC_API_KEY', Gemini:'GEMINI_API_KEY'}[provider.value]
+    document.querySelector('#agent-key').textContent = keyHints[provider.value]
   })
   const role = document.querySelector('#agent-role')
   const peer = document.querySelector('#agent-peer')
@@ -127,6 +147,7 @@ function initializeAgent(bridge, refresh) {
     activity.show('等待授权')
     output.dataset.completed = 'false'
     output.replaceChildren()
+    showError('')
     status.textContent = '请在系统窗口核对发送内容。'
     try {
       const assignment = {provider: provider.value, role: task.role, task: task.task, candidate: task.candidate, feedback: task.feedback, references: task.references}
@@ -148,9 +169,20 @@ function initializeAgent(bridge, refresh) {
         output.dataset.completed = String(done)
         const label = {Completed: '任务完成', Cancelled: '已取消', Failed: '任务失败', Denied: '请求被拒绝'}
         status.textContent = (label[result.status] || '会话未完成') + ' · ' + result.status
+        if (!done && (result.status === 'Failed' || result.status === 'Denied')) {
+          showError(result.status === 'Denied'
+            ? '模型请求触发了只读安全边界并被拒绝，请查看实时输出。'
+            : '模型任务未成功完成，请查看实时输出、错误横幅或运行时间线。')
+        }
       }
     } catch (error) {
-      if (active === request) status.textContent = typeof error === 'string' ? error : '任务中断，请检查运行时间线。'
+      if (active === request) {
+        const message = typeof error === 'string' && error.trim()
+          ? error
+          : '任务中断，请检查运行时间线。'
+        status.textContent = '发送未完成 · 原因见下方红色提示'
+        showError(message)
+      }
     } finally {
       if (active === request) {
         activity.clear()
@@ -191,6 +223,7 @@ function initializeAgent(bridge, refresh) {
       prompt.dataset.target = ''
       output.dataset.completed = 'false'
       output.replaceChildren()
+      showError('')
       prompt.value = ''
       status.textContent = '等待提交任务'
     }

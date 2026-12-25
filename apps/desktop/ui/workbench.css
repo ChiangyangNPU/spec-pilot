@@ -59,6 +59,8 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #review-issues { white-space: pre-wrap; color: var(--remove); }
 #review-note { min-height: 76px; }
 #agent-output { min-height: 140px; max-height: 40vh; overflow: auto; }
+/* Agent 发送失败的醒目横幅：错误不能只留在不显眼的状态行，出现时随实时输出一起滚动到可视区。 */
+.inline-error { margin: 8px 0; padding: 9px 12px; border: 1px solid var(--remove); border-left-width: 4px; border-radius: 8px; color: var(--remove); background: color-mix(in srgb, var(--remove) 9%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; }
 #home li[aria-current] { color: var(--accent); font-weight: 700; }
 #home li[aria-current] b { background: var(--accent); color: var(--bg); }
 #flow-events pre { max-height: 48vh; overflow: auto; }

@@ -12,6 +12,24 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 #[derive(Default)]
 pub(crate) struct CodexState(ProbeState);
 
+/// 构造授权框中的凭证来源说明，确保界面声明与 Rust 实际解析顺序一致。
+///
+/// Codex 在缺少 `OPENAI_API_KEY` 时会只读复用本机 Codex/CC Switch 当前供应商配置与令牌；
+/// Claude/Gemini 仍只接受各自固定的环境变量，不读取对应 CLI 的登录文件。
+fn credential_hint(provider: Provider) -> String {
+    match provider {
+        Provider::Codex => format!(
+            "将优先使用环境变量 {key}，缺失时只读复用本机 Codex/CC Switch 当前供应商配置与访问令牌连接模型服务，可能产生费用",
+            key = provider.key()
+        ),
+        _ => format!(
+            "将使用环境变量 {key} 中的密钥连接 {name} 模型服务，可能产生费用",
+            key = provider.key(),
+            name = provider.name()
+        ),
+    }
+}
+
 /// 取得一次执行资格，使用系统对话框展示实际程序及授权范围。
 ///
 /// # Errors
@@ -27,7 +45,7 @@ pub(crate) async fn check_codex(
     let run = state.0.begin()?;
     tauri::async_runtime::spawn_blocking(move ||{
         let cli=Installation::find(provider)?;
-        let scope=if model{format!("将使用 {} 连接 {} 的模型服务，可能产生费用。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」",provider.key(),provider.name())}else{"只检查本机版本或建立临时会话，不传凭证，不发模型请求。".to_string()};
+        let scope=if model{format!("{}。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」", credential_hint(provider))}else{"只检查本机版本或建立临时会话，不传凭证，不发模型请求。".to_string()};
         let notice=format!("{}\n\n{scope}\n不会提供项目目录。临时工作区无法保证系统级隔离，请仅运行可信程序。",cli.description());
         if !window.dialog().message(notice).parent(&window).title("允许本次 Agent 检查？").buttons(MessageDialogButtons::OkCancel).blocking_show(){return Err("已放弃本次检查。".into())}
         on_started.send(run.id).map_err(|_|"窗口已关闭。")?;
@@ -73,7 +91,6 @@ pub(crate) async fn agent_turn(
     let app = window.app_handle().clone();
     let provider = assignment.provider;
     let cli = Installation::find(provider)?;
-    let key = provider.key();
     crate::project::with_project(app, selection, move |_, store| {
         // 解析、确认、派发共用项目锁，避免用户审阅期间有另一个窗口停用所选条目。
         let mut assignment = assignment;
@@ -81,10 +98,11 @@ pub(crate) async fn agent_turn(
         let prompt = assignment.prompt()?;
         let label = assignment.label();
         let notice = format!(
-            "{}\n\n{label}\n将以 {key} 连接所选模型服务，可能产生费用。\
+            "{}\n\n{label}\n{}。\
              只提交下方文本和 CLI 必需上下文，不附加其他项目文件。\
              禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",
-            cli.description()
+            cli.description(),
+            credential_hint(provider)
         );
         let allowed = window
             .dialog()
@@ -168,8 +186,8 @@ struct Dialogue {
     run: std::sync::Arc<crate::probe::Run>,
     /// 只解析用户实际选择的提供商。
     cli: Installation,
-    /// 授权提示显示的环境变量名，不保存密钥内容。
-    key: &'static str,
+    /// 当前调度使用的执行器，用于生成与真实凭证来源一致的授权说明，不保存密钥内容。
+    provider: Provider,
     /// 只向发起窗口报告增量。
     output: Channel<String>,
 }
@@ -189,7 +207,7 @@ impl Dialogue {
             window,
             run,
             cli: Installation::find(provider)?,
-            key: provider.key(),
+            provider,
             output,
         })
     }
@@ -203,11 +221,11 @@ impl Dialogue {
             .send(format!("\n—— {label} ——\n"))
             .map_err(|_| "输出通道已关闭。")?;
         let notice = format!(
-            "{}\n{label}\n本轮将使用 {} 连接所选模型服务，可能产生费用。\
+            "{}\n{label}\n{}。\
              只发送以下材料和 CLI 必要上下文。禁止工具，临时目录不保证系统级隔离。\
              取消将停止后续任务。\n\n{prompt}",
             self.cli.description(),
-            self.key
+            credential_hint(self.provider)
         );
         if self
             .window

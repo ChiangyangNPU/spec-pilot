@@ -3,10 +3,11 @@ use crate::{
     tree::Tree,
     workspace::{Permission, Plan, Workspace},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specpilot_agent::{codex::Codex, Adapter, Event, Status};
 use std::{
-    env,
+    collections::BTreeMap,
+    env, fs,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -22,6 +23,10 @@ use std::{
 const LINE_LIMIT: usize = 256 * 1024;
 /// 固定的模型探测消息，须与原生授权框一致。
 pub const PROMPT: &str = "仅回复 SpecPilot OK，不调用工具。";
+/// 注入隔离子进程的供应商密钥环境变量名，内联供应商表的 `env_key` 必须引用它。
+const PROVIDER_KEY_ENV: &str = "SPECPILOT_PROVIDER_KEY";
+/// 内置 OpenAI 官方端点，显式密钥与缺少自定义端点时均回退到此地址。
+const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 
 /// 不记录原始响应，输出只用于当次窗口展示。
 #[derive(Serialize, Debug)]
@@ -176,13 +181,224 @@ impl Installation {
         ])
         .env("CODEX_HOME", work.root.path());
         if model {
-            let key = env::var_os("OPENAI_API_KEY")
-                .filter(|v| !v.is_empty())
-                .ok_or("应用没有 OPENAI_API_KEY，未启动模型验证。")?;
-            cmd.env("OPENAI_API_KEY",key).args(["-c","model_provider=\"specpilot\"","-c","model_providers.specpilot={name=\"OpenAI\",base_url=\"https://api.openai.com/v1\",env_key=\"OPENAI_API_KEY\",wire_api=\"responses\"}"]);
+            // 授权通过后才解析凭证；密钥只经一次性环境变量进入隔离进程，不写入临时目录或日志。
+            let provider = resolve_model_provider()?;
+            let overrides = provider.overrides();
+            cmd.env(provider.env_key, provider.secret).args(overrides);
         }
         run(&work, cmd, prompt, cancel, emit)
     }
+}
+
+/// 本机 `~/.codex/config.toml` 的最小只读投影。
+///
+/// 原文件还包含 MCP、插件、界面与项目信任等大量字段，因此不能拒绝未知字段；
+/// 这里只反序列化建立隔离模型会话所需的当前供应商字段，其余内容一律不读取。
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexSettings {
+    /// 顶层 `model_provider` 指定的生效供应商标识；缺省时按官方 `openai` 处理。
+    model_provider: Option<String>,
+    /// 顶层 `model` 指定的模型标识，随 `-c model=...` 注入隔离会话。
+    model: Option<String>,
+    /// `[model_providers.<id>]` 供应商连接定义表。
+    model_providers: BTreeMap<String, ProviderSettings>,
+}
+
+/// 单个 `[model_providers.<id>]` 表中与连接和鉴权有关的字段。
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ProviderSettings {
+    /// 供应商展示名，仅写入内联供应商表的 `name`。
+    name: Option<String>,
+    /// Responses/Chat 端点基础地址。
+    base_url: Option<String>,
+    /// 线路协议，Codex 0.180 通常取 `responses` 或 `chat`。
+    wire_api: Option<String>,
+    /// 存放密钥的宿主环境变量名，标准 Codex 供应商配置使用。
+    env_key: Option<String>,
+    /// CC Switch 等工具直接写入配置文件的承载令牌。
+    experimental_bearer_token: Option<String>,
+}
+
+/// `~/.codex/auth.json` 中 API Key 模式的最小投影。
+///
+/// 不读取 ChatGPT OAuth 令牌字段，这类令牌不能用于自定义 OpenAI 兼容端点。
+#[derive(Deserialize)]
+struct CodexAuth {
+    /// `codex login --api-key` 写入的 OpenAI 兼容密钥。
+    #[serde(rename = "OPENAI_API_KEY")]
+    openai_api_key: Option<String>,
+}
+
+/// 隔离会话实际使用的供应商档案。
+///
+/// 故意不派生 `Debug`，避免密钥随断言或错误链输出；密钥只通过显式环境变量传给子进程。
+struct ProviderProfile {
+    /// 注入 `-c model=...` 的模型名；`None` 表示不覆盖，沿用 CLI 默认模型。
+    model: Option<String>,
+    /// 内联供应商展示名。
+    name: String,
+    /// 端点基础地址。
+    base_url: String,
+    /// 线路协议（`responses`/`chat`）。
+    wire_api: String,
+    /// 子进程读取密钥所用的环境变量名。
+    env_key: &'static str,
+    /// 密钥明文，禁止序列化、写盘或进入日志。
+    secret: String,
+}
+
+impl ProviderProfile {
+    /// 生成 `codex app-server` 的 `-c` 覆盖片段，把隔离会话固定到本次解析出的供应商。
+    ///
+    /// 每个 `-c` 键值对占两个参数；动态值统一按 TOML 基本字符串转义，参数直传进程而不经 Shell。
+    fn overrides(&self) -> Vec<String> {
+        let mut args = vec![
+            "-c".to_owned(),
+            format!("model_provider={}", toml_quote("specpilot")),
+        ];
+        if let Some(model) = self.model.as_ref().filter(|v| !v.trim().is_empty()) {
+            args.push("-c".to_owned());
+            args.push(format!("model={}", toml_quote(model)));
+        }
+        let table = [
+            format!("name={}", toml_quote(&self.name)),
+            format!("base_url={}", toml_quote(&self.base_url)),
+            format!("env_key={}", toml_quote(self.env_key)),
+            format!("wire_api={}", toml_quote(&self.wire_api)),
+        ]
+        .join(",");
+        args.push("-c".to_owned());
+        args.push(format!("model_providers.specpilot={{{table}}}"));
+        args
+    }
+}
+
+/// 解析本轮模型供应商与密钥：显式 `OPENAI_API_KEY` 优先，否则只读复用本机 Codex/CC Switch 当前配置。
+///
+/// 安全边界：本函数在 `Workspace::configure` 清空命令环境之前运行，读取的是宿主真实配置目录；
+/// 子进程的 `CODEX_HOME` 仍指向全新临时目录，因此不会加载用户 MCP、插件、历史、会话与项目信任配置。
+///
+/// # Errors
+/// 缺少全部可用凭证、配置目录无法定位、`config.toml` 不可读或格式非法时，
+/// 返回可直接展示给用户的脱敏中文提示，不回显文件内容或密钥。
+fn resolve_model_provider() -> Result<ProviderProfile, &'static str> {
+    if let Some(key) = env::var_os("OPENAI_API_KEY").filter(|v| !v.is_empty()) {
+        return Ok(ProviderProfile {
+            model: None,
+            name: "OpenAI".to_owned(),
+            base_url: OPENAI_BASE_URL.to_owned(),
+            wire_api: "responses".to_owned(),
+            env_key: PROVIDER_KEY_ENV,
+            secret: key.to_string_lossy().into_owned(),
+        });
+    }
+    let home =
+        host_codex_home().ok_or("无法定位本机 Codex 配置目录，且未设置 OPENAI_API_KEY。")?;
+    let text = fs::read_to_string(home.join("config.toml")).map_err(|_| {
+        "未设置 OPENAI_API_KEY，也无法读取本机 Codex 配置（~/.codex/config.toml）。"
+    })?;
+    let settings = parse_settings(&text)?;
+    let id = settings
+        .model_provider
+        .clone()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "openai".to_owned());
+    let provider = settings.model_providers.get(&id);
+    let secret = provider_secret(&home, provider).ok_or(
+        "未找到模型密钥：请设置 OPENAI_API_KEY，或先在 Codex/CC Switch 中完成供应商登录。",
+    )?;
+    Ok(ProviderProfile {
+        model: settings.model.filter(|v| !v.trim().is_empty()),
+        name: provider
+            .and_then(|p| p.name.clone())
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| id.clone()),
+        base_url: provider
+            .and_then(|p| p.base_url.clone())
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| OPENAI_BASE_URL.to_owned()),
+        wire_api: provider
+            .and_then(|p| p.wire_api.clone())
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "responses".to_owned()),
+        env_key: PROVIDER_KEY_ENV,
+        secret,
+    })
+}
+
+/// 解析宿主真实 Codex 配置目录：尊重父进程的 `CODEX_HOME`，否则取用户主目录下的 `.codex`。
+///
+/// 这里读取的是桌面宿主进程环境；子进程被隔离后的 `CODEX_HOME` 不会反向影响本解析。
+fn host_codex_home() -> Option<PathBuf> {
+    if let Some(home) = env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home));
+    }
+    let home = if cfg!(windows) {
+        env::var_os("USERPROFILE")
+    } else {
+        env::var_os("HOME")
+    }?;
+    (!home.is_empty()).then(|| PathBuf::from(home).join(".codex"))
+}
+
+/// 将 `config.toml` 文本解析为最小投影；独立成纯函数以便单测覆盖 CC Switch 的实际写法。
+///
+/// # Errors
+/// TOML 语法损坏或字段类型与 Codex 配置不符时返回固定提示，不向界面回显原文。
+fn parse_settings(text: &str) -> Result<CodexSettings, &'static str> {
+    toml::from_str(text)
+        .map_err(|_| "本机 Codex 配置 config.toml 无法解析，请先在 Codex/CC Switch 中确认其可正常使用。")
+}
+
+/// 按 `experimental_bearer_token` → 供应商 `env_key` 所指宿主变量 → `auth.json` 的顺序提取密钥。
+///
+/// 任一路径缺失都继续尝试下一路径；不读取 OAuth 令牌或其他可能的敏感字段。
+fn provider_secret(home: &Path, provider: Option<&ProviderSettings>) -> Option<String> {
+    if let Some(token) = provider
+        .and_then(|p| p.experimental_bearer_token.as_ref())
+        .filter(|v| !v.is_empty())
+    {
+        return Some(token.clone());
+    }
+    if let Some(var) = provider
+        .and_then(|p| p.env_key.as_ref())
+        .filter(|v| !v.is_empty())
+    {
+        if let Ok(value) = env::var(var) {
+            if !value.is_empty() {
+                return Some(value);
+            }
+        }
+    }
+    auth_json_key(home)
+}
+
+/// 读取 `~/.codex/auth.json` 的 API Key 模式凭证；文件缺失、JSON 不符或字段为空均返回 `None`。
+fn auth_json_key(home: &Path) -> Option<String> {
+    let text = fs::read_to_string(home.join("auth.json")).ok()?;
+    let auth: CodexAuth = serde_json::from_str(&text).ok()?;
+    auth.openai_api_key.filter(|v| !v.is_empty())
+}
+
+/// 按 TOML 基本字符串规则转义并包裹双引号，保证动态模型名、展示名和端点不会破坏 `-c` 覆盖语法。
+fn toml_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// 分行读取，单帧 256 KiB，总量 2 MiB，队列只保留四帧，避免无界分配。
@@ -413,5 +629,137 @@ mod tests {
         assert_eq!(result.status, Status::Completed);
         assert!(!result.version.is_empty());
         assert!(!result.output);
+    }
+
+    /// 显式开启时用本机真实 Codex/CC Switch 配置完成一次固定模型轮次（可能产生少量费用），
+    /// 用于人工核验 OpenAI 兼容供应商（如 DeepSeek）在隔离 CODEX_HOME 下的完整注入与协议链路。
+    #[test]
+    fn installed_model_turn() {
+        if env::var_os("SPECPILOT_CODEX_MODEL_TEST").is_none() {
+            return;
+        }
+        let report = Installation::locate()
+            .expect("应能定位本机 Codex 原生程序")
+            .check(1, true, &AtomicBool::new(false))
+            .expect("真实模型固定轮次应成功");
+        assert_eq!(report.status, Status::Completed);
+        assert!(report.output, "固定回复必须逐字匹配 SpecPilot OK");
+    }
+
+    /// CC Switch 写入的 config.toml 片段必须解析出当前供应商、模型、端点、协议与令牌字段。
+    #[test]
+    fn parse_cc_switch_settings() {
+        let text = r#"
+model_provider = "custom"
+model = "deepseek-v4-flash"
+disable_response_storage = true
+
+[model_providers.custom]
+name = "deepseek"
+base_url = "https://api.deepseek.com"
+wire_api = "responses"
+requires_openai_auth = false
+experimental_bearer_token = "sk-secret-value"
+
+[mcp_servers.node_repl]
+command = "node_repl.exe"
+"#;
+        let settings = parse_settings(text).expect("配置片段应可解析");
+        assert_eq!(settings.model_provider.as_deref(), Some("custom"));
+        assert_eq!(settings.model.as_deref(), Some("deepseek-v4-flash"));
+        let provider = settings
+            .model_providers
+            .get("custom")
+            .expect("应存在 custom 供应商表");
+        assert_eq!(provider.name.as_deref(), Some("deepseek"));
+        assert_eq!(provider.base_url.as_deref(), Some("https://api.deepseek.com"));
+        assert_eq!(provider.wire_api.as_deref(), Some("responses"));
+        assert_eq!(
+            provider.experimental_bearer_token.as_deref(),
+            Some("sk-secret-value")
+        );
+    }
+
+    /// 损坏的 TOML 必须返回固定错误而不是 panic 或回显原文。
+    #[test]
+    fn reject_broken_settings() {
+        assert!(parse_settings("model_provider = [unterminated").is_err());
+    }
+
+    /// 动态值转义后生成的内联供应商表必须仍是合法 TOML，且成对输出 `-c` 参数。
+    #[test]
+    fn provider_overrides_are_valid_toml() {
+        let profile = ProviderProfile {
+            model: Some("m\"x".to_owned()),
+            name: "A\\B".to_owned(),
+            base_url: "https://example.test/v1".to_owned(),
+            wire_api: "responses".to_owned(),
+            env_key: PROVIDER_KEY_ENV,
+            secret: "must-not-appear".to_owned(),
+        };
+        let args = profile.overrides();
+        assert_eq!(args.len() % 2, 0, "每个 -c 键值对占两个参数");
+        assert!(args.contains(&"model_provider=\"specpilot\"".to_owned()));
+        assert!(args.contains(&"model=\"m\\\"x\"".to_owned()));
+        let table_arg = args.last().expect("应以内联供应商表结尾");
+        let inline = table_arg
+            .strip_prefix("model_providers.specpilot=")
+            .expect("最后一个参数应为 specpilot 供应商表");
+        let doc = format!("provider = {inline}");
+        let parsed: toml::Value = toml::from_str(&doc).expect("生成的内联表必须合法");
+        assert_eq!(parsed["provider"]["name"].as_str(), Some("A\\B"));
+        assert_eq!(
+            parsed["provider"]["base_url"].as_str(),
+            Some("https://example.test/v1")
+        );
+        assert_eq!(
+            parsed["provider"]["env_key"].as_str(),
+            Some(PROVIDER_KEY_ENV)
+        );
+        assert_eq!(parsed["provider"]["wire_api"].as_str(), Some("responses"));
+        assert!(
+            !args.iter().any(|arg| arg.contains("must-not-appear")),
+            "密钥只能经环境变量传递，不得出现在命令参数中"
+        );
+    }
+
+    /// 密钥优先级：bearer 字面量最高；缺失时回退 auth.json 的 API Key。
+    #[test]
+    fn secret_resolution_order() {
+        let dir = tempfile::tempdir().expect("临时目录应可创建");
+        fs::write(
+            dir.path().join("auth.json"),
+            r#"{"OPENAI_API_KEY":"sk-auth"}"#,
+        )
+        .expect("写入 auth.json");
+        let with_bearer = ProviderSettings {
+            experimental_bearer_token: Some("sk-bearer".to_owned()),
+            ..ProviderSettings::default()
+        };
+        assert_eq!(
+            provider_secret(dir.path(), Some(&with_bearer)).as_deref(),
+            Some("sk-bearer")
+        );
+        let missing_env = ProviderSettings {
+            env_key: Some("SPECPILOT_TEST_DEFINITELY_MISSING_VAR".to_owned()),
+            ..ProviderSettings::default()
+        };
+        assert_eq!(
+            provider_secret(dir.path(), Some(&missing_env)).as_deref(),
+            Some("sk-auth")
+        );
+        assert_eq!(
+            provider_secret(dir.path(), None).as_deref(),
+            Some("sk-auth")
+        );
+    }
+
+    /// auth.json 缺失或结构不符时安全返回 None，由上层给出可操作错误。
+    #[test]
+    fn auth_json_absent_or_invalid() {
+        let dir = tempfile::tempdir().expect("临时目录应可创建");
+        assert_eq!(auth_json_key(dir.path()), None);
+        fs::write(dir.path().join("auth.json"), r#"{"tokens":{}}"#).expect("写入 auth.json");
+        assert_eq!(auth_json_key(dir.path()), None);
     }
 }
