@@ -86,17 +86,29 @@ fn probe_storage(directory: &Path) -> std::io::Result<()> {
 #[tauri::command]
 pub(crate) async fn inspect_environment(app: AppHandle) -> Result<EnvironmentReport, String> {
     let directory = app.path().app_config_dir().ok();
-    tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         let dirs = search_directories();
-        EnvironmentReport {
+        let report = EnvironmentReport {
             git: locate(&dirs, "git"),
             codex: locate(&dirs, "codex"),
             docker: locate(&dirs, "docker"),
             storage_writable: directory.is_some_and(|path| probe_storage(&path).is_ok()),
-        }
+        };
+        crate::log_info!(
+            "environment inspected: git_found={}, codex_found={}, docker_found={}, storage_writable={}",
+            report.git.is_some(),
+            report.codex.is_some(),
+            report.docker.is_some(),
+            report.storage_writable
+        );
+        report
     })
     .await
-    .map_err(|_| "环境检查未完成，请重试。".into())
+    .map_err(|join_error| {
+        crate::log_error!("environment inspect background task aborted: {join_error}");
+        "环境检查未完成，请重试。".to_string()
+    })?;
+    Ok(outcome)
 }
 
 #[cfg(test)]

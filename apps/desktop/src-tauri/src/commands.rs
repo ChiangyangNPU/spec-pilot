@@ -25,12 +25,21 @@ fn store(app: &AppHandle) -> Result<SettingsStore, String> {
 #[tauri::command]
 pub(crate) async fn load_settings(app: AppHandle) -> Result<Option<Preferences>, String> {
     let settings = store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || settings.load())
+    let outcome = tauri::async_runtime::spawn_blocking(move || settings.load())
         .await
-        .map_err(|_| "读取设置的后台任务未完成。")?
+        .map_err(|_| "读取设置的后台任务未完成。")?;
+    match &outcome {
+        Ok(Some(preferences)) => crate::log_info!("settings loaded: {}", preferences.log_summary()),
+        Ok(None) => crate::log_info!("settings file absent, built-in defaults will be used"),
+        Err(error) => crate::log_warn!("settings load rejected: {error}"),
+    }
+    outcome
 }
 
 /// 以 `expected` 为比较基准提交完整 `settings`。磁盘同步移到阻塞线程池执行。
+///
+/// 保存成功后按新快照即时同步文件日志开关；注意确认日志先按旧开关落盘，
+/// 这样“关闭日志”的动作本身仍会留下最后一条记录。
 ///
 /// # Errors
 ///
@@ -42,9 +51,17 @@ pub(crate) async fn save_settings(
     settings: Preferences,
 ) -> Result<(), String> {
     let store = store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || store.save(expected, settings))
+    let outcome = tauri::async_runtime::spawn_blocking(move || store.save(expected, settings))
         .await
-        .map_err(|_| "保存设置的后台任务未完成。")?
+        .map_err(|_| "保存设置的后台任务未完成。")?;
+    match &outcome {
+        Ok(()) => {
+            crate::log_info!("settings saved: {}", settings.log_summary());
+            crate::logger::set_enabled(settings.logging);
+        }
+        Err(error) => crate::log_warn!("settings save rejected: {error}"),
+    }
+    outcome
 }
 
 /// 将 `mode` 应用到当前窗口。跟随系统时先清除覆盖，再读取有效明暗。

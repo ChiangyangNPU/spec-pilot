@@ -205,12 +205,16 @@ pub(crate) async fn check_update(
     state: State<'_, UpdateState>,
 ) -> Result<Option<Candidate>, String> {
     if !supported() {
+        crate::log_warn!("update check rejected: updates unsupported on this platform");
         return Err("当前系统尚未提供在线更新。".into());
     }
     let mut pending = state
         .pending
         .try_lock()
-        .map_err(|_| "另一项更新任务正在进行。")?;
+        .map_err(|error| {
+            crate::log_warn!("update check rejected: another update task is running ({error})");
+            "另一项更新任务正在进行。"
+        })?;
     *pending = None;
     let endpoints = app
         .config()
@@ -218,11 +222,22 @@ pub(crate) async fn check_update(
         .0
         .get("updater")
         .and_then(|config| config["endpoints"].as_array())
-        .ok_or("没有配置更新源。")?;
+        .ok_or_else(|| {
+            crate::log_error!("update check aborted: updater endpoints missing in tauri config");
+            "没有配置更新源。".to_string()
+        })?;
+    crate::log_info!("update check started: source_count={}", endpoints.len());
     let mut error = "没有可用的更新源。";
-    for endpoint in endpoints.iter().filter_map(serde_json::Value::as_str) {
+    for (index, endpoint) in endpoints
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .enumerate()
+    {
         match check_source(&app, endpoint).await {
-            Ok(None) => return Ok(None),
+            Ok(None) => {
+                crate::log_info!("update check finished: already up to date, source_index={index}");
+                return Ok(None);
+            }
             Ok(Some(update)) => {
                 let info = Candidate {
                     version: update.version.clone(),
@@ -234,12 +249,20 @@ pub(crate) async fn check_update(
                         .take(4000)
                         .collect(),
                 };
+                crate::log_info!(
+                    "update available: version={}, source_index={index}",
+                    update.version
+                );
                 *pending = Some(update);
                 return Ok(Some(info));
             }
-            Err(reason) => error = reason,
+            Err(reason) => {
+                crate::log_warn!("update source failed: source_index={index}, error={reason}");
+                error = reason;
+            }
         }
     }
+    crate::log_warn!("update check failed: all sources exhausted, last_error={error}");
     Err(error.into())
 }
 
@@ -272,17 +295,27 @@ pub(crate) async fn install_update(
     version: String,
     on_progress: Channel<u8>,
 ) -> Result<(), String> {
+    crate::log_info!("update install requested: version={version}");
     if let Some(reason) = restriction() {
+        crate::log_warn!("update install rejected: {reason}");
         return Err(reason.into());
     }
     let mut pending = state
         .pending
         .try_lock()
-        .map_err(|_| "另一项更新任务正在进行。")?;
+        .map_err(|error| {
+            crate::log_warn!("update install rejected: another update task is running ({error})");
+            "另一项更新任务正在进行。"
+        })?;
     let mut update = pending
         .take()
         .filter(|item| item.version == version)
-        .ok_or("待安装版本已变更，请重新检查更新。")?;
+        .ok_or_else(|| {
+            crate::log_warn!(
+                "update install rejected: cached candidate missing or version mismatch, requested={version}"
+            );
+            "待安装版本已变更，请重新检查更新。".to_string()
+        })?;
     update.timeout = Some(Duration::from_secs(180));
     let mut received = 0_u64;
     let mut last = 0;
@@ -302,12 +335,29 @@ pub(crate) async fn install_update(
             let _ = on_progress.send(100);
         })
         .await
-        .map_err(installation_error)?;
+        .map_err(|error| {
+            let message = installation_error(error);
+            crate::log_error!("update download failed: version={version}, error={message}");
+            message
+        })?;
+    crate::log_info!(
+        "update package downloaded and verified: version={}, bytes={}",
+        version,
+        bytes.len()
+    );
     // 文件替换和系统安装器可能阻塞，避免占用异步运行时线程。
     tauri::async_runtime::spawn_blocking(move || update.install(bytes))
         .await
-        .map_err(|_| "安装任务异常退出，请检查应用版本。")?
-        .map_err(installation_error)?;
+        .map_err(|join_error| {
+            crate::log_error!("update install task aborted: version={version}, error={join_error}");
+            "安装任务异常退出，请检查应用版本。".to_string()
+        })?
+        .map_err(|error| {
+            let message = installation_error(error);
+            crate::log_error!("update install failed: version={version}, error={message}");
+            message
+        })?;
+    crate::log_info!("update installed, restarting application: version={version}");
     app.restart()
 }
 

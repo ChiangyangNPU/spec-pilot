@@ -51,11 +51,15 @@ fn open_store(app: &AppHandle) -> Result<ProbeStore, String> {
 /// 历史暂不可用时提示稍后重试，不能将错误伪装成空记录。
 #[tauri::command]
 pub(crate) async fn probe_history(app: AppHandle) -> Result<Vec<Record>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         open_store(&app)?.recent().map_err(storage_message)
     })
     .await
-    .map_err(|_| "读取自检记录的任务未完成。".to_string())?
+    .map_err(|_| "读取自检记录的任务未完成。".to_string())?;
+    if let Err(error) = &outcome {
+        crate::log_warn!("probe history query failed: {error}");
+    }
+    outcome
 }
 
 /// 每个桌面进程共用一份准入状态，阻塞等待期间不会持锁。
@@ -121,18 +125,46 @@ pub(crate) async fn run_probe(
     on_started: Channel<u32>,
 ) -> Result<ProbeResult, String> {
     let run = state.begin()?;
+    let run_id = run.id;
     on_started
         .send(run.id)
         .map_err(|_| "无法通知窗口，自检未启动。")?;
+    crate::log_info!("probe run started: run={run_id}");
     // 登记失败就不执行，避免产生无法追踪的新尝试。执行结束后即使写盘失败也保留观测。
-    tauri::async_runtime::spawn_blocking(move || {
-        let attempt = open_store(&app)?.start().map_err(storage_message)?;
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let attempt = open_store(&app)?.start().map_err(|error| {
+            let message = storage_message(error);
+            crate::log_warn!("probe attempt register failed: run={run_id}, error={message}");
+            message
+        })?;
         let execution = execute_probe(&run.cancelled);
-        let saved = attempt.finish(&execution).is_ok();
+        let elapsed_ms = started.elapsed().as_millis();
+        // 落库失败不影响把系统观测返回界面，但必须在日志中留下可排查痕迹。
+        let saved = match attempt.finish(&execution) {
+            Ok(()) => true,
+            Err(error) => {
+                crate::log_warn!(
+                    "probe result persist failed: run={run_id}, elapsed_ms={elapsed_ms}, error={}",
+                    storage_message(error)
+                );
+                false
+            }
+        };
+        crate::log_info!(
+            "probe run finished: run={run_id}, saved={saved}, elapsed_ms={elapsed_ms}"
+        );
         Ok(ProbeResult { execution, saved })
     })
     .await
-    .map_err(|_| "自检意外中断，未能确认结果。".to_string())?
+    .map_err(|error| {
+        crate::log_error!("probe background task aborted: run={run_id}, error={error}");
+        "自检意外中断，未能确认结果。".to_string()
+    })?;
+    if let Err(error) = &outcome {
+        crate::log_warn!("probe run failed: run={run_id}, error={error}");
+    }
+    outcome
 }
 
 /// 提交本次取消意图，返回值只表示编号是否仍然有效。
@@ -142,7 +174,12 @@ pub(crate) async fn run_probe(
 /// 状态不可用时仍以原始执行请求的结果为准。
 #[tauri::command]
 pub(crate) fn cancel_probe(state: State<'_, ProbeState>, id: u32) -> Result<bool, String> {
-    state.cancel(id)
+    let result = state.cancel(id);
+    match &result {
+        Ok(matched) => crate::log_info!("probe cancel requested: id={id}, active_run_matched={matched}"),
+        Err(error) => crate::log_warn!("probe cancel failed: id={id}, error={error}"),
+    }
+    result
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! 桌面个人偏好的文件契约与读写协议。
 //!
-//! 目录由 Tauri 命令层解析，测试可传入临时目录。只允许读写七项个人偏好，
+//! 目录由 Tauri 命令层解析，测试可传入临时目录。只允许读写八项个人偏好，
 //! 不接收前端提供的路径。持锁比较旧值后才替换文件，避免旧窗口覆盖新数据。
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use tempfile::NamedTempFile;
 
 /// 文件格式独立于应用版本。调整字段或合法值时需考虑已有客户端。
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// 常规快照不足 1 KiB，限制异常文件的读取量，避免启动时占用过多内存。
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -91,6 +91,29 @@ pub(crate) struct Preferences {
     /// 是否在下次启动后检查更新。仅本机用户明确开启时才联网。
     #[serde(rename = "autoCheck")]
     auto_check: bool,
+    /// 是否在本机写入诊断日志（`logs/specpilot-YYYY-MM-DD.log`）。默认开启，可随时关闭。
+    /// 命令层保存后据此同步日志器开关，因此对 crate 内可见。
+    pub(crate) logging: bool,
+}
+
+impl Preferences {
+    /// 生成单行、不含路径与密钥的偏好摘要，专供设置加载/保存日志使用。
+    ///
+    /// 枚举以 `Debug` 名称输出（如 `Dark`/`Review`），布尔值原样输出；
+    /// 不暴露任何用户文件内容。
+    pub(crate) fn log_summary(&self) -> String {
+        format!(
+            "mode={:?}, palette={:?}, contrast={}, compact={}, size={:?}, strategy={:?}, auto_check={}, logging={}",
+            self.mode,
+            self.palette,
+            self.contrast,
+            self.compact,
+            self.size,
+            self.strategy,
+            self.auto_check,
+            self.logging
+        )
+    }
 }
 
 /// 磁盘专用的版本外层，界面不能指定写入版本。
@@ -99,30 +122,44 @@ pub(crate) struct Preferences {
 struct SettingsFile {
     /// 由 Rust 维护的文件协议版本。
     version: u32,
-    /// 本次完整提交的七项偏好。
+    /// 本次完整提交的八项偏好。
     settings: Preferences,
 }
 
 impl SettingsFile {
-    /// v1 在内存补入关闭的启动检查选项，v2 保留原值，下一次主动保存再升级。
+    /// 旧版本在内存补齐新增字段，下一次主动保存再升级为当前版本。
+    ///
+    /// 迁移脉络：v1 补入默认关闭的启动检查选项 `autoCheck`；v3 及更早补入默认开启的
+    /// 诊断日志开关 `logging`（v4 引入）。v2 保留原值。
     ///
     /// # Errors
     ///
-    /// 未知版本、伪装成 v1 的新增字段、缺字段或错误类型均拒绝，保留原件。
+    /// 未知版本、伪装成旧版本的新增字段、缺字段或错误类型均拒绝，保留原件。
     fn decode(bytes: &[u8]) -> Result<Preferences, String> {
         const INVALID: &str = "settings.json 格式不兼容或已损坏，请备份并检查原文件。";
         let mut doc: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        match doc["version"].as_u64() {
-            Some(1) => {
+        let version = match doc["version"].as_u64() {
+            Some(version) => version,
+            None => return Err(INVALID.into()),
+        };
+        match version {
+            1 => {
                 let fields = doc["settings"].as_object_mut().ok_or(INVALID)?;
                 if fields.contains_key("autoCheck") {
                     return Err(INVALID.into());
                 }
                 fields.insert("autoCheck".into(), false.into());
             }
-            Some(2) => (),
-            Some(version) if version == u64::from(VERSION) => (),
+            2 | 3 => {}
+            version if version == u64::from(VERSION) => {}
             _ => return Err("不支持此设置版本，请使用匹配版本的应用打开。".into()),
+        }
+        // logging 为 v4 新增；v1/v2/v3 缺省时按“默认开启”补齐，已显式配置则尊重原值。
+        if (1..VERSION as u64).contains(&version) {
+            let fields = doc["settings"].as_object_mut().ok_or(INVALID)?;
+            if !fields.contains_key("logging") {
+                fields.insert("logging".into(), true.into());
+            }
         }
         let file: Self = serde_json::from_value(doc).map_err(|_| INVALID)?;
         // 扩展枚举不能让原本损坏的旧配置突然变为有效配置。
@@ -244,6 +281,7 @@ mod tests {
             compact: false,
             strategy: StrategyChoice::Auto,
             auto_check: false,
+            logging: true,
         }
     }
 
@@ -264,6 +302,7 @@ mod tests {
             compact: true,
             strategy: StrategyChoice::Review,
             auto_check: true,
+            logging: false,
         };
         store.save(Some(sample()), changed).unwrap();
         let raw: serde_json::Value =
@@ -273,7 +312,8 @@ mod tests {
             raw["settings"],
             serde_json::json!({
                 "mode":"dark", "palette":"sand", "contrast":true,
-                "size":"large", "compact":true, "strategy":"review", "autoCheck":true
+                "size":"large", "compact":true, "strategy":"review", "autoCheck":true,
+                "logging":false
             })
         );
         assert_eq!(SettingsStore::new(dir).load().unwrap(), Some(changed));
@@ -291,7 +331,9 @@ mod tests {
         };
         let mut doc = serde_json::json!({"version":1, "settings":old});
         assert!(SettingsFile::decode(doc.to_string().as_bytes()).is_err());
+        // 真实 v1 文件既没有 autoCheck 也没有 logging，两个新增字段都由迁移补齐。
         doc["settings"].as_object_mut().unwrap().remove("autoCheck");
+        doc["settings"].as_object_mut().unwrap().remove("logging");
         fs::write(&path, doc.to_string()).unwrap();
         assert_eq!(store.load().unwrap(), Some(old));
         assert_eq!(fs::read_to_string(&path).unwrap(), doc.to_string());
@@ -330,7 +372,7 @@ mod tests {
             store.save(Some(previous), next).unwrap();
             let saved: serde_json::Value =
                 serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            assert_eq!(saved["version"], 3);
+            assert_eq!(saved["version"], VERSION);
             assert_eq!(saved["settings"]["palette"], name);
             assert_eq!(
                 SettingsStore::new(root.path().into()).load().unwrap(),
@@ -340,6 +382,33 @@ mod tests {
         }
     }
 
+    /// v3 旧文件没有 logging 字段：读取时内存补默认开启且不改写原文件；
+    /// 显式 `logging:false` 的旧文件必须被尊重，不能被迁移强制打开。
+    #[test]
+    fn migrates_v3_logging_without_rewrite() {
+        let root = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(root.path().into());
+        let path = root.path().join("settings.json");
+
+        // 构造真实 v3 形状：从当前 sample 序列化后移除 logging，再把版本钉为 3。
+        let mut doc = serde_json::json!({"version": 3, "settings": sample()});
+        doc["settings"].as_object_mut().unwrap().remove("logging");
+        let raw = doc.to_string();
+        fs::write(&path, &raw).unwrap();
+        let migrated = store.load().unwrap().expect("v3 file should load");
+        assert!(migrated.logging, "missing logging must default to enabled");
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw, "load must not rewrite");
+
+        // 用户曾显式关闭日志：迁移不得覆盖该选择。
+        let mut disabled = doc.clone();
+        disabled["settings"]
+            .as_object_mut()
+            .unwrap()
+            .insert("logging".into(), false.into());
+        fs::write(&path, disabled.to_string()).unwrap();
+        assert!(!store.load().unwrap().unwrap().logging);
+    }
+
     /// 未知版本、损坏内容和过大文件都不能触发首次导入，也不能被修改操作覆盖。
     #[test]
     fn refuses_to_replace_unsupported_or_invalid_files() {
@@ -347,11 +416,13 @@ mod tests {
         let store = SettingsStore::new(root.path().into());
         let path = root.path().join("settings.json");
         let valid = serde_json::json!({"version":2, "settings":sample()}).to_string();
+        // 当前版本的完整合法快照，用于构造“当前版本缺新字段”等变异。
+        let current = serde_json::json!({"version":VERSION, "settings":sample()}).to_string();
         for raw in [
             "{".to_string(),
             "{}".to_string(),
             " ".repeat(MAX_BYTES as usize + 1),
-            valid.replace("\"version\":2", "\"version\":4"),
+            valid.replace("\"version\":2", "\"version\":99"),
             valid.replace("\"pine\"", "\"liquid\""),
             valid
                 .replace("\"version\":2", "\"version\":3")
@@ -361,6 +432,8 @@ mod tests {
             valid.replace("\"contrast\":false", "\"contrast\":0"),
             valid.replace("\"compact\":false,", ""),
             valid.replace("\"compact\":false", "\"extra\":0,\"compact\":false"),
+            // 当前版本缺少 logging 不属于可迁移旧档，必须按缺字段拒绝。
+            current.replace(",\"logging\":true", ""),
         ] {
             fs::write(&path, &raw).unwrap();
             assert!(store.load().is_err());

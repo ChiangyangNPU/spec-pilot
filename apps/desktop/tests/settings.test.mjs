@@ -72,6 +72,8 @@ function installDesktop(config = {}) {
   window.codex = []
   window.probes = []
   window.cancelled = []
+  window.frontendLogs = []
+  window.openedLogs = 0
 
   /**
    * 按命令模拟异步响应。首个请求可由测试主动释放，避免依赖机器执行速度。
@@ -388,6 +390,14 @@ function installDesktop(config = {}) {
           await new Promise(resolve => { window.finishOld = resolve })
         }
         return ['confirm', args.strategy, args.strategy, 'accept']
+      case 'report_frontend_log':
+        // 前端错误上报是 fire-and-forget，记录但不产生可见副作用。
+        window.frontendLogs.push({level: args.level, message: args.message, context: args.context ?? null})
+        return null
+      case 'open_logs_dir':
+        window.openedLogs++
+        if (config.openLogsError) return false
+        return true
       default:
         throw new Error('未知命令 ' + name)
     }
@@ -457,7 +467,7 @@ test('system changes are live while manual mode and palette survive reload', asy
 
 /** 六张新色卡复用现有保存队列。固定明暗与配色一次落盘，其他主题不得改变用户的明暗策略。 */
 test('TMD choices persist one snapshot per action and preserve independent settings', async function presets(t) {
-  const disk = {mode:'system', palette:'sand', compact:true, size:'large', strategy:'step', contrast:false, autoCheck:false}
+  const disk = {mode:'system', palette:'sand', compact:true, size:'large', strategy:'step', contrast:false, autoCheck:false, logging:true}
   const page = await open(t, installDesktop, {disk, systemMode:'dark'})
   assert.equal(await page.locator('[name=palette]').count(), 9)
   assert.equal(await page.isChecked('[name=palette][value=sand]'), true)
@@ -678,7 +688,7 @@ test('a storage write failure still applies preferences and shows a warning', as
 test('desktop migrates valid legacy fields only when the file is absent', async t => {
   const legacy = {mode: 'dark', palette: 'fake', compact: true, contrast: 'yes', unused: 1, autoCheck: true}
   const page = await open(t, installDesktop, {legacy})
-  const snapshot = {mode: 'dark', palette: 'pine', size: 'normal', contrast: false, compact: true, strategy: 'auto', autoCheck: false}
+  const snapshot = {mode: 'dark', palette: 'pine', size: 'normal', contrast: false, compact: true, strategy: 'auto', autoCheck: false, logging: true}
   assert.deepEqual(await page.evaluate(() => window.writes), [{expected: null, settings: snapshot}])
   assert.equal(await page.evaluate(() => localStorage.getItem('specpilot.settings.v1')), null)
   assert.deepEqual(await page.evaluate(() => window.calls), ['dark'])
@@ -698,7 +708,7 @@ test('desktop migration can retry without losing the legacy record', async t => 
 
 /** 原生文件优先于旧键，快速编辑按快照顺序保存，基准随上一次写入成功推进。 */
 test('native settings win and pending writes advance their baseline in order', async t => {
-  const disk = {mode: 'dark', palette: 'sand', size: 'large', contrast: false, compact: true, strategy: 'review', autoCheck: false}
+  const disk = {mode: 'dark', palette: 'sand', size: 'large', contrast: false, compact: true, strategy: 'review', autoCheck: false, logging: true}
   const page = await open(t, installDesktop, {disk, legacy: {mode: 'light'}, pauseWrite: true})
   assert.equal(await page.locator('html.compact[data-mode=dark][data-size=large]').count(), 1)
   assert.deepEqual(await page.evaluate(() => window.writes), [])
@@ -743,6 +753,35 @@ test('update checks are desktop-only and opt-in', async t => {
   assert.equal(await page.evaluate(() => window.checks), 1)
 })
 
+/** 日志开关随偏好即时落盘；打开目录调用原生命令；未捕获错误经 IPC 上报且不打断页面。 */
+test('logging switch persists, logs folder opens, renderer errors are reported', async t => {
+  const page = await open(t, installDesktop)
+  await page.locator('a[href="#about"]').click()
+  const logging = page.locator('[name=logging]')
+  assert.equal(await logging.isVisible(), true)
+  assert.equal(await logging.isChecked(), true)
+  await logging.uncheck()
+  await page.waitForFunction(() => window.disk?.logging === false)
+  assert.equal(await page.evaluate(() => window.writes.at(-1).settings.logging), false)
+  await logging.check()
+  await page.waitForFunction(() => window.disk.logging === true)
+  await page.click('#open-logs-dir')
+  await page.waitForFunction(() => window.openedLogs === 1)
+  assert.match(await page.locator('#diagnostics-status').textContent(), /已在系统文件管理器中打开日志文件夹/)
+  await page.evaluate(() => window.dispatchEvent(new ErrorEvent('error', {message: 'boom-test'})))
+  await page.waitForFunction(() => window.frontendLogs.some(entry => entry.message.includes('boom-test')))
+  assert.equal(await page.evaluate(() => window.frontendLogs.at(-1).level), 'error')
+})
+
+/** 原生打开失败时在状态行给出提示，按钮恢复可点。 */
+test('open logs directory surfaces a native failure and re-enables the button', async t => {
+  const page = await open(t, installDesktop, {openLogsError: true})
+  await page.locator('a[href="#about"]').click()
+  await page.click('#open-logs-dir')
+  await page.waitForFunction(() => document.querySelector('#diagnostics-status')?.textContent.includes('无法打开'))
+  assert.equal(await page.locator('#open-logs-dir').isDisabled(), false)
+})
+
 /** 无在线更新能力的平台仍可核对发行构建，窄窗口完整显示本地时间且不修改偏好。 */
 test('offline build details remain readable without an update source', async function checkOfflineBuild(t) {
   const build = {commit: 'a123456789'.repeat(4), modified: false, builtAt: 1798761600, profile: 'release'}
@@ -779,7 +818,7 @@ test('build provenance distinguishes modified and unavailable sources', async fu
 
 /** 使用可控时钟验证启动延时和手动优先。自动检查只能产生提示。 */
 test('startup checks run once and never install without approval', async t => {
-  const disk = {mode: 'system', palette: 'pine', size: 'normal', contrast: false, compact: false, strategy: 'auto', autoCheck: true}
+  const disk = {mode: 'system', palette: 'pine', size: 'normal', contrast: false, compact: false, strategy: 'auto', autoCheck: true, logging: true}
   for (const action of ['startup', 'manual', 'disable']) {
     const page = await open(t, installDesktop, {disk, candidate: {version: '0.0.2'}})
     await page.clock.install()

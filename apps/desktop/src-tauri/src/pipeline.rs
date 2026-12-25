@@ -52,6 +52,11 @@ pub(crate) async fn run_pipeline(
     on_text: Channel<crate::nodes::Output>,
 ) -> Result<String, String> {
     let run = window.state::<PipelineState>().0.begin()?;
+    let run_id = run.id;
+    crate::log_info!(
+        "pipeline run requested: run={run_id}, selection={selection}, debug_session={}",
+        debug.is_some()
+    );
     let debugger = debug
         .map(|plan| {
             window
@@ -102,9 +107,11 @@ pub(crate) async fn run_pipeline(
     .await
     .map_err(|_| "未取得授权。")?;
     if !allowed {
+        crate::log_info!("pipeline authorization declined by user: run={run_id}");
         return Err("未授权执行。".into());
     }
-    with_project(app, selection, move |root, store| {
+    crate::log_info!("pipeline authorized by user: run={run_id}, launching execution");
+    let outcome = with_project(app, selection, move |root, store| {
         store.operation_with_store(ticket, "Rust CLI", move |flow, store| {
             on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
             // 通道断开后不能再向失去监督的任务派发新命令。
@@ -131,7 +138,12 @@ pub(crate) async fn run_pipeline(
             )
         })
     })
-    .await
+    .await;
+    match &outcome {
+        Ok(_) => crate::log_info!("pipeline run completed: run={run_id}, selection={selection}"),
+        Err(error) => crate::log_warn!("pipeline run failed: run={run_id}, selection={selection}, error={error}"),
+    }
+    outcome
 }
 
 /// 只允许撤销当前流水线尝试，用户点击后等待执行器确认终态。
@@ -140,7 +152,12 @@ pub(crate) async fn run_pipeline(
 /// 当前进程锁异常时无法确认撤销。
 #[tauri::command]
 pub(crate) fn cancel_pipeline(state: State<'_, PipelineState>, id: u32) -> Result<bool, String> {
-    state.0.cancel(id)
+    let result = state.0.cancel(id);
+    match &result {
+        Ok(matched) => crate::log_info!("pipeline cancel requested: id={id}, active_run_matched={matched}"),
+        Err(error) => crate::log_warn!("pipeline cancel failed: id={id}, error={error}"),
+    }
+    result
 }
 
 /// 仅查询已选择项目的工作树或同项目历史验收副本，无模型或命令副作用。

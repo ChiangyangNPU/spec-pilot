@@ -318,6 +318,36 @@ function handleShortcut(event) {
 }
 
 /**
+ * 绑定“打开日志文件夹”入口。桌面端经 IPC 调用系统文件管理器展示 logs 目录；
+ * 浏览器预览没有本机文件日志，整块“日志与诊断”与更新区一样保持隐藏。
+ * @param {Function|undefined} bridge 桌面 IPC 调用函数，浏览器预览时为空。
+ */
+function initializeLogs(bridge) {
+  const diagnostics = document.querySelector('#diagnostics')
+  const button = document.querySelector('#open-logs-dir')
+  const status = document.querySelector('#diagnostics-status')
+  if (!diagnostics || !button || !status) return
+  if (typeof bridge !== 'function') return
+  diagnostics.removeAttribute('hidden')
+  button.addEventListener('click', async () => {
+    button.disabled = true
+    status.textContent = '正在打开日志文件夹…'
+    try {
+      const opened = await bridge('open_logs_dir')
+      status.textContent = opened
+        ? '已在系统文件管理器中打开日志文件夹。'
+        : '无法打开日志文件夹，请检查目录权限后重试。'
+    } catch (error) {
+      status.textContent = typeof error === 'string'
+        ? error
+        : '无法打开日志文件夹，请检查目录权限。'
+    } finally {
+      button.disabled = false
+    }
+  })
+}
+
+/**
  * 待偏好恢复后再绑定输入，避免启动读取覆盖用户抢先进行的修改。
  * @returns {Promise<void>} 表单已可交互，桌面显示请求已入队。
  */
@@ -353,6 +383,7 @@ async function initialize() {
   initializeProject(invoke)
   initializeRepairPreview(invoke)
   initializeUpdates(preferences)
+  initializeLogs(invoke)
 }
 
 initialize()

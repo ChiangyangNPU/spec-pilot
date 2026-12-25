@@ -981,6 +981,18 @@
                 <button id="install-update" type="button">下载并安装</button>
               </div>
             </div>
+            <div id="diagnostics" hidden>
+              <h2>日志与诊断</h2>
+              <label class="row">
+                <span><strong>启用本地日志</strong><small>记录关键操作、Agent 执行阶段、IPC 失败与界面异常。日志仅保存在本机文件，不记录 prompt、模型正文与密钥；关闭后立即停止写入。</small></span>
+                <input type="checkbox" role="switch" name="logging">
+              </label>
+              <div class="row">
+                <span><strong>日志文件</strong><small>位于应用配置目录的 logs 文件夹，按天滚动，自动保留最近 7 天且最多 10 个文件。</small></span>
+                <button type="button" id="open-logs-dir">打开日志文件夹</button>
+              </div>
+              <p id="diagnostics-status" role="status"></p>
+            </div>
             <p id="browser-hint">请打开桌面应用检查更新。</p>
             <p class="about-foot">终端 Skill 独立使用。按 Ctrl / ⌘ + , 返回外观设置。</p>
           </section>

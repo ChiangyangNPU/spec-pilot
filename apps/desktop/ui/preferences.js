@@ -10,6 +10,7 @@
  * @property {boolean} compact 是否使用紧凑间距。
  * @property {'auto'|'review'|'step'} strategy 新运行的默认策略。
  * @property {boolean} autoCheck 是否在下次桌面启动后检查更新。
+ * @property {boolean} logging 是否把关键操作、IPC 失败与前端异常写入本机日志文件。
  */
 
 /**
@@ -17,11 +18,11 @@
  * @returns {object} 控制器共用的状态、只读默认值、恢复和保存操作。
  */
 function createPreferences() {
-  const invoke = window.__TAURI__?.core.invoke
+  const rawInvoke = window.__TAURI__?.core.invoke
   const key = 'specpilot.settings.v1'
   const defaults = Object.freeze({
     mode: 'system', palette: 'pine', contrast: false,
-    size: 'normal', compact: false, strategy: 'auto', autoCheck: false
+    size: 'normal', compact: false, strategy: 'auto', autoCheck: false, logging: true
   })
   const options = {
     mode: ['light', 'dark', 'system'],
@@ -34,6 +35,82 @@ function createPreferences() {
   let expected = null
   let loadProblem = ''
   let queue = Promise.resolve('')
+
+  /** 单条前端日志消息上限，与 Rust 端截断长度保持同一量级。 */
+  const MAX_LOG_MESSAGE = 2000
+  /** 单条 IPC 上下文（参数键列表）上限。 */
+  const MAX_LOG_CONTEXT = 1000
+  /**
+   * 这些命令在 Rust 侧已有带业务上下文的成功/失败日志，且错误会直接显示在设置界面，
+   * 包装层不再重复上报；上报命令自身也必须排除，避免递归。
+   */
+  const QUIET_COMMANDS = new Set(['report_frontend_log', 'load_settings', 'save_settings'])
+
+  /**
+   * 把渲染层日志发送到 Rust 并写入本机日志文件。
+   * 始终使用原始 IPC，自身失败静默吞掉，避免日志链路产生未处理拒绝或递归上报。
+   * @param {'info'|'warn'|'error'} level 日志级别，未知值由 Rust 回退为 info。
+   * @param {string} message 日志正文，调用方不得放入密钥或完整 prompt。
+   * @param {string} [context] 可选附加上下文（如 IPC 参数键名）。
+   */
+  function reportLog(level, message, context) {
+    if (!rawInvoke) return
+    const payload = {
+      level,
+      message: String(message ?? '').slice(0, MAX_LOG_MESSAGE),
+      context: context ? String(context).slice(0, MAX_LOG_CONTEXT) : null
+    }
+    Promise.resolve(rawInvoke('report_frontend_log', payload)).catch(() => {})
+  }
+
+  /**
+   * 统一 IPC 包装：保持原始调用参数与返回的 Promise 不变，仅在命令拒绝时
+   * 把命令名、错误消息和参数键名（不含参数值，避免泄露 prompt/路径）上报到日志，
+   * 让“点击无反应”一类问题能与 Rust 日志按时间对齐。
+   * @param {string} command Tauri 命令名。
+   * @param {Record<string, unknown>} [args] 命令参数对象，仅提取顶层键名。
+   * @returns {Promise<unknown>} 原始 invoke 返回的 Promise，调用方的 catch 行为不变。
+   */
+  function trackedInvoke(command, args) {
+    const promise = rawInvoke(command, args)
+    if (!QUIET_COMMANDS.has(command)) {
+      Promise.resolve(promise).catch((error) => {
+        const detail = typeof error === 'string'
+          ? error
+          : (error?.message || 'unknown IPC rejection')
+        let argKeys = ''
+        try {
+          if (args && typeof args === 'object') argKeys = Object.keys(args).join(',')
+        } catch { /* 代理对象或异常参数不影响日志主流程。 */ }
+        reportLog('warn', `IPC ${command} rejected: ${detail}`, argKeys ? `args=[${argKeys}]` : '')
+      })
+    }
+    return promise
+  }
+
+  // 浏览器预览没有 Tauri IPC，invoke 保持 undefined，沿用 localStorage 分支。
+  const invoke = rawInvoke ? trackedInvoke : undefined
+
+  /**
+   * 安装渲染层全局错误捕获：未捕获异常与未处理 Promise 拒绝统一落盘。
+   * 不调用 preventDefault，保留 WebView 默认输出与自动化测试的 pageerror 观测；只安装一次。
+   */
+  function installRendererErrorLogging() {
+    if (!rawInvoke || window.__specPilotRendererLogInstalled) return
+    window.__specPilotRendererLogInstalled = true
+    window.addEventListener('error', (event) => {
+      const error = event.error
+      const message = (error && (error.stack || error.message)) || event.message || 'unknown renderer error'
+      reportLog('error', `uncaught error: ${message}`)
+    })
+    window.addEventListener('unhandledrejection', (event) => {
+      const reason = event.reason
+      const message = (reason && (reason.stack || reason.message))
+        || (typeof reason === 'string' ? reason : 'unhandled promise rejection')
+      reportLog('error', `unhandled rejection: ${message}`)
+    })
+  }
+  installRendererErrorLogging()
 
   /**
    * 已选模式与实际颜色分开保存。桌面解除强制主题后优先使用原生返回值，

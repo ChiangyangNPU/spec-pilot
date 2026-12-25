@@ -60,12 +60,22 @@ pub(crate) async fn git_workspace(
     token: Option<u32>,
     action: Option<Action>,
 ) -> Result<View, String> {
-    with_project(
+    // 无 action 的调用是高频只读刷新，不写日志；仅记录会改变工作区的动作请求。
+    if action.is_some() {
+        crate::log_info!(
+            "git workspace action requested: selection={selection}, review_token={token:?}"
+        );
+    }
+    let outcome = with_project(
         window.app_handle().clone(),
         selection,
         move |root, store| transact(window, selection, token, action, root, store),
     )
-    .await
+    .await;
+    if let Err(error) = &outcome {
+        crate::log_warn!("git workspace action failed: selection={selection}, error={error}");
+    }
+    outcome
 }
 
 /// 先消费审阅票据，再核对写操作与当前运行是否兼容。拒绝后也必须重新读取。

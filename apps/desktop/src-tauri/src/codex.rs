@@ -43,14 +43,38 @@ pub(crate) async fn check_codex(
     on_started: Channel<u32>,
 ) -> Result<CodexReport, String> {
     let run = state.0.begin()?;
+    crate::log_info!(
+        "agent check requested: run={}, provider={}, model_probe={}",
+        run.id,
+        provider.name(),
+        model
+    );
     tauri::async_runtime::spawn_blocking(move ||{
-        let cli=Installation::find(provider)?;
+        let cli = Installation::find(provider).map_err(|error| {
+            crate::log_warn!("agent check CLI unavailable: run={}, error={error}", run.id);
+            error
+        })?;
         let scope=if model{format!("{}。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」", credential_hint(provider))}else{"只检查本机版本或建立临时会话，不传凭证，不发模型请求。".to_string()};
         let notice=format!("{}\n\n{scope}\n不会提供项目目录。临时工作区无法保证系统级隔离，请仅运行可信程序。",cli.description());
-        if !window.dialog().message(notice).parent(&window).title("允许本次 Agent 检查？").buttons(MessageDialogButtons::OkCancel).blocking_show(){return Err("已放弃本次检查。".into())}
+        if !window.dialog().message(notice).parent(&window).title("允许本次 Agent 检查？").buttons(MessageDialogButtons::OkCancel).blocking_show(){
+            crate::log_info!("agent check cancelled by user: run={}", run.id);
+            return Err("已放弃本次检查。".into());
+        }
+        crate::log_info!("agent check authorized by user: run={}, launching CLI", run.id);
         on_started.send(run.id).map_err(|_|"窗口已关闭。")?;
-        cli.check(u64::from(run.id)+1,model,&run.cancelled).map_err(String::from)
-    }).await.map_err(|_|"Agent 检查意外中断。".to_string())?
+        let result = cli.check(u64::from(run.id)+1,model,&run.cancelled).map_err(String::from);
+        match &result {
+            Ok(report) => crate::log_info!(
+                "agent check finished: run={}, cli_version={}, status={:?}",
+                run.id, report.version, report.status
+            ),
+            Err(error) => crate::log_warn!("agent check failed: run={}, error={error}", run.id),
+        }
+        result
+    }).await.map_err(|error| {
+        crate::log_error!("agent check background task aborted: {error}");
+        "Agent 检查意外中断。".to_string()
+    })?
 }
 
 /// 仅允许取消当前编号，不接受 PID。
@@ -59,7 +83,12 @@ pub(crate) async fn check_codex(
 /// 状态锁损坏时不能确认已取消。
 #[tauri::command]
 pub(crate) fn cancel_codex(state: State<'_, CodexState>, id: u32) -> Result<bool, String> {
-    state.0.cancel(id)
+    let result = state.0.cancel(id);
+    match &result {
+        Ok(matched) => crate::log_info!("agent cancel requested: id={id}, active_run_matched={matched}"),
+        Err(error) => crate::log_warn!("agent cancel failed: id={id}, error={error}"),
+    }
+    result
 }
 
 /// 流式增量只供预览。完整终态返回同一批文本，避免跨通道到达次序影响交接。
@@ -88,10 +117,18 @@ pub(crate) async fn agent_turn(
 ) -> Result<Answer, String> {
     use tauri::Manager;
     let run = state.0.begin()?;
+    let run_id = run.id;
     let app = window.app_handle().clone();
     let provider = assignment.provider;
-    let cli = Installation::find(provider)?;
-    crate::project::with_project(app, selection, move |_, store| {
+    crate::log_info!(
+        "agent turn requested: run={run_id}, selection={selection}, provider={}",
+        provider.name()
+    );
+    let cli = Installation::find(provider).map_err(|error| {
+        crate::log_warn!("agent turn CLI unavailable: run={run_id}, error={error}");
+        error
+    })?;
+    let outcome = crate::project::with_project(app, selection, move |_, store| {
         // 解析、确认、派发共用项目锁，避免用户审阅期间有另一个窗口停用所选条目。
         let mut assignment = assignment;
         store.resolve_knowledge(&mut assignment)?;
@@ -112,8 +149,10 @@ pub(crate) async fn agent_turn(
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show();
         if !allowed {
+            crate::log_info!("agent turn authorization declined by user: run={run_id}, label={label}");
             return Err("已放弃发送。".into());
         }
+        crate::log_info!("agent turn authorized: run={run_id}, label={label}, prompt_chars={}", prompt.chars().count());
         let mut report = None;
         store.agent_operation(ticket, &label, &assignment, |flow| {
             assignment.validate(flow)?;
@@ -124,12 +163,20 @@ pub(crate) async fn agent_turn(
                     body.push_str(text);
                     on_text.send(text.to_owned()).is_ok()
                 })
-                .map_err(String::from)?;
+                .map_err(|error| {
+                    crate::log_warn!("agent turn stream failed: run={run_id}, label={label}, error={error}");
+                    String::from(error)
+                })?;
             let summary = format!(
                 "{} {} · {:?}",
                 provider.name(),
                 result.version,
                 result.status
+            );
+            crate::log_info!(
+                "agent turn stream finished: run={run_id}, label={label}, status={:?}, body_chars={}",
+                result.status,
+                body.chars().count()
             );
             if result.completed() {
                 assignment.settle(flow, &body)?;
@@ -142,7 +189,12 @@ pub(crate) async fn agent_turn(
         })?;
         report.ok_or("缺少终态。".into())
     })
-    .await
+    .await;
+    match &outcome {
+        Ok(_) => crate::log_info!("agent turn completed: run={run_id}, selection={selection}"),
+        Err(error) => crate::log_warn!("agent turn failed: run={run_id}, selection={selection}, error={error}"),
+    }
+    outcome
 }
 
 /// 将整组任务绑定到同一项目、窗口与取消编号。每轮在后台线程独立确认后才能启动 CLI。
@@ -161,9 +213,14 @@ pub(crate) async fn agent_schedule(
 ) -> Result<specpilot_storage::schedule::Schedule, String> {
     use tauri::Manager;
     let run = state.0.begin()?;
+    let run_id = run.id;
     let app = window.app_handle().clone();
+    crate::log_info!(
+        "agent schedule requested: run={run_id}, selection={selection}, provider={}",
+        assignment.provider.name()
+    );
     let session = Dialogue::new(window, run, assignment.provider, on_text)?;
-    crate::project::with_project(app, selection, move |_, store| {
+    let outcome = crate::project::with_project(app, selection, move |_, store| {
         on_started
             .send(session.run.id)
             .map_err(|_| "窗口已关闭。")?;
@@ -175,7 +232,12 @@ pub(crate) async fn agent_schedule(
             |step, prompt| session.dispatch(step, prompt),
         )
     })
-    .await
+    .await;
+    match &outcome {
+        Ok(_) => crate::log_info!("agent schedule completed: run={run_id}, selection={selection}"),
+        Err(error) => crate::log_warn!("agent schedule failed: run={run_id}, selection={selection}, error={error}"),
+    }
+    outcome
 }
 
 /// 阶段草拟与作者三轮调度共用一套进程和原生授权。只在命令存活期间持有取消资格。
@@ -203,10 +265,18 @@ impl Dialogue {
         provider: Provider,
         output: Channel<String>,
     ) -> Result<Self, String> {
+        let cli = Installation::find(provider).map_err(|error| {
+            crate::log_warn!(
+                "agent dialogue CLI unavailable: run={}, provider={}, error={error}",
+                run.id,
+                provider.name()
+            );
+            error
+        })?;
         Ok(Self {
             window,
             run,
-            cli: Installation::find(provider)?,
+            cli,
             provider,
             output,
         })
@@ -236,8 +306,16 @@ impl Dialogue {
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()
         {
+            crate::log_info!(
+                "agent round authorized: run={}, label={label}",
+                self.run.id
+            );
             Ok(())
         } else {
+            crate::log_info!(
+                "agent round authorization declined by user: run={}, label={label}",
+                self.run.id
+            );
             Err("已放弃本轮授权。".into())
         }
     }
@@ -249,6 +327,12 @@ impl Dialogue {
     fn dispatch(&self, step: usize, prompt: String) -> Result<String, String> {
         let mut body = String::new();
         let id = u64::from(self.run.id) * 4 + step as u64;
+        crate::log_info!(
+            "agent dispatch starting: run={}, step={step}, process_id={id}, provider={}, prompt_chars={}",
+            self.run.id,
+            self.provider.name(),
+            prompt.chars().count()
+        );
         // 只有本窗口仍能接收输出时才允许继续运行。
         let append = |text: &str| {
             body.push_str(text);
@@ -257,10 +341,27 @@ impl Dialogue {
         let report = self
             .cli
             .stream(id, prompt, &self.run.cancelled, append)
-            .map_err(String::from)?;
+            .map_err(|error| {
+                crate::log_warn!(
+                    "agent dispatch stream failed: run={}, step={step}, process_id={id}, error={error}",
+                    self.run.id
+                );
+                String::from(error)
+            })?;
         if report.completed() {
+            crate::log_info!(
+                "agent dispatch completed: run={}, step={step}, process_id={id}, status={:?}, body_chars={}",
+                self.run.id,
+                report.status,
+                body.chars().count()
+            );
             Ok(body)
         } else {
+            crate::log_warn!(
+                "agent dispatch incomplete: run={}, step={step}, process_id={id}, status={:?}",
+                self.run.id,
+                report.status
+            );
             Err(format!("会话未完成 · {:?}", report.status))
         }
     }
@@ -281,9 +382,15 @@ pub(crate) async fn draft_stage(
     on_text: Channel<String>,
 ) -> Result<specpilot_storage::drafts::DraftBatch, String> {
     use tauri::Manager;
+    let run = state.0.begin()?;
+    let run_id = run.id;
     let app = window.app_handle().clone();
-    let session = Dialogue::new(window, state.0.begin()?, request.provider, on_text)?;
-    crate::project::with_project(app, selection, move |root, store| {
+    crate::log_info!(
+        "draft stage requested: run={run_id}, selection={selection}, provider={}",
+        request.provider.name()
+    );
+    let session = Dialogue::new(window, run, request.provider, on_text)?;
+    let outcome = crate::project::with_project(app, selection, move |root, store| {
         on_started
             .send(session.run.id)
             .map_err(|_| "窗口已关闭。")?;
@@ -296,5 +403,10 @@ pub(crate) async fn draft_stage(
             |step, prompt| session.dispatch(step, prompt),
         )
     })
-    .await
+    .await;
+    match &outcome {
+        Ok(_) => crate::log_info!("draft stage completed: run={run_id}, selection={selection}"),
+        Err(error) => crate::log_warn!("draft stage failed: run={run_id}, selection={selection}, error={error}"),
+    }
+    outcome
 }

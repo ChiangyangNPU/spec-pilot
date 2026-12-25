@@ -45,7 +45,8 @@ pub(crate) async fn choose_project(
     window: WebviewWindow,
     recent: Option<i64>,
 ) -> Result<Option<Selection>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::log_info!("project choose requested: reopen_recent_id={recent:?}");
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         let base = window.app_handle().path().app_local_data_dir().ok();
         let root = if let Some(id) = recent {
             let base = base.as_deref().ok_or("无法读取最近项目。")?;
@@ -101,7 +102,20 @@ pub(crate) async fn choose_project(
         }))
     })
     .await
-    .map_err(|_| "项目预检未完成，请重新选择。".to_string())?
+    .map_err(|join_error| {
+        crate::log_error!("project choose background task aborted: {join_error}");
+        "项目预检未完成，请重新选择。".to_string()
+    })?;
+    match &outcome {
+        Ok(Some(selection)) => crate::log_info!(
+            "project selected: selection={}, remembered={}",
+            selection.selection,
+            selection.remembered
+        ),
+        Ok(None) => crate::log_info!("project choose cancelled by user"),
+        Err(error) => crate::log_warn!("project choose failed: {error}"),
+    }
+    outcome
 }
 
 /// 仅清除指定代次，迟到命令不得撤销新项目。
@@ -293,7 +307,14 @@ pub(crate) async fn with_project<T: Send + 'static>(
         operation(root, &mut store)
     })
     .await
-    .map_err(|_| "后台项目操作已中断。".to_string())?
+    .map_err(|join_error| {
+        // 仅记录后台任务中断这类 Rust 侧严重错误；业务 Err 原样返回，
+        // 关键写命令会补充 run/动作上下文，其余 IPC 失败由前端统一上报。
+        crate::log_error!(
+            "project operation background task aborted: selection={selection}, error={join_error}"
+        );
+        "后台项目操作已中断。".to_string()
+    })?
 }
 
 /// 读取研发运行或执行一次生命周期控制。只读检查有独立的版本。
