@@ -34,7 +34,7 @@ after(closeBrowser)
  * @returns {Promise<import('playwright').Page>} 使用浅色系统偏好的页面。
  */
 async function open(t, setup, options) {
-  const page = await browser.newPage({colorScheme: 'light'})
+  const page = await browser.newPage({colorScheme: 'light', timezoneId: options?.timezoneId})
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   /** 销毁测试页面后报告异步异常，避免通过部分 DOM 断言掩盖启动失败。 */
@@ -351,7 +351,7 @@ function installDesktop(config = {}) {
         if (window.inspections === 2) throw new Error('temporary failure')
         return config.environment
       case 'update_info':
-        return {version: '0.0.1', supported: true, restriction: config.restriction}
+        return {version: '0.0.1', supported: config.supported ?? true, restriction: config.restriction, build: config.build}
       case 'check_update':
         window.checks++
         if (config.checkError) throw '检查更新失败，请检查网络。'
@@ -580,15 +580,50 @@ test('update checks are desktop-only and opt-in', async t => {
   const web = await open(t)
   await web.locator('a[href="#about"]').click()
   assert.equal(await web.locator('#updates').isVisible(), false)
+  assert.equal(await web.locator('#build-info').isVisible(), false)
   const page = await open(t, installDesktop)
   await page.locator('a[href="#about"]').click()
   assert.equal(await page.locator('#version').textContent(), 'v0.0.1')
   assert.equal(await page.evaluate(() => window.checks), 0)
   await page.locator('#check-update').click()
-  assert.match(await page.locator('#update-status').textContent(), /最新版本/)
+  assert.match(await page.locator('#update-status').textContent(), /未发现更高的发布版本/)
   await page.locator('[name=autoCheck]').check()
   assert.equal(await page.evaluate(() => window.disk.autoCheck), true)
   assert.equal(await page.evaluate(() => window.checks), 1)
+})
+
+/** 无在线更新能力的平台仍可核对发行构建，窄窗口完整显示本地时间且不修改偏好。 */
+test('offline build details remain readable without an update source', async function checkOfflineBuild(t) {
+  const build = {commit: 'a123456789'.repeat(4), modified: false, builtAt: 1798761600, profile: 'release'}
+  const page = await open(t, installDesktop, {build, supported: false, timezoneId: 'Asia/Shanghai'})
+  await page.setViewportSize({width: 640, height: 540})
+  await page.locator('a[href="#about"]').click()
+  await page.locator('#build-info').waitFor({state: 'visible'})
+  assert.equal(await page.textContent('#build-commit'), build.commit.slice(0, 12))
+  assert.equal(await page.getAttribute('#build-commit', 'title'), build.commit)
+  assert.equal(await page.textContent('#build-changes'), '')
+  assert.equal(await page.textContent('#build-profile'), 'Release')
+  assert.match(await page.textContent('#build-time'), /^2027-01-01 08:00:00 \S+/)
+  assert.equal(await page.locator('#build-info').evaluate(el => el.scrollWidth <= el.clientWidth), true)
+  assert.equal(await page.isDisabled('#check-update'), true)
+  assert.deepEqual(await page.evaluate(() => [window.checks, window.writes]), [0, []])
+})
+
+/** 区分本地修改、未知工作树和无 Git 的源码包，时间无效时不显示启动时间。 */
+test('build provenance distinguishes modified and unavailable sources', async function checkBuildFallbacks(t) {
+  const commit = 'b'.repeat(64)
+  for (const [revision, modified, message] of [
+    [commit, true, '含未提交修改'], [commit, null, '状态未知'], [null, null, '']
+  ]) {
+    const build = {commit: revision, modified, builtAt: null, profile: 'debug'}
+    const page = await open(t, installDesktop, {build})
+    await page.locator('a[href="#about"]').click()
+    await page.locator('#build-info').waitFor({state: 'visible'})
+    assert.equal(await page.textContent('#build-commit'), revision?.slice(0, 12) ?? '未知')
+    assert.equal(await page.textContent('#build-changes'), message)
+    assert.equal(await page.textContent('#build-time'), '未知')
+    assert.equal(await page.textContent('#build-profile'), 'Debug')
+  }
 })
 
 /** 使用可控时钟验证启动延时和手动优先。自动检查只能产生提示。 */

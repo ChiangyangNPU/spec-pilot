@@ -113,6 +113,15 @@ dd { color: var(--accent); }
 .product img, .brand img { border-radius: 25%; outline: 1px solid var(--line); }
 #version { font-size: 13px; font-weight: 500; color: var(--muted); }
 #about .product p { margin-top: 2px; }
+#build-info {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 22px; margin-bottom: 24px; font-size: 13px;
+  background: var(--nav); font-variant-numeric: tabular-nums;
+}
+#build-info dt { color: var(--muted); }
+#build-info dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+#build-commit { color: var(--accent); user-select: all; }
+#build-changes:not(:empty) { margin-left: 10px; color: var(--remove); }
 .update-header { justify-content: space-between; }
 #update-restriction:empty { display: none; }
 #release, dialog { color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }

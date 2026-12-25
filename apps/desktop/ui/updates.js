@@ -4,6 +4,42 @@
  */
 
 /**
+ * 按本机时区格式化 Unix 秒。分开取值，避免不同系统将时区插到日期和时间中间。
+ * @param {number|null|undefined} seconds 编译时记录的秒数，允许时钟不可用。
+ * @returns {string} 带时区的本地日期时间，缺失或越界时返回“未知”。
+ */
+function formatBuildTime(seconds) {
+  if (!Number.isSafeInteger(seconds)) return '未知'
+  const date = new Date(seconds * 1000)
+  if (Number.isNaN(date.getTime())) return '未知'
+  const format = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    second: '2-digit', hourCycle: 'h23', timeZoneName: 'short'
+  })
+  const parts = Object.fromEntries(format.formatToParts(date).map(part => [part.type, part.value]))
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName}`
+}
+
+/**
+ * 将当前程序的构建快照渲染为只读文本。
+ * 缺少来源时保留“未知”，不得用当前项目提交或应用启动时间替代。
+ * @param {{commit: string|null, modified: boolean|null, builtAt: number|null, profile: string}} [build] 本机构建信息。
+ */
+function showBuildInfo(build) {
+  const commit = document.querySelector('#build-commit')
+  commit.textContent = build?.commit?.slice(0, 12) || '未知'
+  commit.title = build?.commit || ''
+  let changes = ''
+  if (build?.commit && build.modified !== false) {
+    changes = build.modified === true ? '含未提交修改' : '状态未知'
+  }
+  document.querySelector('#build-changes').textContent = changes
+  document.querySelector('#build-time').textContent = formatBuildTime(build?.builtAt)
+  document.querySelector('#build-profile').textContent =
+    build?.profile === 'release' ? 'Release' : build?.profile === 'debug' ? 'Debug' : '未知'
+}
+
+/**
  * 读取本机版本并装配更新面板。启动时的偏好只在本次初始化时读取一次。
  * @param {ReturnType<typeof createPreferences>} preferences 已完成恢复的窗口偏好。
  * @returns {Promise<void>} 本机能力与监听器已就绪，启动检查不阻塞主窗口。
@@ -29,6 +65,7 @@ async function initializeUpdates(preferences) {
     return
   }
   document.querySelector('#version').textContent = 'v' + info.version
+  showBuildInfo(info.build)
   document.querySelector('#update-restriction').textContent = info.restriction || ''
   hint.hidden = true
   panel.hidden = false
@@ -64,7 +101,7 @@ async function initializeUpdates(preferences) {
     try {
       candidate = await invoke('check_update')
       if (!candidate) {
-        status.textContent = '当前已是最新版本。'
+        status.textContent = '未发现更高的发布版本。'
         return
       }
       status.textContent = '发现可用更新。'

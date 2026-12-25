@@ -23,12 +23,40 @@ pub(crate) struct UpdateState {
     pending: Mutex<Option<Update>>,
 }
 
+/// 随桌面程序固定的来源信息。字段缺失时保留空值，避免将未知状态推断为干净构建。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildInfo {
+    /// SpecPilot 构建源码的完整 Git 提交号，源码包可能没有仓库记录。
+    commit: Option<&'static str>,
+    /// 构建输入是否有未提交的修改，无法核对时为空。
+    modified: Option<bool>,
+    /// 编译期采集的 Unix 秒数，与应用启动时间和提交时间相互独立。
+    built_at: Option<u64>,
+    /// Cargo 构建配置，与是否签名或发布到更新源无关。
+    profile: &'static str,
+}
+
+impl BuildInfo {
+    /// 读取构建脚本写入的常量。解析失败只影响对应字段，不访问用户项目或网络。
+    fn current() -> Self {
+        Self {
+            commit: option_env!("SPECPILOT_COMMIT"),
+            modified: option_env!("SPECPILOT_MODIFIED").and_then(|value| value.parse().ok()),
+            built_at: option_env!("SPECPILOT_BUILT_AT").and_then(|value| value.parse().ok()),
+            profile: env!("SPECPILOT_PROFILE"),
+        }
+    }
+}
+
 /// 设置页首次打开时显示的本机信息，不触发网络请求。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpdateInfo {
     /// 来自编译时应用元数据的完整版本。
     version: String,
+    /// 仅供用户核对程序来源，不参与更新版本比较。
+    build: BuildInfo,
     /// 当前环境仅可查看新版时说明原因，可安装时为空。
     restriction: Option<&'static str>,
     /// 是否为已经配置发布附件的平台架构。
@@ -82,6 +110,7 @@ fn restriction() -> Option<&'static str> {
 pub(crate) fn update_info(app: AppHandle) -> UpdateInfo {
     UpdateInfo {
         version: app.package_info().version.to_string(),
+        build: BuildInfo::current(),
         restriction: restriction(),
         supported: supported(),
     }
@@ -286,6 +315,32 @@ pub(crate) async fn install_update(
 mod tests {
     //! 本地策略测试不访问更新服务器，也不运行安装程序。
     use super::*;
+
+    /// 检查桌面 IPC 字段、秒级时间与可空提交的约定，避免与更新清单版本混用。
+    #[test]
+    fn build_information_is_local_and_stable() {
+        let info = UpdateInfo {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: BuildInfo::current(),
+            restriction: None,
+            supported: false,
+        };
+        let json = serde_json::to_value(info).unwrap();
+        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
+        let build = &json["build"];
+        assert_eq!(build, &serde_json::to_value(BuildInfo::current()).unwrap());
+        assert!(matches!(
+            build["profile"].as_str(),
+            Some("debug" | "release")
+        ));
+        assert!(build["builtAt"].as_u64().is_some_and(|seconds| seconds > 0));
+        if let Some(commit) = build["commit"].as_str() {
+            assert!(matches!(commit.len(), 40 | 64));
+            assert!(commit.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        } else {
+            assert!(build["modified"].is_null());
+        }
+    }
 
     /// 只向用户提供更新的稳定版，比较次版本时按数值顺序处理。
     #[test]

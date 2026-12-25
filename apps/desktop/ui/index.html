@@ -921,6 +921,12 @@
           <div><h2>SpecPilot <span id="version"></span></h2><p id="host"></p></div>
         </div>
         <div id="updates" hidden>
+          <dl id="build-info" aria-label="本机构建信息">
+            <dt>Git 提交号</dt>
+            <dd><code id="build-commit"></code><span id="build-changes"></span></dd>
+            <dt>构建时间</dt><dd id="build-time"></dd>
+            <dt>构建类型</dt><dd id="build-profile"></dd>
+          </dl>
           <label class="row">
             <span><strong>启动时检查更新</strong><small>下次启动时检查新版本，下载和安装都需你确认。</small></span>
             <input type="checkbox" role="switch" name="autoCheck">

@@ -61,7 +61,11 @@ function buildDesktop() {
   execFileSync(process.execPath, [
     join(desktop, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'),
     'build', '--ci', ...config, '--bundles', formats[mode], '--', '--locked'
-  ], {cwd: desktop, stdio: 'inherit'})
+  ], {
+    cwd: desktop, stdio: 'inherit',
+    // 同一提交重新打包时也重新采集时间。具体构建信息仍由 Rust 读取和校验。
+    env: {...process.env, SPECPILOT_PACKAGE_RUN: String(Date.now())}
+  })
 
   if (windows) {
     const file = join(bundle, 'nsis', 'SpecPilot_' + version + '_x64-setup.exe')
