@@ -49,29 +49,55 @@ pub(crate) async fn check_codex(
         provider.name(),
         model
     );
-    tauri::async_runtime::spawn_blocking(move ||{
+    tauri::async_runtime::spawn_blocking(move || {
         let cli = Installation::find(provider).map_err(|error| {
             crate::log_warn!("agent check CLI unavailable: run={}, error={error}", run.id);
             error
         })?;
-        let scope=if model{format!("{}。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」", credential_hint(provider))}else{"只检查本机版本或建立临时会话，不传凭证，不发模型请求。".to_string()};
-        let notice=format!("{}\n\n{scope}\n不会提供项目目录。临时工作区无法保证系统级隔离，请仅运行可信程序。",cli.description());
-        if !window.dialog().message(notice).parent(&window).title("允许本次 Agent 检查？").buttons(MessageDialogButtons::OkCancel).blocking_show(){
+        let scope = if model {
+            format!(
+                "{}。只发送固定测试消息及 CLI 必需上下文。\n消息内容为「{PROMPT}」",
+                credential_hint(provider)
+            )
+        } else {
+            "只检查本机版本或建立临时会话，不传凭证，不发模型请求。".to_string()
+        };
+        let notice = format!(
+            "{}\n\n{scope}\n不会提供项目目录。临时工作区无法保证系统级隔离，请仅运行可信程序。",
+            cli.description()
+        );
+        if !window
+            .dialog()
+            .message(notice)
+            .parent(&window)
+            .title("允许本次 Agent 检查？")
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+        {
             crate::log_info!("agent check cancelled by user: run={}", run.id);
             return Err("已放弃本次检查。".into());
         }
-        crate::log_info!("agent check authorized by user: run={}, launching CLI", run.id);
-        on_started.send(run.id).map_err(|_|"窗口已关闭。")?;
-        let result = cli.check(u64::from(run.id)+1,model,&run.cancelled).map_err(String::from);
+        crate::log_info!(
+            "agent check authorized by user: run={}, launching CLI",
+            run.id
+        );
+        on_started.send(run.id).map_err(|_| "窗口已关闭。")?;
+        let result = cli
+            .check(u64::from(run.id) + 1, model, &run.cancelled)
+            .map_err(String::from);
         match &result {
             Ok(report) => crate::log_info!(
                 "agent check finished: run={}, cli_version={}, status={:?}",
-                run.id, report.version, report.status
+                run.id,
+                report.version,
+                report.status
             ),
             Err(error) => crate::log_warn!("agent check failed: run={}, error={error}", run.id),
         }
         result
-    }).await.map_err(|error| {
+    })
+    .await
+    .map_err(|error| {
         crate::log_error!("agent check background task aborted: {error}");
         "Agent 检查意外中断。".to_string()
     })?
@@ -85,7 +111,9 @@ pub(crate) async fn check_codex(
 pub(crate) fn cancel_codex(state: State<'_, CodexState>, id: u32) -> Result<bool, String> {
     let result = state.0.cancel(id);
     match &result {
-        Ok(matched) => crate::log_info!("agent cancel requested: id={id}, active_run_matched={matched}"),
+        Ok(matched) => {
+            crate::log_info!("agent cancel requested: id={id}, active_run_matched={matched}")
+        }
         Err(error) => crate::log_warn!("agent cancel failed: id={id}, error={error}"),
     }
     result
@@ -192,7 +220,9 @@ pub(crate) async fn agent_turn(
     .await;
     match &outcome {
         Ok(_) => crate::log_info!("agent turn completed: run={run_id}, selection={selection}"),
-        Err(error) => crate::log_warn!("agent turn failed: run={run_id}, selection={selection}, error={error}"),
+        Err(error) => crate::log_warn!(
+            "agent turn failed: run={run_id}, selection={selection}, error={error}"
+        ),
     }
     outcome
 }
@@ -235,7 +265,9 @@ pub(crate) async fn agent_schedule(
     .await;
     match &outcome {
         Ok(_) => crate::log_info!("agent schedule completed: run={run_id}, selection={selection}"),
-        Err(error) => crate::log_warn!("agent schedule failed: run={run_id}, selection={selection}, error={error}"),
+        Err(error) => crate::log_warn!(
+            "agent schedule failed: run={run_id}, selection={selection}, error={error}"
+        ),
     }
     outcome
 }
@@ -306,10 +338,7 @@ impl Dialogue {
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()
         {
-            crate::log_info!(
-                "agent round authorized: run={}, label={label}",
-                self.run.id
-            );
+            crate::log_info!("agent round authorized: run={}, label={label}", self.run.id);
             Ok(())
         } else {
             crate::log_info!(
@@ -406,7 +435,9 @@ pub(crate) async fn draft_stage(
     .await;
     match &outcome {
         Ok(_) => crate::log_info!("draft stage completed: run={run_id}, selection={selection}"),
-        Err(error) => crate::log_warn!("draft stage failed: run={run_id}, selection={selection}, error={error}"),
+        Err(error) => crate::log_warn!(
+            "draft stage failed: run={run_id}, selection={selection}, error={error}"
+        ),
     }
     outcome
 }

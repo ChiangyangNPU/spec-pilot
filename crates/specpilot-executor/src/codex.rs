@@ -294,8 +294,7 @@ fn resolve_model_provider() -> Result<ProviderProfile, &'static str> {
             secret: key.to_string_lossy().into_owned(),
         });
     }
-    let home =
-        host_codex_home().ok_or("无法定位本机 Codex 配置目录，且未设置 OPENAI_API_KEY。")?;
+    let home = host_codex_home().ok_or("无法定位本机 Codex 配置目录，且未设置 OPENAI_API_KEY。")?;
     let text = fs::read_to_string(home.join("config.toml")).map_err(|_| {
         "未设置 OPENAI_API_KEY，也无法读取本机 Codex 配置（~/.codex/config.toml）。"
     })?;
@@ -348,8 +347,9 @@ fn host_codex_home() -> Option<PathBuf> {
 /// # Errors
 /// TOML 语法损坏或字段类型与 Codex 配置不符时返回固定提示，不向界面回显原文。
 fn parse_settings(text: &str) -> Result<CodexSettings, &'static str> {
-    toml::from_str(text)
-        .map_err(|_| "本机 Codex 配置 config.toml 无法解析，请先在 Codex/CC Switch 中确认其可正常使用。")
+    toml::from_str(text).map_err(|_| {
+        "本机 Codex 配置 config.toml 无法解析，请先在 Codex/CC Switch 中确认其可正常使用。"
+    })
 }
 
 /// 按 `experimental_bearer_token` → 供应商 `env_key` 所指宿主变量 → `auth.json` 的顺序提取密钥。
@@ -672,7 +672,10 @@ command = "node_repl.exe"
             .get("custom")
             .expect("应存在 custom 供应商表");
         assert_eq!(provider.name.as_deref(), Some("deepseek"));
-        assert_eq!(provider.base_url.as_deref(), Some("https://api.deepseek.com"));
+        assert_eq!(
+            provider.base_url.as_deref(),
+            Some("https://api.deepseek.com")
+        );
         assert_eq!(provider.wire_api.as_deref(), Some("responses"));
         assert_eq!(
             provider.experimental_bearer_token.as_deref(),

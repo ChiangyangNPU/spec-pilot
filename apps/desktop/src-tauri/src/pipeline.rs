@@ -141,7 +141,9 @@ pub(crate) async fn run_pipeline(
     .await;
     match &outcome {
         Ok(_) => crate::log_info!("pipeline run completed: run={run_id}, selection={selection}"),
-        Err(error) => crate::log_warn!("pipeline run failed: run={run_id}, selection={selection}, error={error}"),
+        Err(error) => crate::log_warn!(
+            "pipeline run failed: run={run_id}, selection={selection}, error={error}"
+        ),
     }
     outcome
 }
@@ -154,7 +156,9 @@ pub(crate) async fn run_pipeline(
 pub(crate) fn cancel_pipeline(state: State<'_, PipelineState>, id: u32) -> Result<bool, String> {
     let result = state.0.cancel(id);
     match &result {
-        Ok(matched) => crate::log_info!("pipeline cancel requested: id={id}, active_run_matched={matched}"),
+        Ok(matched) => {
+            crate::log_info!("pipeline cancel requested: id={id}, active_run_matched={matched}")
+        }
         Err(error) => crate::log_warn!("pipeline cancel failed: id={id}, error={error}"),
     }
     result

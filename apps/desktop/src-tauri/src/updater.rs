@@ -208,13 +208,10 @@ pub(crate) async fn check_update(
         crate::log_warn!("update check rejected: updates unsupported on this platform");
         return Err("当前系统尚未提供在线更新。".into());
     }
-    let mut pending = state
-        .pending
-        .try_lock()
-        .map_err(|error| {
-            crate::log_warn!("update check rejected: another update task is running ({error})");
-            "另一项更新任务正在进行。"
-        })?;
+    let mut pending = state.pending.try_lock().map_err(|error| {
+        crate::log_warn!("update check rejected: another update task is running ({error})");
+        "另一项更新任务正在进行。"
+    })?;
     *pending = None;
     let endpoints = app
         .config()
@@ -300,13 +297,10 @@ pub(crate) async fn install_update(
         crate::log_warn!("update install rejected: {reason}");
         return Err(reason.into());
     }
-    let mut pending = state
-        .pending
-        .try_lock()
-        .map_err(|error| {
-            crate::log_warn!("update install rejected: another update task is running ({error})");
-            "另一项更新任务正在进行。"
-        })?;
+    let mut pending = state.pending.try_lock().map_err(|error| {
+        crate::log_warn!("update install rejected: another update task is running ({error})");
+        "另一项更新任务正在进行。"
+    })?;
     let mut update = pending
         .take()
         .filter(|item| item.version == version)

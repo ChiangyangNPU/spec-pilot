@@ -52,7 +52,11 @@ fn main() {
     crate::log_info!(
         "SpecPilot desktop starting: version={}, profile={}, os={}, logging={}, config_dir={}",
         env!("CARGO_PKG_VERSION"),
-        if cfg!(debug_assertions) { "debug" } else { "release" },
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
         std::env::consts::OS,
         initial_logging,
         config_root.display()
@@ -72,7 +76,9 @@ fn main() {
         .setup(|app| {
             // Tauri 权威路径与启动期按平台规则推导的路径应当一致；记录实际值便于排查目录问题。
             match app.path().app_config_dir() {
-                Ok(dir) => crate::log_info!("Tauri setup complete: app_config_dir={}", dir.display()),
+                Ok(dir) => {
+                    crate::log_info!("Tauri setup complete: app_config_dir={}", dir.display())
+                }
                 Err(error) => crate::log_warn!("Tauri app_config_dir unavailable: {error}"),
             }
             Ok(())

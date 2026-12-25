@@ -176,7 +176,9 @@ pub(crate) async fn run_probe(
 pub(crate) fn cancel_probe(state: State<'_, ProbeState>, id: u32) -> Result<bool, String> {
     let result = state.cancel(id);
     match &result {
-        Ok(matched) => crate::log_info!("probe cancel requested: id={id}, active_run_matched={matched}"),
+        Ok(matched) => {
+            crate::log_info!("probe cancel requested: id={id}, active_run_matched={matched}")
+        }
         Err(error) => crate::log_warn!("probe cancel failed: id={id}, error={error}"),
     }
     result

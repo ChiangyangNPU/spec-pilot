@@ -405,7 +405,11 @@ mod tests {
         fs::write(&path, &raw).unwrap();
         let migrated = store.load().unwrap().expect("v3 file should load");
         assert!(migrated.logging, "missing logging must default to enabled");
-        assert_eq!(fs::read_to_string(&path).unwrap(), raw, "load must not rewrite");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            raw,
+            "load must not rewrite"
+        );
 
         // 用户曾显式关闭日志：迁移不得覆盖该选择。
         let mut disabled = doc.clone();

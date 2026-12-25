@@ -150,11 +150,7 @@ impl Logger {
             guard.last_prune_day = day;
         }
         let path = self.dir.join(file_name);
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
             use std::io::Write as _;
             let _ = file.write_all(line.as_bytes());
         }
@@ -196,7 +192,11 @@ pub(crate) fn default_config_dir() -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library").join("Application Support"))
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+        })
     } else {
         match std::env::var_os("XDG_CONFIG_HOME") {
             Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
@@ -465,7 +465,8 @@ mod tests {
     /// 开关关闭时不产生文件；重新打开后后续消息正常追加。
     #[test]
     fn disabled_logger_writes_nothing_until_enabled() {
-        let root = std::env::temp_dir().join(format!("specpilot-logger-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("specpilot-logger-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let logger = Logger::new(root.join("logs"), false);
         logger.write(Level::Info, "test", format_args!("hidden"));
