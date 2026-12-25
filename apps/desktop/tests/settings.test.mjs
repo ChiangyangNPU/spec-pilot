@@ -455,6 +455,111 @@ test('system changes are live while manual mode and palette survive reload', asy
   assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark')
 })
 
+/** 六张新色卡复用现有保存队列。固定明暗与配色一次落盘，其他主题不得改变用户的明暗策略。 */
+test('TMD choices persist one snapshot per action and preserve independent settings', async function presets(t) {
+  const disk = {mode:'system', palette:'sand', compact:true, size:'large', strategy:'step', contrast:false, autoCheck:false}
+  const page = await open(t, installDesktop, {disk, systemMode:'dark'})
+  assert.equal(await page.locator('[name=palette]').count(), 9)
+  assert.equal(await page.isChecked('[name=palette][value=sand]'), true)
+  const changes = [
+    ['sepia', 'system', 'sepia', 'rgb(43, 38, 32)'],
+    ['default', 'light', 'default', 'rgb(255, 255, 255)'],
+    ['green', 'light', 'green', 'rgb(204, 232, 207)'],
+    ['dark', 'dark', 'default', 'rgb(30, 33, 39)'],
+    ['glass', 'dark', 'glass', 'rgb(31, 34, 41)'],
+    ['liquid', 'dark', 'liquid', 'rgb(31, 34, 41)']
+  ]
+  let previous = disk
+  for (const [index, [card, mode, palette, background]] of changes.entries()) {
+    await page.check('[name=palette][value=' + card + ']')
+    await page.waitForSelector('html[data-palette=' + palette + '][data-mode=' + (mode === 'system' ? 'dark' : mode) + ']')
+    assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), background)
+    const settings = {...disk, mode, palette}
+    const writes = await page.evaluate(() => window.writes)
+    assert.equal(writes.length, index + 1)
+    assert.deepEqual(writes[index], {expected:previous, settings})
+    previous = settings
+  }
+  assert.deepEqual(await page.evaluate(() => window.calls), ['system', 'light', 'dark'])
+  await page.click('#reset')
+  assert.deepEqual(await page.evaluate(() => window.disk), {...disk, palette:'pine'})
+})
+
+/** 跟随系统的基础色卡要响应媒体变化，也要允许点击已选卡固定明暗，重复点击不再保存。 */
+test('system base palette tracks effective color and can be pinned in place', async function pinPreset(t) {
+  const page = await open(t, installDesktop)
+  await page.check('[name=palette][value=default]')
+  await page.click('#settings-close')
+  await page.selectOption('#quick-mode', 'system')
+  await page.emulateMedia({colorScheme:'dark'})
+  await page.waitForSelector('html[data-mode=dark]')
+  await page.click('#settings-open')
+  assert.equal(await page.isChecked('[name=palette][value=dark]'), true)
+  assert.equal(await page.isChecked('[name=mode][value=system]'), true)
+  assert.equal(await page.evaluate(() => window.writes.length), 2)
+  await page.click('[name=palette][value=dark]', {clickCount:2})
+  assert.equal(await page.inputValue('#quick-mode'), 'dark')
+  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode, window.disk.palette]), [3,'dark','default'])
+  await page.check('[name=mode][value=system]')
+  await page.emulateMedia({colorScheme:'light'})
+  await page.waitForSelector('html[data-mode=light]')
+  await page.click('[name=palette][value=default]')
+  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode]), [5,'light'])
+})
+
+/** 过期的深色响应不可造成短暂换色。关闭设置仍应保留最后一次色卡选择和编辑中的正文。 */
+test('queued appearance changes never paint a stale preset over the editor', async function pendingPreset(t) {
+  const page = await open(t, installDesktop, {home:true, project:sampleProject(), pauseDark:true})
+  await page.click('#home-open')
+  await page.click('a[href="#editor"]')
+  await page.fill('#srs', '正在编辑的正文')
+  await page.keyboard.press('Control+,')
+  await page.check('[name=palette][value=dark]')
+  await page.waitForFunction(() => typeof window.finishDark === 'function')
+  await page.check('[name=palette][value=default]')
+  await page.check('[name=palette][value=green]')
+  assert.equal(await page.locator('html[data-mode=light][data-palette=pine]').count(), 1)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.finishDark())
+  await page.waitForSelector('html[data-mode=light][data-palette=green]')
+  assert.equal(await page.inputValue('#srs'), '正在编辑的正文')
+  assert.deepEqual(await page.evaluate(() => [window.disk.mode, window.disk.palette]), ['light','green'])
+  assert.deepEqual(await page.evaluate(() => window.initials), [true, false, false])
+})
+
+/** 浏览器重载必须恢复玻璃主题。辅助显示和打印禁用透明效果，不得改动已选色卡。 */
+test('glass themes reload with a solid fallback for contrast, transparency and print', async function glass(t) {
+  const page = await open(t)
+  const session = await page.context().newCDPSession(page)
+  /** 读取实际样式，防止仅更新表单值而未禁用工作台和浮层滤镜。 */
+  function hasGlass() {
+    const panel = document.querySelector('#settings-dialog')
+    return [
+      getComputedStyle(document.body).backgroundImage,
+      getComputedStyle(document.querySelector('aside')).backdropFilter,
+      getComputedStyle(panel).backdropFilter,
+      getComputedStyle(panel, '::backdrop').backdropFilter
+    ].map(value => value !== 'none')
+  }
+  for (const palette of ['glass','liquid']) {
+    await page.check('[name=palette][value=' + palette + ']')
+    await page.reload()
+    await page.click('#settings-open')
+    assert.equal(await page.isChecked('[name=palette][value=' + palette + ']'), true)
+    assert.deepEqual(await page.evaluate(hasGlass), [true,true,true,true])
+    await page.check('[name=contrast]')
+    assert.deepEqual(await page.evaluate(hasGlass), [false,false,false,false])
+    await page.uncheck('[name=contrast]')
+    await session.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency', value:'reduce'}]})
+    assert.deepEqual(await page.evaluate(hasGlass), [false,false,false,false])
+    await session.send('Emulation.setEmulatedMedia', {features:[], media:'print'})
+    assert.deepEqual(await page.evaluate(hasGlass), [false,false,false,false])
+    await session.send('Emulation.setEmulatedMedia', {features:[], media:'screen'})
+    assert.deepEqual(await page.evaluate(hasGlass), [true,true,true,true])
+    assert.equal(await page.locator('html').getAttribute('data-palette'), palette)
+  }
+})
+
 /** 同色互切与慢写入不得重写页面颜色、移动内容或再次请求显示原生窗口。 */
 test('system and matching manual mode preserve the page during slow writes', async t => {
   for (const mode of ['light', 'dark']) {

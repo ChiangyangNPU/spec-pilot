@@ -74,6 +74,7 @@ async function updateWindow(mode, request, initial) {
   if (request !== appearanceId) return
   appearancePending = false
   preferences.applyMode(effective)
+  reflectPalette()
   report('appearance', error)
 }
 
@@ -89,7 +90,10 @@ function syncWindow(initial = false) {
 
 /** 系统切换只更新实际颜色，不产生新的偏好快照或对原生层的回写。 */
 function systemAppearanceChanged() {
-  if (state.mode === 'system' && !appearancePending) preferences.applyMode()
+  if (state.mode === 'system' && !appearancePending) {
+    preferences.applyMode()
+    reflectPalette()
+  }
 }
 
 /**
@@ -211,14 +215,41 @@ function cancelSettings(event) {
   closeSettings()
 }
 
+/**
+ * 简约白和深色共用基础色板。跟随系统时按实际明暗判断高亮项。
+ * @returns {string} 表单中的色卡值，深色卡的 dark 只用于显示。
+ */
+function selectedPalette() {
+  const mode = state.mode === 'system' ? document.documentElement.dataset.mode : state.mode
+  return state.palette === 'default' && mode === 'dark' ? 'dark' : state.palette
+}
+
+/** 原生明暗改变后只更新高亮，不将系统变化写入偏好。 */
+function reflectPalette() {
+  form.elements.palette.value = selectedPalette()
+}
+
+/**
+ * 跟随系统时，点击已经高亮的基础色卡仍表示要固定该明暗。
+ * 已选单选框不会触发 change，其他色卡仍交给正常的 change 事件，避免重复写盘。
+ * @param {MouseEvent} event 鼠标或键盘对色卡单选框的激活事件。
+ */
+function pinSystemPalette(event) {
+  const {target} = event
+  if (target.name === 'palette' && state.mode === 'system' && state.palette === 'default'
+      && target.value === selectedPalette()) changePreference(event)
+}
+
 /** 从偏好状态回填开关和单选组。直接设置属性以避免触发表单 change 事件和重复保存。 */
 function reflect() {
   quickMode.value = state.mode
   for (const [name, value] of Object.entries(state)) {
+    if (name === 'palette') continue
     const input = form.elements.namedItem(name)
     if (typeof value === 'boolean') input.checked = value
     else input.value = value
   }
+  reflectPalette()
 }
 
 /** 慢写入在标题行反馈，短写入只标注忙碌状态，避免一帧提示挤动整个表单。 */
@@ -237,7 +268,7 @@ async function saveChanges(success = '') {
     form.setAttribute('aria-busy', 'true')
     savingTimer = setTimeout(showSaving, 300)
   }
-  const warning = await save()
+  const warning = await save(appearancePending)
   if (request !== saveId) return
   clearTimeout(savingTimer)
   saving.textContent = ''
@@ -251,12 +282,17 @@ async function saveChanges(success = '') {
  */
 function changePreference({target}) {
   if (!Object.hasOwn(defaults, target.name)) return
-  state[target.name] = target.type === 'checkbox' ? target.checked : target.value
-  saveChanges()
-  if (target.name === 'mode') {
-    quickMode.value = state.mode
-    syncWindow()
+  const previousMode = state.mode
+  // 两张基础色卡各自指定明暗，合并为一次完整写入，其他主题沿用原来的明暗策略。
+  if (target.name === 'palette' && ['default','dark'].includes(target.value)) {
+    state.palette = 'default'
+    state.mode = target.value === 'dark' ? 'dark' : 'light'
+  } else {
+    state[target.name] = target.type === 'checkbox' ? target.checked : target.value
   }
+  if (state.mode !== previousMode) syncWindow()
+  saveChanges()
+  reflect()
   if (target.name === 'strategy') preview()
 }
 
@@ -264,9 +300,9 @@ function changePreference({target}) {
 function resetSection() {
   const previousMode = state.mode
   for (const input of current.querySelectorAll('input')) state[input.name] = defaults[input.name]
+  if (state.mode !== previousMode) syncWindow()
   saveChanges('已恢复本页默认设置。')
   reflect()
-  if (state.mode !== previousMode) syncWindow()
   if (current.id === 'strategy') preview()
 }
 
@@ -300,6 +336,7 @@ async function initialize() {
     changePreference({target: form.querySelector('[name=mode]:checked')})
   }
   quickMode.addEventListener('change', switchMode)
+  form.addEventListener('click', pinSystemPalette)
   form.addEventListener('change', changePreference)
   reset.addEventListener('click', resetSection)
   window.addEventListener('hashchange', showSection)

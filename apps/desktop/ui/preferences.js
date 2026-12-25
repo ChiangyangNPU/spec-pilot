@@ -4,7 +4,7 @@
  *
  * @typedef {Object} Preferences
  * @property {'system'|'light'|'dark'} mode 用户选择的模式。
- * @property {'pine'|'indigo'|'sand'} palette 强调色方案。
+ * @property {'pine'|'indigo'|'sand'|'default'|'sepia'|'green'|'glass'|'liquid'} palette 内置色板。简约白和深色共用 default。
  * @property {boolean} contrast 是否增强对比度。
  * @property {'small'|'normal'|'large'} size 预览字号。
  * @property {boolean} compact 是否使用紧凑间距。
@@ -24,7 +24,8 @@ function createPreferences() {
     size: 'normal', compact: false, strategy: 'auto', autoCheck: false
   })
   const options = {
-    mode: ['light', 'dark', 'system'], palette: ['pine', 'indigo', 'sand'],
+    mode: ['light', 'dark', 'system'],
+    palette: ['pine', 'indigo', 'sand', 'default', 'sepia', 'green', 'glass', 'liquid'],
     size: ['small', 'normal', 'large'], strategy: ['auto', 'review', 'step']
   }
   const state = {...defaults}
@@ -44,13 +45,23 @@ function createPreferences() {
     const system = effective ?? (dark.matches ? 'dark' : 'light')
     const mode = state.mode === 'system' ? system : state.mode
     if (root.dataset.mode !== mode) root.dataset.mode = mode
+    applyPalette()
   }
 
-  /** 初始化时直接应用明暗。后续桌面切换由控制器等待原生结果，再更新页面。 */
-  function apply() {
+  /** 只更新色板，避免跟随系统时用可能滞后的媒体查询覆盖原生明暗。 */
+  function applyPalette() {
+    const root = document.documentElement
+    if (root.dataset.palette !== state.palette) root.dataset.palette = state.palette
+  }
+
+  /**
+   * 初始化和浏览器预览立即应用明暗。桌面同时改变色板与明暗时等待原生结果。
+   * @param {boolean} deferAppearance 原生明暗同步是否尚未完成。
+   */
+  function apply(deferAppearance = false) {
     const root = document.documentElement
     if (!invoke || !root.dataset.mode) applyMode()
-    if (root.dataset.palette !== state.palette) root.dataset.palette = state.palette
+    else if (!deferAppearance) applyPalette()
     if (root.dataset.size !== state.size) root.dataset.size = state.size
     root.classList.toggle('contrast', state.contrast)
     root.classList.toggle('compact', state.compact)
@@ -114,10 +125,11 @@ function createPreferences() {
 
   /**
    * 立即应用界面选择，按操作顺序写盘。入队时拷贝值，执行时读取最新比较基准。
+   * @param {boolean} deferAppearance 等待当前原生请求完成再绘制新色板。
    * @returns {Promise<string>} 本次保存对应的状态提示。
    */
-  function save() {
-    apply()
+  function save(deferAppearance = false) {
+    apply(deferAppearance)
     queue = queue.then(commit.bind(null, {...state}))
     return queue
   }

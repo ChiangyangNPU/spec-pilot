@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use tempfile::NamedTempFile;
 
 /// 文件格式独立于应用版本。调整字段或合法值时需考虑已有客户端。
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// 常规快照不足 1 KiB，限制异常文件的读取量，避免启动时占用过多内存。
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -26,7 +26,7 @@ pub(crate) enum Mode {
     Dark,
 }
 
-/// 内置强调色。仅接受 CSS 预先定义的配色标识。
+/// 内置主题。仅接受随桌面程序一起交付的配色，禁止外部样式和任意路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Palette {
@@ -36,6 +36,16 @@ enum Palette {
     Indigo,
     /// 暖砂。
     Sand,
+    /// 简约白和深色共用基础色板，明暗由 Mode 决定。
+    Default,
+    /// 护眼米黄。
+    Sepia,
+    /// 护眼绿。
+    Green,
+    /// 带彩光背景和磨砂表面的液态玻璃。
+    Glass,
+    /// 带浮层折射与多向高光的液态玻璃 Pro。
+    Liquid,
 }
 
 /// 文档预览字号档位，具体像素值由样式表管理。
@@ -68,7 +78,7 @@ pub(crate) enum StrategyChoice {
 pub(crate) struct Preferences {
     /// 用户选择的模式，与实际渲染出的明暗分开。
     mode: Mode,
-    /// 明暗模式共用的强调色方案。
+    /// 明暗模式共用的内置主题。
     palette: Palette,
     /// 是否增强文字和控件边界对比度。
     contrast: bool,
@@ -94,7 +104,7 @@ struct SettingsFile {
 }
 
 impl SettingsFile {
-    /// 读取原有 v1 时只在内存补入关闭的启动检查选项，下一次主动保存再升级。
+    /// v1 在内存补入关闭的启动检查选项，v2 保留原值，下一次主动保存再升级。
     ///
     /// # Errors
     ///
@@ -110,10 +120,20 @@ impl SettingsFile {
                 }
                 fields.insert("autoCheck".into(), false.into());
             }
+            Some(2) => (),
             Some(version) if version == u64::from(VERSION) => (),
             _ => return Err("不支持此设置版本，请使用匹配版本的应用打开。".into()),
         }
         let file: Self = serde_json::from_value(doc).map_err(|_| INVALID)?;
+        // 扩展枚举不能让原本损坏的旧配置突然变为有效配置。
+        if file.version < VERSION
+            && !matches!(
+                file.settings.palette,
+                Palette::Pine | Palette::Indigo | Palette::Sand
+            )
+        {
+            return Err(INVALID.into());
+        }
         Ok(file.settings)
     }
 }
@@ -248,7 +268,7 @@ mod tests {
         store.save(Some(sample()), changed).unwrap();
         let raw: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("settings.json")).unwrap()).unwrap();
-        assert_eq!(raw["version"], 2);
+        assert_eq!(raw["version"], VERSION);
         assert_eq!(
             raw["settings"],
             serde_json::json!({
@@ -259,7 +279,7 @@ mod tests {
         assert_eq!(SettingsStore::new(dir).load().unwrap(), Some(changed));
     }
 
-    /// 读取旧版不写盘、不启动联网。显式开启后才生成带有启动检查偏好的 v2。
+    /// 读取旧版不写盘、不启动联网。用户明确保存时才生成当前版本文件。
     #[test]
     fn migrates_v1_only_on_explicit_save() {
         let root = tempfile::tempdir().unwrap();
@@ -283,6 +303,43 @@ mod tests {
         assert_eq!(store.load().unwrap(), Some(new));
     }
 
+    /// v2 读取保留原件与现有偏好。每次主题变更通过同一比较基准写入，重开可还原。
+    #[test]
+    fn upgrades_v2_and_round_trips_all_themes() {
+        let root = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(root.path().into());
+        let path = root.path().join("settings.json");
+        let mut previous = Preferences {
+            mode: Mode::Dark,
+            palette: Palette::Indigo,
+            auto_check: true,
+            ..sample()
+        };
+        let raw = serde_json::json!({"version": 2, "settings": previous}).to_string();
+        fs::write(&path, &raw).unwrap();
+        assert_eq!(store.load().unwrap(), Some(previous));
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        for name in [
+            "default", "sepia", "green", "glass", "liquid", "sand", "pine", "indigo",
+        ] {
+            let palette = serde_json::from_value(serde_json::json!(name)).unwrap();
+            let next = Preferences {
+                palette,
+                ..previous
+            };
+            store.save(Some(previous), next).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["version"], 3);
+            assert_eq!(saved["settings"]["palette"], name);
+            assert_eq!(
+                SettingsStore::new(root.path().into()).load().unwrap(),
+                Some(next)
+            );
+            previous = next;
+        }
+    }
+
     /// 未知版本、损坏内容和过大文件都不能触发首次导入，也不能被修改操作覆盖。
     #[test]
     fn refuses_to_replace_unsupported_or_invalid_files() {
@@ -294,7 +351,11 @@ mod tests {
             "{".to_string(),
             "{}".to_string(),
             " ".repeat(MAX_BYTES as usize + 1),
-            valid.replace("\"version\":2", "\"version\":3"),
+            valid.replace("\"version\":2", "\"version\":4"),
+            valid.replace("\"pine\"", "\"liquid\""),
+            valid
+                .replace("\"version\":2", "\"version\":3")
+                .replace("\"pine\"", "\"custom.css\""),
             valid.replace("\"autoCheck\":false,", ""),
             valid.replace("\"system\"", "\"invalid\""),
             valid.replace("\"contrast\":false", "\"contrast\":0"),

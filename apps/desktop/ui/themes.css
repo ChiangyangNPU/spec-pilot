@@ -1,0 +1,136 @@
+/* 内置主题适配自 TMD 的色板、彩光壁纸和玻璃表面，许可见同目录 TMD-LICENSE.txt。
+   颜色统一由根元素提供。卡片的缩略图局部声明颜色，避免跟着已选主题串色。 */
+#theme-filters { position: absolute; width: 0; height: 0; pointer-events: none; }
+html[data-palette="default"] {
+  --bg: #fff; --nav: #f6f8fa; --text: #24292f; --muted: #606a75; --line: #e2e6ea;
+  --track: #eff2f5; --paint: #4a7cd4; --accent: #315fac; --soft: #e4edfc;
+}
+html[data-palette="default"][data-mode="dark"] {
+  --bg: #1e2127; --nav: #24272e; --text: #d7dae0; --muted: #a3aab5; --line: #343a42;
+  --track: #2a2e36; --paint: #4a7cd4; --accent: #90b6f7; --soft: #273953;
+}
+html[data-palette="sepia"] {
+  --bg: #f7f1e3; --nav: #f0e8d0; --text: #433422; --muted: #726145; --line: #dacaaa;
+  --track: #e8dec5; --paint: #a87223; --accent: #805311; --soft: #ede0be;
+  --plus: #e0ebce; --minus: #f6ded1;
+}
+html[data-palette="sepia"][data-mode="dark"] {
+  --bg: #2b2620; --nav: #302a22; --text: #d8cfc0; --muted: #b5aa95; --line: #554a3a;
+  --track: #41392e; --paint: #a87223; --accent: #e3b86c; --soft: #493920;
+  --plus: #243b2a; --minus: #432927;
+}
+html[data-palette="green"] {
+  --bg: #cce8cf; --nav: #bde0c4; --text: #1f3323; --muted: #415f48; --line: #9ac1a5;
+  --track: #aed3b6; --paint: #2e7d32; --accent: #195c2b; --soft: #a6d5b1;
+  --plus: #abdab6; --minus: #f4e4dd;
+}
+html[data-palette="green"][data-mode="dark"] {
+  --bg: #1d2a20; --nav: #203024; --text: #cfe3d2; --muted: #9ab69e; --line: #3f5845;
+  --track: #314737; --paint: #39854b; --accent: #8bd396; --soft: #2b4933;
+  --plus: #254739; --minus: #43272a;
+}
+
+/* 壁纸与正文分层。输入、表格和日志保留实色，避免背景干扰文字或选区。 */
+html:is([data-palette="glass"], [data-palette="liquid"]) {
+  --bg: #fcfdff; --nav: #f0f4fb; --text: #1d2433; --muted: #495469; --line: #253e682b;
+  --track: #e5ecf9; --paint: #3f72d7; --accent: #2654a7; --soft: #dce8fd;
+  --wallpaper:
+    radial-gradient(42rem 34rem at 8% -10%, #609bff80, transparent 62%),
+    radial-gradient(40rem 32rem at 96% 2%, #b482ff6b, transparent 60%),
+    radial-gradient(46rem 38rem at 84% 102%, #ff96c461, transparent 60%),
+    radial-gradient(44rem 36rem at -4% 100%, #60ced666, transparent 62%),
+    linear-gradient(#f5f7fc, #edeff7);
+  --rail: #ffffff80; --surface: #ffffffb8; --paper: #fcfdff90; --edge: #ffffffbf;
+  --shine: inset 0 1px 1px #ffffffcc; --shadow: 0 18px 48px #21304d24, 0 2px 12px #21304d12;
+  --frost: blur(28px) saturate(180%); --lens: var(--frost);
+}
+html:is([data-palette="glass"], [data-palette="liquid"])[data-mode="dark"] {
+  --bg: #1f2229; --nav: #262931; --text: #e6ebf4; --muted: #b8c3d6; --line: #ffffff29;
+  --track: #353c4d; --accent: #adccff; --soft: #314263;
+  --wallpaper:
+    radial-gradient(42rem 34rem at 6% -10%, #3a68dc75, transparent 62%),
+    radial-gradient(40rem 32rem at 98% 0%, #8048d670, transparent 60%),
+    radial-gradient(46rem 38rem at 86% 104%, #ba3e804d, transparent 60%),
+    radial-gradient(44rem 36rem at -6% 102%, #1e96a257, transparent 62%),
+    linear-gradient(#22252d, #1b1e25);
+  --rail: #1c1e2585; --surface: #262931d1; --paper: #1f22299e; --edge: #ffffff28;
+  --shine: inset 0 1px 1px #ffffff33; --shadow: 0 18px 48px #0005, 0 2px 10px #0003;
+  --frost: blur(28px) saturate(160%);
+}
+
+/* Pro 用多向亮边模拟曲面。只有支持 SVG 背景滤镜时才加位移，正文一律不变形。 */
+html[data-palette="liquid"] {
+  --rail: #ffffff66; --surface: #ffffffc4; --paper: #ffffff73; --edge: #fffd;
+  --shine: inset 0 1.5px 1px -.5px #fffffff0, inset 0 -1px 1px #fff7, inset 1px 0 1px #fff7, inset -1px 0 1px #fff7;
+  --shadow: 0 10px 34px #21304d26, 0 2px 10px #21304d12;
+  --frost: blur(20px) saturate(175%) brightness(1.04);
+}
+html[data-palette="liquid"][data-mode="dark"] {
+  --rail: #26293170; --surface: #222733d6; --paper: #1f222988; --edge: #ffffff30;
+  --shine: inset 0 1.5px 1px -.5px #ffffff55, inset 0 -1px 1px #fff2, inset 1px 0 1px #fff2, inset -1px 0 1px #fff2;
+  --shadow: 0 12px 36px #0006, 0 2px 10px #0004;
+  --frost: blur(20px) saturate(160%) brightness(1.08);
+}
+@supports (backdrop-filter: url("#specpilot-lens") blur(12px)) {
+  html[data-palette="liquid"] { --lens: url("#specpilot-lens") blur(12px) saturate(175%) brightness(1.05); }
+}
+html:is([data-palette="glass"], [data-palette="liquid"]) body {
+  /* 短页面也要铺满整个窗口，避免壁纸在最后一张卡片下面截断。 */
+  min-height: 100vh;
+  background-image: var(--wallpaper); background-attachment: fixed; background-size: cover;
+}
+html:is([data-palette="glass"], [data-palette="liquid"]) :is(aside, dialog) {
+  background-color: var(--rail); border-color: var(--edge); box-shadow: var(--shine);
+  -webkit-backdrop-filter: var(--lens); backdrop-filter: var(--lens);
+}
+html:is([data-palette="glass"], [data-palette="liquid"]) dialog:is(#settings-dialog, #quick-dialog, #decision, #update-confirm) {
+  background-color: var(--surface); box-shadow: var(--shadow), var(--shine);
+}
+html:is([data-palette="glass"], [data-palette="liquid"]) #settings-nav { background: var(--rail); }
+html:is([data-palette="glass"], [data-palette="liquid"]) :is(.hero, .workspace > .panel, :where(#home) .columns .panel, .has-project .home-run, .launchers button) {
+  background: var(--paper); border-color: var(--edge); box-shadow: var(--shadow), var(--shine);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+}
+html:is([data-palette="glass"], [data-palette="liquid"]) .launchers button:hover { background: var(--surface); }
+
+/* 实色降级也停用遮罩模糊。高对比度在任意色板下优先于主题默认值。 */
+html:is([data-palette="glass"], [data-palette="liquid"]).contrast {
+  --wallpaper: none; --rail: var(--nav); --surface: var(--bg); --paper: var(--bg);
+  --edge: var(--line); --lens: none; --frost: none; --shine: 0 0 transparent; --shadow: 0 0 transparent;
+}
+html.contrast[data-mode="light"][data-palette] { --text: #000; --muted: #182637; --line: #647486; }
+html.contrast[data-mode="dark"][data-palette] { --text: #fff; --muted: #fafafa; --line: #a1aec0; }
+html.contrast #settings-dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce), print {
+  html[data-palette][data-mode] {
+    --wallpaper: none; --rail: var(--nav); --surface: var(--bg); --paper: var(--bg);
+    --edge: var(--line); --lens: none; --frost: none; --shine: 0 0 transparent; --shadow: 0 0 transparent;
+  }
+  #settings-dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* 色卡里的小窗口只用于预览，深色和简约白保持固定；其余色卡跟随所选模式。 */
+.cards { --card-border: var(--line); }
+.cards label { isolation: isolate; border-color: var(--card-border); }
+.cards label::after { pointer-events: none; }
+.cards [data-palette] .sample { --bg:#fff; --track:#edf1f4; --line:#dde4e8; }
+[data-mode="dark"] .cards [data-palette] .sample { --bg:#191e26; --track:#29313e; --line:#364150; }
+[data-theme-choice="default"] { --bg:#fff; --track:#eef2f6; --line:#dbe1ea; --paint:#4a7cd4; --soft:#e2e9f5; }
+[data-theme-choice="dark"] { --bg:#1e2127; --track:#292e35; --line:#465063; --paint:#7096da; --soft:#363e50; }
+[data-theme-choice="sepia"] { --bg:#f7f1e3; --track:#efe6cf; --line:#dfcdac; --paint:#a87223; --soft:#ecdbb9; }
+[data-theme-choice="green"] { --bg:#cce8cf; --track:#bde0c4; --line:#9ac1a5; --paint:#2e7d32; --soft:#a7d4af; }
+[data-mode="dark"] [data-theme-choice="sepia"] { --bg:#2b2620; --track:#353026; --line:#594831; --soft:#56452b; }
+[data-mode="dark"] [data-theme-choice="green"] { --bg:#1d2a20; --track:#243328; --line:#3f5845; --soft:#325839; }
+[data-theme-choice="glass"], [data-theme-choice="liquid"] {
+  --bg:#fffc; --track:#ffffff75; --line:#a8bad6; --paint:#416cce;
+  --soft:linear-gradient(115deg,#99d5f5 0%, #bad1fc 40%, #d6bbff 72%, #f8c3e0);
+}
+[data-mode="dark"] :is([data-theme-choice="glass"], [data-theme-choice="liquid"]) {
+  --bg:#222c44cc; --track:#19233877; --line:#525979;
+  --soft:linear-gradient(115deg,#175d7d,#35487e 40%,#6548a0 72%,#793468);
+}
+[data-theme-choice="liquid"] .sample {
+  background: radial-gradient(ellipse at 26% 110%, #4ae8fbab, transparent 55%),
+              radial-gradient(ellipse at 75% 0%, #ad5afb94, transparent 62%), var(--soft);
+}
+[data-theme-choice="liquid"] .sample::before { box-shadow: inset 0 0 0 1.5px #fffb, inset 0 3px 6px #fff6, 0 2px 10px #34578d33; }
