@@ -63,25 +63,48 @@ function latest(t) {
   assert.deepEqual(readdirSync(verified), [app])
 }
 
-/** 相同版本的 Windows 安装包和更新包分开保存，拒绝伪造包头和错版文件。 */
+/** 相同版本重复打包只保留一份固定安装包，并清理历史随机目录；更新包继续独立留存。 */
 function installers(t) {
   const root = fixture(t)
+  const installers = join(root, 'artifacts', 'installers')
+  const fixed = join(installers, 'SpecPilot_0.0.1_x64-setup.exe')
   const file = join(root, 'SpecPilot_0.0.1_x64-setup.exe')
   writeFileSync(file, 'invalid')
   assert.throws(() => archiveInstaller(root, version, file), /格式/)
   assert.throws(() => archiveInstaller(root, '0.0.2', file), /名称/)
   writeFileSync(file, 'MZ1')
   const first = archiveInstaller(root, version, file)
+  assert.equal(first, fixed)
+  assert.equal(readFileSync(first, 'utf8'), 'MZ1')
+
+  // 构造旧版随机归档目录、旧版本固定安装包和维护者手动放入的说明文件。
+  const legacy = join(installers, 'v0.0.1-aB3xK9')
+  mkdirSync(legacy, {recursive: true})
+  writeFileSync(join(legacy, 'SpecPilot_0.0.1_x64-setup.exe'), 'MZ-old')
+  const oldVersion = join(installers, 'SpecPilot_0.0.0_x64-setup.exe')
+  writeFileSync(oldVersion, 'MZ0')
+  const notes = join(installers, 'notes.txt')
+  writeFileSync(notes, 'keep')
+
   writeFileSync(file, 'MZ2')
   const second = archiveInstaller(root, version, file)
-  assert.notEqual(first, second)
-  assert.equal(readFileSync(first, 'utf8'), 'MZ1')
+  assert.equal(second, first)
   assert.equal(readFileSync(second, 'utf8'), 'MZ2')
+  // 固定目录内只剩本次安装包和无法识别而被保护的手动文件。
+  assert.deepEqual(readdirSync(installers).sort(), ['SpecPilot_0.0.1_x64-setup.exe', 'notes.txt'])
+  assert.ok(!existsSync(legacy) && !existsSync(oldVersion))
+  assert.equal(readFileSync(notes, 'utf8'), 'keep')
+
+  // 新包包头校验失败时不得触碰已发布的固定归档。
+  writeFileSync(file, 'bad')
+  assert.throws(() => archiveInstaller(root, version, file), /格式/)
+  assert.equal(readFileSync(first, 'utf8'), 'MZ2')
+
   const update = publishArchive(root, 'updates', version, dir => writeFileSync(join(dir, 'latest.json'), '{}'))
   assert.throws(() => publishArchive(root, 'updates', version, () => assert.fail('签名失败')), /签名失败/)
   assert.equal(readdirSync(join(root, 'artifacts', 'updates')).length, 1)
   cleanCache(root, {all: true})
-  assert.ok(existsSync(first) && existsSync(second) && existsSync(join(update, 'latest.json')))
+  assert.ok(existsSync(first) && existsSync(notes) && existsSync(join(update, 'latest.json')))
 }
 
 /** 失败后释放独占锁，重入失败不能解开外层锁。 */
@@ -156,6 +179,11 @@ function links(t) {
   assert.ok(existsSync(saved) && existsSync(inc))
   symlinkSync(outside, join(root, 'artifacts', 'verified'), type)
   assert.throws(() => publishArchive(root, 'verified', version, () => assert.fail()), /链接/)
+  // 安装包目录被替换为链接时，替换和历史清理都不得穿过链接删除目标内容。
+  symlinkSync(outside, join(root, 'artifacts', 'installers'), type)
+  const installerSource = join(root, 'SpecPilot_0.0.1_x64-setup.exe')
+  writeFileSync(installerSource, 'MZ')
+  assert.throws(() => archiveInstaller(root, version, installerSource), /链接/)
   assert.throws(() => publishArchive(root, '../outside', version, () => assert.fail()), /类别/)
 }
 
@@ -169,7 +197,7 @@ function unmarked(t) {
 }
 
 test('最新验证包原子替换与失败保留', latest)
-test('安装包和更新包独立归档并校验输入', installers)
+test('安装包固定替换与历史清理，更新包独立归档', installers)
 test('独占执行与异常释放锁', locking)
 test('定期清理与历史验证目录退役互相独立', schedule)
 test('预览、手动清理和深度清理', preview)

@@ -1,6 +1,7 @@
 /**
  * 管理本仓库的构建产物。所有入口同步持锁，不传入任意清理路径。
- * 归档先写同卷临时目录，生成器完成校验后才能替换上次验证包。
+ * 归档先写同卷临时目录，生成器完成校验后才替换固定文件；安装包只保留最近一次成功构建，
+ * 更新包仍按版本独立留存。
  */
 import {
   copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
@@ -59,12 +60,61 @@ export function withArtifactLock(root, action) {
 }
 
 /**
- * 隔离未完成的文件，验证包原子替换固定文件，其余按版本独立保留。
+ * 安装包历史随机目录：名称形如 v0.0.1-aB3xK9，后缀字符集与 mkdtemp 对齐。
+ * 仅识别脚本自身产生的归档，手动放入的同名前缀目录若不合规也不会被删除。
+ */
+const legacyInstallerDirectory = /^v\d+\.\d+\.\d+-[A-Za-z0-9_]{6}$/
+/** 固定文件名的历史安装包，覆盖旧版本号和另一架构的残留。 */
+const archivedInstallerFile = /^SpecPilot_\d+\.\d+\.\d+_(?:x64-setup\.exe|aarch64\.dmg|x64\.dmg)$/
+
+/**
+ * 用已校验的新安装包原地替换固定归档文件。
+ * Windows 上旧包可能被安装程序、资源管理器预览或杀软扫描占用，删除时按重试策略等待。
+ * @param {string} source 同卷临时目录中的新安装包。
+ * @param {string} destination 固定归档路径。
+ * @throws {Error} 旧文件被占用或无权限时给出可操作的中文提示。
+ */
+function replaceInstallerFile(source, destination) {
+  try {
+    // 先删除原有文件再重命名，落实“删掉旧包后重新生成”的单一最新归档语义。
+    rmSync(destination, {force: true, maxRetries: 10, retryDelay: 200})
+    renameSync(source, destination)
+  } catch (error) {
+    throw new Error('替换旧安装包失败，请关闭正在运行或占用该文件的程序后重试：' + destination + '（' + error.code + '）')
+  }
+}
+
+/**
+ * 安装包只保留最近一次成功构建。新包就位后清理旧的随机版本目录和其他固定安装包；
+ * 不识别的文件、目录和符号链接一律保留，避免误删维护者手动放入的内容。
+ * @param {string} parent artifacts/installers 已核对的真实目录。
+ * @param {string} current 本次刚发布成功的安装包文件名。
+ */
+function pruneInstallerHistory(parent, current) {
+  for (const name of readdirSync(parent)) {
+    if (name === current) continue
+    const path = join(parent, name)
+    const entry = inspect(path)
+    try {
+      if (entry?.isDirectory() && legacyInstallerDirectory.test(name)) {
+        rmSync(path, {recursive: true, force: true, maxRetries: 10, retryDelay: 200})
+      } else if (entry?.isFile() && archivedInstallerFile.test(name)) {
+        rmSync(path, {force: true, maxRetries: 10, retryDelay: 200})
+      }
+    } catch (error) {
+      throw new Error('清理旧安装包失败，请关闭正在运行的安装程序后重试：' + path + '（' + error.code + '）')
+    }
+  }
+}
+
+/**
+ * 隔离未完成的文件。验证包与安装包通过校验后按固定文件名原地替换；
+ * 更新包仍按版本建立不可覆盖的独立目录，避免已签名候选互相污染。
  * @param {string} root 已持锁的仓库根目录。
  * @param {'verified'|'installers'|'updates'} kind 归档类别。
  * @param {string} version 工作区三段式版本。
  * @param {(dir: string) => void} generate 同步生成并验证产物，失败必须抛错。
- * @returns {string} 成功发布的本机路径，绝不包含临时目录名。
+ * @returns {string} 成功发布的本机文件或更新目录路径，绝不包含临时目录名。
  */
 export function publishArchive(root, kind, version, generate) {
   if (!['verified', 'installers', 'updates'].includes(kind) || !/^\d+\.\d+\.\d+$/.test(version)) {
@@ -83,6 +133,20 @@ export function publishArchive(root, kind, version, generate) {
       renameSync(source, join(parent, file))
       return join(parent, file)
     }
+    if (kind === 'installers') {
+      // 每次完整打包只产出一个平台安装包，归档名直接使用 Tauri 原始固定文件名。
+      const names = readdirSync(temp)
+      if (names.length !== 1) throw new Error('安装包暂存目录必须只包含一个安装包。')
+      const name = names[0]
+      const source = join(temp, name)
+      const info = inspect(source)
+      if (!info?.isFile() || !info.size) throw new Error('安装包缺失或为空。')
+      const destination = join(parent, name)
+      // 新包校验通过后才替换旧文件；替换成功再清理历史随机目录与跨版本残留。
+      replaceInstallerFile(source, destination)
+      pruneInstallerHistory(parent, name)
+      return destination
+    }
     const destination = join(parent, 'v' + version + '-' + basename(temp).slice('.partial-'.length))
     if (inspect(destination)) throw new Error('拒绝覆盖已有归档。')
     renameSync(temp, destination)
@@ -94,11 +158,12 @@ export function publishArchive(root, kind, version, generate) {
 }
 
 /**
- * 将验过镜像的 DMG 或带 MZ 文件头的 x64 NSIS 复制到独立版本目录。
+ * 将验过镜像的 DMG 或带 MZ 文件头的 x64 NSIS 复制到固定归档位置。
+ * 同版本重复构建原地替换，成功发布后归档目录只保留最近一次安装包。
  * @param {string} root 持锁仓库。
  * @param {string} version Cargo 应用版本。
  * @param {string} file 本次构建指定的安装包，拒绝按通配符挑选旧文件。
- * @returns {string} 保持原文件名的归档路径。
+ * @returns {string} 保持原始文件名的固定归档路径。
  */
 export function archiveInstaller(root, version, file) {
   const name = basename(file)
@@ -114,7 +179,7 @@ export function archiveInstaller(root, version, file) {
   function copyInstaller(dir) {
     copyFileSync(file, join(dir, name))
   }
-  return join(publishArchive(root, 'installers', version, copyInstaller), name)
+  return publishArchive(root, 'installers', version, copyInstaller)
 }
 
 /**
