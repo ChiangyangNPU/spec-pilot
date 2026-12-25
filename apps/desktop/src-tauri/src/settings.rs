@@ -162,8 +162,10 @@ impl SettingsFile {
             }
         }
         let file: Self = serde_json::from_value(doc).map_err(|_| INVALID)?;
-        // 扩展枚举不能让原本损坏的旧配置突然变为有效配置。
-        if file.version < VERSION
+        // 旧版本色板必须是该版本已存在的枚举，避免“新版扩展枚举让原本损坏的旧档突然有效”。
+        // v1/v2 只有松石/靛蓝/暖砂三色；v3 起加入简约白基础板（default）与 TMD 扩展色卡，
+        // 因此 v3 文件中的 default 必须正常迁移（例如旧版手动选过简约白的用户）。
+        if file.version < 3
             && !matches!(
                 file.settings.palette,
                 Palette::Pine | Palette::Indigo | Palette::Sand
@@ -272,10 +274,12 @@ mod tests {
     use super::*;
 
     /// 构造与前端默认值相同的合法输入，供各异常场景局部修改。
+    ///
+    /// 前端出厂默认为跟随系统 + 简约白基础色板（`System` + `Default`）。
     fn sample() -> Preferences {
         Preferences {
             mode: Mode::System,
-            palette: Palette::Pine,
+            palette: Palette::Default,
             contrast: false,
             size: TextSize::Normal,
             compact: false,
@@ -325,8 +329,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(root.path().into());
         let path = root.path().join("settings.json");
+        // 真实 v1 文件只可能使用 v1 时代的松石色板；sample 默认已是 v3 引入的 default，
+        // 这里显式钉回 Pine，保证迁移快照是合法 v1 形状。
         let old = Preferences {
             mode: Mode::Dark,
+            palette: Palette::Pine,
             ..sample()
         };
         let mut doc = serde_json::json!({"version":1, "settings":old});
@@ -391,6 +398,7 @@ mod tests {
         let path = root.path().join("settings.json");
 
         // 构造真实 v3 形状：从当前 sample 序列化后移除 logging，再把版本钉为 3。
+        // sample 使用 default 简约白基础板，因此本用例同时锁定“v3 + default 不得被旧档色板守卫误拒”。
         let mut doc = serde_json::json!({"version": 3, "settings": sample()});
         doc["settings"].as_object_mut().unwrap().remove("logging");
         let raw = doc.to_string();
@@ -415,7 +423,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(root.path().into());
         let path = root.path().join("settings.json");
-        let valid = serde_json::json!({"version":2, "settings":sample()}).to_string();
+        // 合法 v2 基底：v2 只接受松石/靛蓝/暖砂，故显式使用 Pine，与出厂默认无关。
+        let valid = serde_json::json!({
+            "version":2,
+            "settings": Preferences { palette: Palette::Pine, ..sample() }
+        })
+        .to_string();
         // 当前版本的完整合法快照，用于构造“当前版本缺新字段”等变异。
         let current = serde_json::json!({"version":VERSION, "settings":sample()}).to_string();
         for raw in [
@@ -423,6 +436,8 @@ mod tests {
             "{}".to_string(),
             " ".repeat(MAX_BYTES as usize + 1),
             valid.replace("\"version\":2", "\"version\":99"),
+            // v2 旧档出现 v3 才引入的简约白基础板或玻璃扩展色板，均按损坏拒绝。
+            valid.replace("\"pine\"", "\"default\""),
             valid.replace("\"pine\"", "\"liquid\""),
             valid
                 .replace("\"version\":2", "\"version\":3")

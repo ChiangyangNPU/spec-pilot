@@ -492,12 +492,16 @@ test('TMD choices persist one snapshot per action and preserve independent setti
   }
   assert.deepEqual(await page.evaluate(() => window.calls), ['system', 'light', 'dark'])
   await page.click('#reset')
-  assert.deepEqual(await page.evaluate(() => window.disk), {...disk, palette:'pine'})
+  // 外观页恢复出厂默认：跟随系统 + 简约白基础色板；阅读与策略分类的字段保留 disk 值。
+  assert.deepEqual(await page.evaluate(() => window.disk), {...disk, mode:'system', palette:'default'})
 })
 
 /** 跟随系统的基础色卡要响应媒体变化，也要允许点击已选卡固定明暗，重复点击不再保存。 */
 test('system base palette tracks effective color and can be pinned in place', async function pinPreset(t) {
   const page = await open(t, installDesktop)
+  // 出厂默认已是 system + default（简约白），先显式切到松石制造非默认起点，
+  // 再走“选简约白 → 快捷菜单恢复跟随系统”的原有路径，保证每次点击都是真实变更。
+  await page.check('[name=palette][value=pine]')
   await page.check('[name=palette][value=default]')
   await page.click('#settings-close')
   await page.selectOption('#quick-mode', 'system')
@@ -506,15 +510,15 @@ test('system base palette tracks effective color and can be pinned in place', as
   await page.click('#settings-open')
   assert.equal(await page.isChecked('[name=palette][value=dark]'), true)
   assert.equal(await page.isChecked('[name=mode][value=system]'), true)
-  assert.equal(await page.evaluate(() => window.writes.length), 2)
+  assert.equal(await page.evaluate(() => window.writes.length), 3)
   await page.click('[name=palette][value=dark]', {clickCount:2})
   assert.equal(await page.inputValue('#quick-mode'), 'dark')
-  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode, window.disk.palette]), [3,'dark','default'])
+  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode, window.disk.palette]), [4,'dark','default'])
   await page.check('[name=mode][value=system]')
   await page.emulateMedia({colorScheme:'light'})
   await page.waitForSelector('html[data-mode=light]')
   await page.click('[name=palette][value=default]')
-  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode]), [5,'light'])
+  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode]), [6,'light'])
 })
 
 /** 过期的深色响应不可造成短暂换色。关闭设置仍应保留最后一次色卡选择和编辑中的正文。 */
@@ -528,7 +532,8 @@ test('queued appearance changes never paint a stale preset over the editor', asy
   await page.waitForFunction(() => typeof window.finishDark === 'function')
   await page.check('[name=palette][value=default]')
   await page.check('[name=palette][value=green]')
-  assert.equal(await page.locator('html[data-mode=light][data-palette=pine]').count(), 1)
+  // 原生外观请求排队期间界面保留出厂默认（简约白基础板），过期深色响应落地前不得提前换色。
+  assert.equal(await page.locator('html[data-mode=light][data-palette=default]').count(), 1)
   await page.keyboard.press('Escape')
   await page.evaluate(() => window.finishDark())
   await page.waitForSelector('html[data-mode=light][data-palette=green]')
@@ -646,7 +651,7 @@ test('reset is scoped to the open section and previews fit the minimum window', 
 /** 浏览器的损坏 JSON 应触发可见提示，并保留默认显示。 */
 test('invalid local preferences fall back to a usable window', async t => {
   const page = await open(t, () => localStorage.setItem('specpilot.settings.v1', '{'))
-  assert.equal(await page.locator('html[data-mode=light][data-palette=pine]').count(), 1)
+  assert.equal(await page.locator('html[data-mode=light][data-palette=default]').count(), 1)
   assert.match(await page.locator('#notice').textContent(), /默认/)
 })
 
@@ -688,7 +693,8 @@ test('a storage write failure still applies preferences and shows a warning', as
 test('desktop migrates valid legacy fields only when the file is absent', async t => {
   const legacy = {mode: 'dark', palette: 'fake', compact: true, contrast: 'yes', unused: 1, autoCheck: true}
   const page = await open(t, installDesktop, {legacy})
-  const snapshot = {mode: 'dark', palette: 'pine', size: 'normal', contrast: false, compact: true, strategy: 'auto', autoCheck: false, logging: true}
+  // 非法 palette 回退出厂默认 default，合法的 dark 模式与 compact 保留，联网授权不从旧键迁移。
+  const snapshot = {mode: 'dark', palette: 'default', size: 'normal', contrast: false, compact: true, strategy: 'auto', autoCheck: false, logging: true}
   assert.deepEqual(await page.evaluate(() => window.writes), [{expected: null, settings: snapshot}])
   assert.equal(await page.evaluate(() => localStorage.getItem('specpilot.settings.v1')), null)
   assert.deepEqual(await page.evaluate(() => window.calls), ['dark'])

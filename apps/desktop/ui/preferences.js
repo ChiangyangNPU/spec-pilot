@@ -21,7 +21,9 @@ function createPreferences() {
   const rawInvoke = window.__TAURI__?.core.invoke
   const key = 'specpilot.settings.v1'
   const defaults = Object.freeze({
-    mode: 'system', palette: 'pine', contrast: false,
+    // 出厂默认跟随系统明暗，色板使用简约白/深色共用的基础板 default：
+    // 浅色系统呈现简约白，深色系统自动呈现深色；用户仍可在外观页固定为简约白。
+    mode: 'system', palette: 'default', contrast: false,
     size: 'normal', compact: false, strategy: 'auto', autoCheck: false, logging: true
   })
   const options = {
