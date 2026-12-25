@@ -21,17 +21,22 @@ async function confirmAction(message) {
 }
 
 const {state, defaults, save, invoke} = preferences
-const form = document.querySelector('form')
+const settingsDialog = document.querySelector('#settings-dialog')
+const form = document.querySelector('#settings-form')
 const notice = document.querySelector('#notice')
 const saving = document.querySelector('#saving')
 const reset = document.querySelector('#reset')
 const policy = document.querySelector('#policy')
 const quickMode = document.querySelector('#quick-mode')
-const navigation = document.querySelector('nav')
-const links = [...navigation.querySelectorAll('a')]
+const navigation = document.querySelector('#settings-nav')
+const categories = [...navigation.querySelectorAll('a')]
+const links = [...document.querySelectorAll('aside nav a')]
 const updateDialog = document.querySelector('#update-confirm')
 const messages = {storage: '', appearance: '', preview: ''}
 let current
+let workspaceHash = ''
+/** 面板抢占焦点之前的文本选区，仅保存位置，关闭时释放控件引用。 */
+let previousSelection
 let appearanceQueue = Promise.resolve()
 let appearanceId = 0
 let appearancePending = false
@@ -47,6 +52,7 @@ let savingTimer
 function report(source, message) {
   messages[source] = message
   notice.textContent = Object.values(messages).filter(Boolean).join(' ')
+  document.querySelector('#settings-notice').textContent = notice.textContent
 }
 
 /**
@@ -112,30 +118,97 @@ function navigationLocked() {
   return updateDialog.open || navigation.inert
 }
 
-/** 根据地址片段切换分类。未知片段回到项目首页，离开策略页时使未完成的预览失效。 */
-function showSection() {
-  // WebView 的历史前进和后退不经过导航链接。安装期间仍应保留进度和错误提示。
-  if (navigationLocked()) {
-    if (location.hash !== '#about') location.replace('#about')
-    return
-  }
-  const active = links.find(link => link.hash === location.hash) || links[0]
-  for (const link of links) {
+/**
+ * 同步单组入口的选中态与可见性。设置分类和工作台各保留一个独立的活动页。
+ * @param {HTMLAnchorElement[]} entries 已注册的页面链接。
+ * @param {HTMLAnchorElement} active 本组唯一需要展示的链接。
+ */
+function selectSection(entries, active) {
+  for (const link of entries) {
     if (link === active) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
     document.querySelector(link.hash).hidden = link !== active
   }
+}
+
+/**
+ * 只在当前窗口打开设置，使用已注册的分类名，不修改项目地址或重建编辑器。
+ * @param {string} page 目标分类，默认打开外观。
+ */
+function openSettings(page = 'appearance') {
+  if (navigationLocked() || document.querySelector('dialog[open]:not(#settings-dialog)')) return
+  const active = categories.find(link => link.hash === '#' + page)
+  if (!active) return
+  selectSection(categories, active)
   current = document.querySelector(active.hash)
-  document.querySelector('#heading').textContent = active.textContent
+  const heading = document.querySelector('#settings-heading')
+  heading.textContent = active.textContent
   document.querySelector('.preview').hidden = !['appearance', 'reading'].includes(current.id)
-  quickMode.hidden = !current.classList.contains('workspace')
   reset.hidden = !['appearance', 'reading', 'strategy'].includes(current.id)
   if (current.id === 'strategy') preview()
   else {
     ++previewId
     report('preview', '')
   }
+  if (!settingsDialog.open) {
+    // 部分 WebView 归还焦点时会把选区折叠到开头。切换分类不能覆盖原编辑器的位置。
+    const field = document.activeElement
+    if (typeof field?.selectionStart === 'number') {
+      previousSelection = {
+        field, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection,
+        top: field.scrollTop, left: field.scrollLeft
+      }
+    }
+    settingsDialog.showModal()
+  }
+  document.querySelector('#settings-content').scrollTop = 0
+  heading.focus({preventScroll:true})
+}
+
+/** 停止接受已关闭面板的策略预览，保留用户已排队的保存和环境检查。 */
+function closeSettings() {
+  if (navigationLocked() || !settingsDialog.open) return
+  ++previewId
+  report('preview', '')
+  settingsDialog.close()
+  if (previousSelection) {
+    const {field, start, end, direction, top, left} = previousSelection
+    previousSelection = null
+    if (field.isConnected && field === document.activeElement) {
+      field.setSelectionRange(start, end, direction)
+      field.scrollTo(left, top)
+    }
+  }
+}
+
+/** 兼容旧设置地址。外部切换工作台页面时退出面板，安装期间则还原原地址。 */
+function showSection() {
+  const category = categories.find(link => link.hash === location.hash)
+  if (navigationLocked() || category) {
+    history.replaceState(history.state, '', location.pathname + location.search + workspaceHash)
+    if (!navigationLocked()) openSettings(category.hash.slice(1))
+    if (links.some(link => link.hasAttribute('aria-current'))) return
+  } else closeSettings()
+  workspaceHash = location.hash
+  const active = links.find(link => link.hash === workspaceHash) || links[0]
+  selectSection(links, active)
+  document.querySelector('#heading').textContent = active.textContent
+  quickMode.hidden = !document.querySelector(active.hash).classList.contains('workspace')
   window.scrollTo(0, 0)
+}
+
+/** 让键盘和鼠标使用相同的分类切换路径，阻止浏览器滚动到同名锚点。 */
+function selectCategory(event) {
+  const link = event.target.closest('a')
+  if (!categories.includes(link)) return
+  event.preventDefault()
+  openSettings(link.hash.slice(1))
+}
+
+/** 拦截原生取消事件，避免 Esc 在下载、验签或等待保存期间关闭进度面板。 */
+function cancelSettings(event) {
+  event.preventDefault()
+  closeSettings()
 }
 
 /** 从偏好状态回填开关和单选组。直接设置属性以避免触发表单 change 事件和重复保存。 */
@@ -198,15 +271,13 @@ function resetSection() {
 }
 
 /**
- * 响应 macOS 和 Windows 的设置快捷键，并将键盘焦点交给外观导航。
+ * 响应 macOS 和 Windows 的设置快捷键，其他模态框与输入法优先。
  * @param {KeyboardEvent} event 当前窗口的按键事件。
  */
 function handleShortcut(event) {
   if ((event.metaKey || event.ctrlKey) && event.key === ',') {
     event.preventDefault()
-    if (navigationLocked() || document.querySelector('dialog[open]') || event.isComposing) return
-    location.hash = 'appearance'
-    navigation.querySelector('[href="#appearance"]').focus()
+    if (!event.isComposing && !event.repeat) openSettings()
   }
 }
 
@@ -218,7 +289,11 @@ async function initialize() {
   report('storage', await preferences.ready)
   document.querySelector('#host').textContent = invoke ? '桌面模式 · Tauri 与 Rust' : '浏览器预览 · 未连接 Rust 内核'
   reflect()
-  showSection()
+  if (/Mac/.test(navigator.platform)) document.querySelector('#settings-key').textContent = '⌘ ,'
+  document.querySelector('#settings-open').addEventListener('click', openSettings.bind(null, 'appearance'))
+  document.querySelector('#settings-close').addEventListener('click', closeSettings)
+  settingsDialog.addEventListener('cancel', cancelSettings)
+  navigation.addEventListener('click', selectCategory)
   /** 使用同一组外观输入和保存队列，避免同时写入两份偏好。 */
   function switchMode() {
     form.elements.mode.value = quickMode.value
@@ -229,9 +304,10 @@ async function initialize() {
   reset.addEventListener('click', resetSection)
   window.addEventListener('hashchange', showSection)
   window.addEventListener('keydown', handleShortcut)
-  initializeNavigator(links, navigationLocked)
   await loadRegistry(invoke)
   document.body.inert = false
+  showSection()
+  initializeNavigator(links, navigationLocked, {categories, openSettings, closeSettings})
   preferences.dark.addEventListener('change', systemAppearanceChanged)
   syncWindow(true)
   initializeEnvironment(invoke)

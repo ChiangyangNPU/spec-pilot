@@ -45,8 +45,9 @@ async function open(t, setup, options) {
   t.after(cleanup)
   page.setDefaultTimeout(5000)
   if (setup) await page.addInitScript(setup,setup === installDesktop ? {...options,registry} : options)
-  await page.goto(url + (options?.home ? '' : '#appearance'))
+  await page.goto(url)
   await page.waitForSelector('body:not([inert])')
+  if (!options?.home) await page.click('#settings-open')
   return page
 }
 
@@ -394,6 +395,50 @@ function installDesktop(config = {}) {
   window.__TAURI__ = {core: {invoke, Channel: class {}}}
 }
 
+/** 从编辑器打开设置不触发导航。关闭时应恢复光标、选区和未发布的正文。 */
+test('settings preserve editor state and return focus without changing routes', async function panel(t) {
+  const page = await open(t, installDesktop, {home: true, project: sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#editor"]')
+  await page.fill('#srs', '尚未发布的草稿')
+  await page.locator('#srs').evaluate(input => input.setSelectionRange(1, 4))
+  const route = page.url()
+  await page.keyboard.press('Control+,')
+  await page.waitForSelector('#settings-heading:focus')
+  await page.click('a[href="#reading"]')
+  await page.waitForSelector('#reading')
+  assert.equal(page.url(), route)
+  assert.equal(await page.isVisible('#editor'), true)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#srs:focus')
+  assert.equal(await page.inputValue('#srs'), '尚未发布的草稿')
+  assert.deepEqual(await page.locator('#srs').evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 4])
+  await page.click('#settings-open')
+  await page.waitForSelector('#appearance')
+  await page.click('#settings-close')
+  assert.equal(await page.isVisible('#settings-dialog'), false)
+  assert.deepEqual(await page.evaluate(() => window.writes), [])
+})
+
+/** 旧地址仍可打开面板。隐藏后出现的写入错误与可用更新在工作台上仍有入口。 */
+test('settings retain legacy links, update badges and late save errors', async function settingsFeedback(t) {
+  const page = await open(t, installDesktop, {
+    home: true, pauseWrite: true, failFirst: true, candidate: {version:'0.0.2'}
+  })
+  await page.evaluate(() => { location.hash = 'about' })
+  await page.click('#check-update')
+  await page.waitForSelector('#release')
+  await page.check('[name=autoCheck]')
+  await page.waitForFunction(() => typeof window.finishWrite === 'function')
+  await page.click('#settings-close')
+  await page.evaluate(() => window.finishWrite())
+  await page.locator('#notice').filter({hasText:'仅在当前窗口'}).waitFor()
+  assert.equal(await page.isVisible('#settings-open.has-update'), true)
+  await page.click('#settings-open')
+  assert.match(await page.textContent('#settings-notice'), /仅在当前窗口/)
+  assert.equal(await page.evaluate(() => window.checks), 1)
+})
+
 /** 系统变化应实时生效，手动选择、配色和对比度应跨刷新保留。 */
 test('system changes are live while manual mode and palette survive reload', async t => {
   const page = await open(t)
@@ -404,6 +449,7 @@ test('system changes are live while manual mode and palette survive reload', asy
   await page.locator('[name=palette][value=indigo]').check()
   await page.locator('[name=contrast]').check()
   await page.reload()
+  await page.click('#settings-open')
   assert.equal(await page.locator('html[data-mode=light][data-palette=indigo].contrast').count(), 1)
   await page.locator('[name=mode][value=system]').check()
   assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark')
@@ -427,7 +473,7 @@ test('system and matching manual mode preserve the page during slow writes', asy
     await page.locator('[name=mode][value=' + mode + ']').check()
     await page.waitForSelector('#saving:not(:empty)')
     assert.deepEqual(await section.boundingBox(), before)
-    assert.equal(await page.locator('main form').getAttribute('aria-busy'), 'true')
+    assert.equal(await page.locator('#settings-form').getAttribute('aria-busy'), 'true')
     await page.locator('[name=mode][value=system]').check()
     await page.waitForFunction(() => window.calls.length === 3)
     assert.deepEqual(await section.boundingBox(), before)
@@ -633,6 +679,7 @@ test('startup checks run once and never install without approval', async t => {
     const page = await open(t, installDesktop, {disk, candidate: {version: '0.0.2'}})
     await page.clock.install()
     await page.reload()
+    await page.click('#settings-open')
     await page.locator('a[href="#about"]').click()
     if (action === 'manual') await page.locator('#check-update').click()
     if (action === 'disable') await page.locator('[name=autoCheck]').uncheck()
@@ -692,7 +739,8 @@ test('installation waits for saved settings and locks navigation until failure',
   await page.keyboard.press('Meta+,')
   await page.keyboard.press('Control+k')
   assert.equal(await page.isVisible('#quick-dialog'),false)
-  assert.equal(new URL(page.url()).hash, '#about')
+  assert.equal(new URL(page.url()).hash, '')
+  assert.equal(await page.isVisible('#about'), true)
   await page.locator('#update-confirm button[value=install]').click()
   await page.locator('#update-status').filter({hasText: '正在确认设置已保存'}).waitFor()
   assert.deepEqual(await page.evaluate(() => window.installs), [])
@@ -700,13 +748,17 @@ test('installation waits for saved settings and locks navigation until failure',
   await page.keyboard.press('Control+,')
   await page.keyboard.press('Meta+k')
   assert.equal(await page.isVisible('#quick-dialog'),false)
-  assert.equal(new URL(page.url()).hash, '#about')
+  assert.equal(new URL(page.url()).hash, '')
+  assert.equal(await page.isVisible('#about'), true)
   await page.evaluate(() => window.finishWrite())
   await page.waitForSelector('#update-progress[value="35"]')
   assert.equal(await page.evaluate(() => window.disk.autoCheck), true)
   assert.deepEqual(await page.evaluate(() => window.installs), ['0.0.2'])
   await page.evaluate(() => { location.hash = 'strategy' })
-  await page.waitForFunction(() => location.hash === '#about')
+  await page.waitForFunction(() => !location.hash)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.isDisabled('#settings-close'), true)
+  assert.equal(await page.isVisible('#about'), true)
   assert.equal(await page.locator('#reset').isVisible(), false)
   assert.equal(await page.getByRole('progressbar').isVisible(), true)
   await page.evaluate(() => window.finishDownload())
@@ -758,7 +810,7 @@ test('environment checks are local, explicit and recoverable', async t => {
 
 /** 原生选择不接收页面路径。取消保留原结果，出错和清除移除旧路径，不能触发偏好写入。 */
 test('project preflight preserves cancellation and clears stale results', async t => {
-  const web = await open(t)
+  const web = await open(t, undefined, {home: true})
   await web.locator('a[href="#project"]').click()
   await web.waitForSelector('#project')
   assert.equal(await web.locator('#choose-project').isVisible(), false)
@@ -767,7 +819,7 @@ test('project preflight preserves cancellation and clears stale results', async 
     guidance: ['AGENTS.md'], changes: true, documents: ['02-design.md'],
     missing: ['01-srs.md', '03-tasks.md'], skipped: ['03-tasks.md']
   }
-  const page = await open(t, installDesktop, {project})
+  const page = await open(t, installDesktop, {home: true, project})
   await page.setViewportSize({width: 640, height: 540})
   await page.locator('a[href="#project"]').click()
   const button = page.locator('#choose-project')
@@ -893,7 +945,7 @@ test('Codex connection and paid probe require separate actions', async function 
 /** 预检不触发执行。只有用户查阅记录后才会携带已知版本发起重试。 */
 test('project attempts are scoped and versioned', async function projectHistory(t) {
   const project = {selection: 0, root: '/demo', git: 'absent', buildFiles: [], guidance: [], documents: [], missing: [], skipped: []}
-  const page = await open(t, installDesktop, {project})
+  const page = await open(t, installDesktop, {home: true, project})
   await page.click('a[href="#project"]')
   await page.click('#choose-project')
   assert.deepEqual(await page.evaluate(() => window.runCalls), [])
@@ -924,6 +976,7 @@ test('repair rehearsal is isolated from real guidance', async function repairGui
   await page.waitForSelector('#repair-preview li')
   assert.match(await page.locator('#repair-preview ol').textContent(), /已熔断/)
   assert.deepEqual(await page.evaluate(() => window.runCalls), [])
+  await page.click('#settings-close')
   await page.click('a[href="#project"]')
   await page.click('#choose-project')
   await page.click('#load-runs')
@@ -2111,7 +2164,7 @@ test('quick navigation respects composition, focus, keyboard and modal boundarie
   assert.equal(await page.isVisible('#quick-dialog'),true)
   await page.keyboard.press('Enter')
   await page.waitForSelector('#appearance')
-  await page.waitForSelector('#heading:focus')
+  await page.waitForSelector('#settings-heading:focus')
   await page.keyboard.press('Control+k')
   await page.fill('#quick-query','home')
   await page.keyboard.press('Enter')

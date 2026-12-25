@@ -7,6 +7,7 @@
   <script src="preferences.js"></script>
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="settings-panel.css">
   <link rel="icon" href="mark.svg">
   <script src="updates.js" defer></script>
   <script src="environment.js" defer></script>
@@ -70,21 +71,18 @@
       <a href="#designer"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/><path d="M6 9v9h8m-1-12h8m-4-4v8"/></svg>流水线编辑器</a>
       <a href="#pipeline"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3z M14 13h7v6h-7z M10 8h7v5 M6 11v5h8"/></svg>研发流水线</a>
       <a href="#trace"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/></svg>追踪矩阵</a>
-      <div class="caption">设置</div>
-      <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
-      <a href="#reading"><svg viewBox="0 0 24 24"><path d="M3 6V4h13v2M9.5 4v16m-3 0h6m2-8v-1h7v1M18 11v9m-2 0h4"/></svg>阅读与布局</a>
-      <a href="#strategy"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 10.5Q18 17 8 17"/></svg>运行策略</a>
-      <a href="#environment"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>环境检查</a>
-      <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>关于与更新</a>
     </nav>
-    <div class="local"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>本机工作区</div>
+    <div class="settings-entry">
+      <button id="settings-open" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-dialog" aria-keyshortcuts="Meta+, Control+,">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.2 2 .9 2.1-1.2 2.4 3.8-1.7 1.6v3.4l1.7 1.6-2.4 3.8-2.1-1.2-2 .9L14 21h-4l-.6-2.2-2-.9-2.1 1.2-2.4-3.8 1.7-1.6v-3.4L2.9 8.7l2.4-3.8 2.1 1.2 2-.9Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+        设置<kbd id="settings-key">Ctrl ,</kbd>
+      </button>
+    </div>
   </aside>
   <main>
     <header>
       <h1 id="heading" tabindex="-1">项目首页</h1>
-      <span id="saving" role="status"></span>
       <select id="quick-mode" aria-label="快速切换主题"><option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option></select>
-      <button hidden id="reset" type="button"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 2 8"/></svg>恢复默认</button>
     </header>
     <p id="notice" role="status"></p>
     <section id="home" class="workspace">
@@ -798,169 +796,194 @@
       <div id="pipe-nodes"></div>
       <pre id="pipe-log" role="log" aria-label="当前执行或起草输出" hidden></pre>
     </section>
-    <form>
-      <section id="appearance" hidden>
-        <fieldset class="row">
-          <div><h2>显示模式</h2><p>跟随系统或固定窗口的明暗。</p></div>
-          <div class="segment" role="group" aria-label="显示模式">
-            <label><input type="radio" name="mode" value="system"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>跟随系统</label>
-            <label><input type="radio" name="mode" value="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>浅色</label>
-            <label><input type="radio" name="mode" value="dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>深色</label>
-          </div>
-        </fieldset>
-        <fieldset class="palette">
-          <legend>配色方案</legend>
-          <div class="cards">
-            <label data-palette="pine"><input type="radio" name="palette" value="pine"><span class="sample"></span>松石</label>
-            <label data-palette="indigo"><input type="radio" name="palette" value="indigo"><span class="sample"></span>靛蓝</label>
-            <label data-palette="sand"><input type="radio" name="palette" value="sand"><span class="sample"></span>暖砂</label>
-          </div>
-        </fieldset>
-        <label class="row"><span><strong>提高对比度</strong><small>加强正文、分隔线和控件边界。</small></span><input type="checkbox" role="switch" name="contrast"></label>
-      </section>
-      <section id="reading" hidden>
-        <div class="row">
-          <div><h2>正文字号</h2><p>调整文档和代码预览的文字大小。</p></div>
-          <div class="segment" role="group" aria-label="正文字号">
-            <label><input name="size" type="radio" value="small">小</label>
-            <label><input name="size" type="radio" value="normal">标准</label>
-            <label><input name="size" type="radio" value="large">大</label>
-          </div>
+    <section id="project" hidden>
+      <div class="row">
+        <div><h2>项目根目录</h2><p>仅读取文件名、类型和大小，不执行脚本或修改项目。</p></div>
+        <button id="choose-project" type="button" hidden>选择目录</button>
+      </div>
+      <p id="project-status" role="status">请在桌面应用中选择本机目录。</p>
+      <div id="project-report" hidden>
+        <div class="project-location">
+          <strong id="project-path"></strong>
+          <button id="clear-project" type="button">清除结果</button>
         </div>
-        <label class="row"><span><strong>紧凑布局</strong><small>缩小内容行距，显示更多信息。</small></span><input type="checkbox" role="switch" name="compact"></label>
-      </section>
-      <section id="strategy" hidden>
-        <fieldset>
-          <legend>新运行的默认策略</legend>
-          <p>此处只保存偏好并预览阶段出口，不启动 Agent 或修改项目。</p>
-          <label class="choice"><input type="radio" name="strategy" value="auto"><span><strong>自动流</strong><small>门禁通过后自动继续，保留需求确认和最终验收。</small></span></label>
-          <label class="choice"><input type="radio" name="strategy" value="review"><span><strong>逐阶段审批</strong><small>设计和编码完成后分别等待人工放行。</small></span></label>
-          <label class="choice"><input type="radio" name="strategy" value="step"><span><strong>手动单步</strong><small>完成当前节点后停下，由你选择下一步。</small></span></label>
-        </fieldset>
-        <div id="policy" hidden>
-          <h2>各阶段通过门禁后</h2>
-          <dl><dt>需求</dt><dd></dd><dt>设计</dt><dd></dd><dt>编码</dt><dd></dd><dt>测试</dt><dd></dd></dl>
-        </div>
-        <div id="repair-preview" hidden>
-          <h2>修复熔断演练</h2>
-          <p>选择情景查看每轮决定。演练使用内置样例，不会消耗项目修复次数。</p>
-          <div class="row">
-            <button type="button" data-scenario="budget">连续五轮失败</button>
-            <button type="button" data-scenario="repeated">重复根因</button>
-            <button type="button" data-scenario="blocked">环境阻塞</button>
-            <button type="button" data-scenario="resolved">回归通过</button>
-          </div>
-          <ol aria-live="polite"></ol>
-        </div>
-      </section>
-      <section id="environment" hidden>
-        <div class="row">
-          <div><h2>本机开发环境</h2><p>查找工具入口并测试配置目录写入，不运行工具。</p></div>
-          <button id="inspect-environment" type="button" hidden>开始检查</button>
-        </div>
-        <p id="environment-status" role="status">请在桌面应用中检查本机环境。</p>
-        <ul id="environment-list" class="checks" hidden></ul>
-        <p class="about-foot">结果仅在当前窗口显示。工具的登录状态和沙箱隔离能力需另行验证。</p>
-        <div id="codex-check" hidden>
-          <h2>Agent CLI</h2><label for="check-provider">检查执行器</label> <select id="check-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
-          <p>检查连接只核对版本或临时会话。模型验证会向所选服务 发送固定测试消息，可能产生费用。</p>
-          <div class="row"><button data-model="no" type="button">检查连接</button>
-            <button data-model="yes" type="button">验证模型回复</button>
-            <button id="stop-codex" type="button" hidden>取消</button></div>
-          <p id="codex-state" role="status">不会传入项目文件。每次运行前需确认权限。</p>
-        </div>
-        <div id="probe" hidden>
-          <div class="row">
-            <div><h2>执行器自检</h2><p>运行内置的多行待办样例，预计约 2 秒后返回退出码 2。</p></div>
-            <button id="run-probe" type="button">运行样例</button>
-            <button id="cancel-probe" type="button" hidden>取消运行</button>
-          </div>
-          <p id="probe-status" role="status">仅启动 SpecPilot 自身的子进程，不运行项目脚本。</p>
-          <p id="probe-warning" role="status" hidden></p>
-          <pre id="probe-output" aria-label="标准错误" hidden></pre>
-          <div class="update-header history-header">
-            <h2>本机自检记录</h2>
-            <button id="probe-history" type="button">查看记录</button>
-          </div>
-          <p id="history-status" role="status">保留运行时间、状态和耗时，错误正文仅在本次显示。</p>
-          <ol id="probe-records" hidden></ol>
-        </div>
-      </section>
-      <section id="project" hidden>
-        <div class="row">
-          <div><h2>项目根目录</h2><p>仅读取文件名、类型和大小，不执行脚本或修改项目。</p></div>
-          <button id="choose-project" type="button" hidden>选择目录</button>
-        </div>
-        <p id="project-status" role="status">请在桌面应用中选择本机目录。</p>
-        <div id="project-report" hidden>
-          <div class="project-location">
-            <strong id="project-path"></strong>
-            <button id="clear-project" type="button">清除结果</button>
-          </div>
-          <dl id="project-details">
-            <dt>Git 标记</dt><dd id="project-git"></dd>
-            <dt>构建入口</dt><dd id="project-build"></dd>
-            <dt>约束与说明</dt><dd id="project-guidance"></dd>
-            <dt>变更目录</dt><dd id="project-changes"></dd>
-          </dl>
-          <h2 id="document-count"></h2>
-          <ul id="project-documents"></ul>
-          <p id="project-skipped"></p>
-          <div id="project-runs" hidden>
-            <h2>项目运行记录</h2>
-            <div class="row"><button type="button" id="load-runs">刷新记录</button><button type="button" id="inventory" hidden>检查清单</button><button type="button" id="contracts" hidden>核对阶段文档</button><button type="button" id="retry-node" hidden>重试上次检查</button></div>
-            <p>核对将读取 00～06 和 README 正文，仅在本机分析。审批和测试证据缺失会阻塞门禁。</p>
-            <p role="status"></p><div id="active-repairs"></div><ol></ol><button type="button" id="older-events" hidden>加载更早事件</button>
-          </div>
-        </div>
-        <p class="about-foot">选择目录时只核对文件清单。阶段检查需单独发起，不会更改工作树。</p>
-      </section>
-      <section id="about" hidden>
-        <div class="product">
-          <img src="mark.svg" alt="" width="60" height="60">
-          <div><h2>SpecPilot <span id="version"></span></h2><p id="host"></p></div>
-        </div>
-        <div id="updates" hidden>
-          <dl id="build-info" aria-label="本机构建信息">
-            <dt>Git 提交号</dt>
-            <dd><code id="build-commit"></code><span id="build-changes"></span></dd>
-            <dt>构建时间</dt><dd id="build-time"></dd>
-            <dt>构建类型</dt><dd id="build-profile"></dd>
-          </dl>
-          <label class="row">
-            <span><strong>启动时检查更新</strong><small>下次启动时检查新版本，下载和安装都需你确认。</small></span>
-            <input type="checkbox" role="switch" name="autoCheck">
-          </label>
-          <div class="update-header">
-            <h2>应用更新</h2>
-            <button type="button" id="check-update">检查更新</button>
-          </div>
-          <p id="update-status" role="status">可手动检查新版本。</p>
-          <progress id="update-progress" max="100" aria-label="下载进度" hidden></progress>
-          <p id="update-restriction"></p>
-          <div id="release" hidden>
-            <h2 id="release-version"></h2>
-            <p id="release-notes"></p>
-            <button id="install-update" type="button">下载并安装</button>
-          </div>
-        </div>
-        <p id="browser-hint">请打开桌面应用检查更新。</p>
-        <p class="about-foot">终端 Skill 独立使用。按 Ctrl / ⌘ + , 返回外观设置。</p>
-      </section>
-    </form>
-    <section hidden class="preview" aria-label="工作台效果示例">
-      <h2>实时预览</h2>
-      <div class="document">
-        <div class="bar"><span class="dot"></span>todo-cli <span>/</span> 01-srs.md <span class="badge">示例</span></div>
-        <div class="excerpt">
-          <strong><b>FR-1</b> 添加待办</strong>
-          <p>待办内容包含换行符时，拒绝写入并提示原因。</p>
-          <div class="diff old">− 允许多行内容</div>
-          <div class="diff new">+ 含换行符时返回退出码 2</div>
+        <dl id="project-details">
+          <dt>Git 标记</dt><dd id="project-git"></dd>
+          <dt>构建入口</dt><dd id="project-build"></dd>
+          <dt>约束与说明</dt><dd id="project-guidance"></dd>
+          <dt>变更目录</dt><dd id="project-changes"></dd>
+        </dl>
+        <h2 id="document-count"></h2>
+        <ul id="project-documents"></ul>
+        <p id="project-skipped"></p>
+        <div id="project-runs" hidden>
+          <h2>项目运行记录</h2>
+          <div class="row"><button type="button" id="load-runs">刷新记录</button><button type="button" id="inventory" hidden>检查清单</button><button type="button" id="contracts" hidden>核对阶段文档</button><button type="button" id="retry-node" hidden>重试上次检查</button></div>
+          <p>核对将读取 00～06 和 README 正文，仅在本机分析。审批和测试证据缺失会阻塞门禁。</p>
+          <p role="status"></p><div id="active-repairs"></div><ol></ol><button type="button" id="older-events" hidden>加载更早事件</button>
         </div>
       </div>
+      <p class="about-foot">选择目录时只核对文件清单。阶段检查需单独发起，不会更改工作树。</p>
     </section>
   </main>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="settings-bar">
+      <h2 id="settings-title">设置</h2>
+      <span id="saving" role="status"></span>
+      <button id="settings-close" type="button" aria-label="关闭设置" title="关闭设置 (Esc)">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
+    <div class="settings-body">
+      <nav id="settings-nav" aria-label="设置分类">
+        <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c5 0 3-12-6-12Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>外观</a>
+        <a href="#reading"><svg viewBox="0 0 24 24"><path d="M3 6V4h13v2M9.5 4v16m-3 0h6m2-8v-1h7v1M18 11v9m-2 0h4"/></svg>阅读与布局</a>
+        <a href="#strategy"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 10.5Q18 17 8 17"/></svg>运行策略</a>
+        <a href="#environment"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>环境检查</a>
+        <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>关于与更新</a>
+      </nav>
+      <div id="settings-content">
+        <div class="settings-tools">
+          <h2 id="settings-heading" tabindex="-1"></h2>
+          <button hidden id="reset" type="button"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 10a8 8 0 1 1 2 8"/></svg>恢复默认</button>
+        </div>
+        <p id="settings-notice" role="status"></p>
+        <form id="settings-form">
+          <section id="appearance" hidden>
+            <fieldset class="row">
+              <div><h2>显示模式</h2><p>跟随系统或固定窗口的明暗。</p></div>
+              <div class="segment" role="group" aria-label="显示模式">
+                <label><input type="radio" name="mode" value="system"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>跟随系统</label>
+                <label><input type="radio" name="mode" value="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>浅色</label>
+                <label><input type="radio" name="mode" value="dark"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>深色</label>
+              </div>
+            </fieldset>
+            <fieldset class="palette">
+              <legend>配色方案</legend>
+              <div class="cards">
+                <label data-palette="pine"><input type="radio" name="palette" value="pine"><span class="sample"></span>松石</label>
+                <label data-palette="indigo"><input type="radio" name="palette" value="indigo"><span class="sample"></span>靛蓝</label>
+                <label data-palette="sand"><input type="radio" name="palette" value="sand"><span class="sample"></span>暖砂</label>
+              </div>
+            </fieldset>
+            <label class="row"><span><strong>提高对比度</strong><small>加强正文、分隔线和控件边界。</small></span><input type="checkbox" role="switch" name="contrast"></label>
+          </section>
+          <section id="reading" hidden>
+            <div class="row">
+              <div><h2>正文字号</h2><p>调整文档和代码预览的文字大小。</p></div>
+              <div class="segment" role="group" aria-label="正文字号">
+                <label><input name="size" type="radio" value="small">小</label>
+                <label><input name="size" type="radio" value="normal">标准</label>
+                <label><input name="size" type="radio" value="large">大</label>
+              </div>
+            </div>
+            <label class="row"><span><strong>紧凑布局</strong><small>缩小内容行距，显示更多信息。</small></span><input type="checkbox" role="switch" name="compact"></label>
+          </section>
+          <section id="strategy" hidden>
+            <fieldset>
+              <legend>新运行的默认策略</legend>
+              <p>此处只保存偏好并预览阶段出口，不启动 Agent 或修改项目。</p>
+              <label class="choice"><input type="radio" name="strategy" value="auto"><span><strong>自动流</strong><small>门禁通过后自动继续，保留需求确认和最终验收。</small></span></label>
+              <label class="choice"><input type="radio" name="strategy" value="review"><span><strong>逐阶段审批</strong><small>设计和编码完成后分别等待人工放行。</small></span></label>
+              <label class="choice"><input type="radio" name="strategy" value="step"><span><strong>手动单步</strong><small>完成当前节点后停下，由你选择下一步。</small></span></label>
+            </fieldset>
+            <div id="policy" hidden>
+              <h2>各阶段通过门禁后</h2>
+              <dl><dt>需求</dt><dd></dd><dt>设计</dt><dd></dd><dt>编码</dt><dd></dd><dt>测试</dt><dd></dd></dl>
+            </div>
+            <div id="repair-preview" hidden>
+              <h2>修复熔断演练</h2>
+              <p>选择情景查看每轮决定。演练使用内置样例，不会消耗项目修复次数。</p>
+              <div class="row">
+                <button type="button" data-scenario="budget">连续五轮失败</button>
+                <button type="button" data-scenario="repeated">重复根因</button>
+                <button type="button" data-scenario="blocked">环境阻塞</button>
+                <button type="button" data-scenario="resolved">回归通过</button>
+              </div>
+              <ol aria-live="polite"></ol>
+            </div>
+          </section>
+          <section id="environment" hidden>
+            <div class="row">
+              <div><h2>本机开发环境</h2><p>查找工具入口并测试配置目录写入，不运行工具。</p></div>
+              <button id="inspect-environment" type="button" hidden>开始检查</button>
+            </div>
+            <p id="environment-status" role="status">请在桌面应用中检查本机环境。</p>
+            <ul id="environment-list" class="checks" hidden></ul>
+            <p class="about-foot">结果仅在当前窗口显示。工具的登录状态和沙箱隔离能力需另行验证。</p>
+            <div id="codex-check" hidden>
+              <h2>Agent CLI</h2><label for="check-provider">检查执行器</label> <select id="check-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+              <p>检查连接只核对版本或临时会话。模型验证会向所选服务 发送固定测试消息，可能产生费用。</p>
+              <div class="row"><button data-model="no" type="button">检查连接</button>
+                <button data-model="yes" type="button">验证模型回复</button>
+                <button id="stop-codex" type="button" hidden>取消</button></div>
+              <p id="codex-state" role="status">不会传入项目文件。每次运行前需确认权限。</p>
+            </div>
+            <div id="probe" hidden>
+              <div class="row">
+                <div><h2>执行器自检</h2><p>运行内置的多行待办样例，预计约 2 秒后返回退出码 2。</p></div>
+                <button id="run-probe" type="button">运行样例</button>
+                <button id="cancel-probe" type="button" hidden>取消运行</button>
+              </div>
+              <p id="probe-status" role="status">仅启动 SpecPilot 自身的子进程，不运行项目脚本。</p>
+              <p id="probe-warning" role="status" hidden></p>
+              <pre id="probe-output" aria-label="标准错误" hidden></pre>
+              <div class="update-header history-header">
+                <h2>本机自检记录</h2>
+                <button id="probe-history" type="button">查看记录</button>
+              </div>
+              <p id="history-status" role="status">保留运行时间、状态和耗时，错误正文仅在本次显示。</p>
+              <ol id="probe-records" hidden></ol>
+            </div>
+          </section>
+          <section id="about" hidden>
+            <div class="product">
+              <img src="mark.svg" alt="" width="60" height="60">
+              <div><h2>SpecPilot <span id="version"></span></h2><p id="host"></p></div>
+            </div>
+            <div id="updates" hidden>
+              <dl id="build-info" aria-label="本机构建信息">
+                <dt>Git 提交号</dt>
+                <dd><code id="build-commit"></code><span id="build-changes"></span></dd>
+                <dt>构建时间</dt><dd id="build-time"></dd>
+                <dt>构建类型</dt><dd id="build-profile"></dd>
+              </dl>
+              <label class="row">
+                <span><strong>启动时检查更新</strong><small>下次启动时检查新版本，下载和安装都需你确认。</small></span>
+                <input type="checkbox" role="switch" name="autoCheck">
+              </label>
+              <div class="update-header">
+                <h2>应用更新</h2>
+                <button type="button" id="check-update">检查更新</button>
+              </div>
+              <p id="update-status" role="status">可手动检查新版本。</p>
+              <progress id="update-progress" max="100" aria-label="下载进度" hidden></progress>
+              <p id="update-restriction"></p>
+              <div id="release" hidden>
+                <h2 id="release-version"></h2>
+                <p id="release-notes"></p>
+                <button id="install-update" type="button">下载并安装</button>
+              </div>
+            </div>
+            <p id="browser-hint">请打开桌面应用检查更新。</p>
+            <p class="about-foot">终端 Skill 独立使用。按 Ctrl / ⌘ + , 返回外观设置。</p>
+          </section>
+        </form>
+        <section hidden class="preview" aria-label="工作台效果示例">
+          <h2>实时预览</h2>
+          <div class="document">
+            <div class="bar"><span class="dot"></span>todo-cli <span>/</span> 01-srs.md <span class="badge">示例</span></div>
+            <div class="excerpt">
+              <strong><b>FR-1</b> 添加待办</strong>
+              <p>待办内容包含换行符时，拒绝写入并提示原因。</p>
+              <div class="diff old">− 允许多行内容</div>
+              <div class="diff new">+ 含换行符时返回退出码 2</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
   <dialog id="quick-dialog" aria-label="快速前往">
     <div class="quick-bar">
       <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>

@@ -220,7 +220,6 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 /* 侧栏只滚动目的地列表。任务反馈在短窗口中仍可直接访问。 */
 @media (min-width: 621px) {
   aside nav { flex: 1; overflow-y: auto; min-height: 0; padding: 4px; margin: 0 -4px 10px; }
-  aside .local { border-top: 1px solid var(--line); padding-top: 10px; }
   aside nav .caption:first-child { margin-top: 14px; }
 }
 #quick-open, #activity { width: 100%; justify-content: flex-start; gap: 7px; padding: 8px 10px; }

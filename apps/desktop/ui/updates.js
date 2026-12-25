@@ -56,6 +56,7 @@ async function initializeUpdates(preferences) {
   const dialog = document.querySelector('#update-confirm')
   const auto = document.querySelector('[name=autoCheck]')
   const link = document.querySelector('a[href="#about"]')
+  const entry = document.querySelector('#settings-open')
   const hint = document.querySelector('#browser-hint')
   let info
   try {
@@ -78,6 +79,13 @@ async function initializeUpdates(preferences) {
   let timer
   let busy = false
 
+  /** 同步关于分类和工作台入口的提示，关闭设置面板后仍能发现可用更新。 */
+  function markUpdate(available) {
+    link.classList.toggle('has-update', available)
+    entry.classList.toggle('has-update', available)
+    entry.setAttribute('aria-label', available ? '设置，有可用更新' : '设置')
+  }
+
   /**
    * 显示 Rust 返回的具体提示。非文本异常使用通用说明，不输出底层错误对象。
    * @param {unknown} error 本次操作抛出的异常。
@@ -96,7 +104,7 @@ async function initializeUpdates(preferences) {
     busy = button.disabled = true
     release.hidden = true
     candidate = null
-    link.classList.remove('has-update')
+    markUpdate(false)
     status.textContent = '正在检查更新…'
     try {
       candidate = await invoke('check_update')
@@ -109,7 +117,7 @@ async function initializeUpdates(preferences) {
       document.querySelector('#release-notes').textContent = candidate.notes || '此版本未附更新说明。'
       installButton.hidden = Boolean(info.restriction)
       release.hidden = false
-      link.classList.add('has-update')
+      markUpdate(true)
     } catch (error) {
       showError(error)
     } finally {
@@ -143,6 +151,7 @@ async function initializeUpdates(preferences) {
     busy = locked
     button.disabled = installButton.disabled = auto.disabled = locked
     link.closest('nav').inert = locked
+    document.querySelector('#settings-close').disabled = locked
     document.querySelector('#shortcuts').inert = locked
   }
 
@@ -163,7 +172,7 @@ async function initializeUpdates(preferences) {
       progress.removeAttribute('value')
       progress.hidden = false
       release.hidden = true
-      link.classList.remove('has-update')
+      markUpdate(false)
       candidate = null
       await invoke('install_update', {version, onProgress: channel})
       status.textContent = '已交给安装程序处理。'

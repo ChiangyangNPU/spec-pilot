@@ -34,8 +34,9 @@ function initializeActivity(page, label) {
  * 统一页面跳转、键盘查找与到达后的焦点处理。最近顺序只保留在当前窗口。
  * @param {HTMLAnchorElement[]} links 工作台已有的页面链接。
  * @param {Function} locked 返回安装确认或安装过程是否锁住导航。
+ * @param {object} settings 独立面板的分类链接、打开和关闭操作。
  */
-function initializeNavigator(links, locked) {
+function initializeNavigator(links, locked, settings) {
   const dialog = document.querySelector('#quick-dialog')
   const input = document.querySelector('#quick-query')
   const list = document.querySelector('#quick-options')
@@ -57,7 +58,10 @@ function initializeNavigator(links, locked) {
     {page:'home',title:'Git 工作区',keywords:'分支 提交 git',panel:'git-panel'},
     {page:'home',title:'最近项目',keywords:'recent',panel:'recents'}
   ]
-  const pages = links.map(link => ({page:link.hash.slice(1),title:link.textContent.trim(),keywords:aliases[link.hash.slice(1)]}))
+  const pages = [...links,...settings.categories].map(link => ({
+    page:link.hash.slice(1),title:link.textContent.trim(),keywords:aliases[link.hash.slice(1)],
+    setting:settings.categories.includes(link)
+  }))
   const recent = []
   let options = []
   let index = -1
@@ -104,7 +108,10 @@ function initializeNavigator(links, locked) {
 
   /** 仅接受已注册页面，跨页沿用既有片段事件和未保存草稿的保护逻辑。 */
   function go(destination) {
-    if (locked() || !pages.some(entry => entry.page === destination.page)) return
+    const route = pages.find(entry => entry.page === destination.page)
+    if (locked() || !route) return
+    if (route.setting) return settings.openSettings(route.page)
+    settings.closeSettings()
     pending = destination
     if (location.hash === '#'+destination.page) arrive()
     else location.hash = destination.page
@@ -176,7 +183,7 @@ function initializeNavigator(links, locked) {
 
   /** 其他模态优先，打开时按当前项目重新计算候选。 */
   function open() {
-    if (locked() || document.querySelector('dialog[open]')) return
+    if (locked() || document.querySelector('dialog[open]:not(#settings-dialog)')) return
     input.value = ''
     dialog.showModal()
     search()

@@ -31,11 +31,10 @@ a, button { color: inherit; text-decoration: none; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 :focus-visible, label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 aside { position: fixed; inset: 0 auto 0 0; width: 218px; padding: 28px 16px; background: var(--nav); display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.brand, nav a, .local, button, .row, .segment, .segment label, header, .choice, .bar { display: flex; align-items: center; gap: 10px; }
+.brand, nav a, button, .row, .segment, .segment label, header, .choice, .bar { display: flex; align-items: center; gap: 10px; }
 .brand { font-size: 20px; letter-spacing: -.6px; font-weight: 700; margin-left: 11px; }
 .brand img { width: 32px; }
-.caption, .local { color: var(--muted); font-size: 12px; margin: 38px 12px 10px; }
-.local { margin-top: auto; margin-bottom: 0; }
+.caption { color: var(--muted); font-size: 12px; margin: 38px 12px 10px; }
 nav a { color: var(--muted); padding: 11px 14px; margin-bottom: 6px; border-radius: 9px; }
 nav a:hover, button:hover { background: var(--track); }
 nav a[aria-current] { color: var(--accent); background: var(--soft); font-weight: 600; }
@@ -99,7 +98,7 @@ dd { color: var(--accent); }
 @media(max-width: 620px) {
   aside { position: static; width: 100%; padding: 12px; }
   main { margin: 0; padding: 22px 16px; }
-  .caption, .local, nav svg { display: none; }
+  .caption, nav svg { display: none; }
   nav { display: flex; flex-wrap: wrap; margin-top: 10px; justify-content: space-between; }
   nav a { margin: 0; padding: 7px; font-size: 13px; }
   .cards { gap: 8px; }
