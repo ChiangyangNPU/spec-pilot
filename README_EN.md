@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-[Desktop workbench](apps/desktop/README.md) · [Product design](specpilot-tauri-product-design.md) · [Engineering docs](docs/README.md) · [Packaging guide](docs/打包发布.md) · [Desktop CI](.github/workflows/desktop.yml)
+[Desktop workbench](apps/desktop/README.md) · [Product design](specpilot-tauri-product-design.md) · [Engineering docs](docs/README_EN.md) · [Packaging guide](docs/打包发布.md) · [Desktop CI](.github/workflows/desktop.yml)
 
 The Tauri desktop preview uses a standalone Rust core. Run `cargo run --locked -p specpilot-desktop` from the repository root to open the workbench. Use a copy of the [single-file Rust sample](examples/rust-echo/README.md) to try the review, execution, regression and delivery workflow. Codex text requests require separate approval. The terminal Skill documented below works independently of the desktop app.
 
@@ -28,7 +28,7 @@ flowchart LR
 
 | Path | Content |
 |------|---------|
-| [docs/](docs/README.md) | Desktop architecture, Mermaid diagrams, engineering conventions, and packaging steps for macOS and Windows (Chinese) |
+| [docs/](docs/README_EN.md) | Desktop architecture, a grouped and numbered design-doc index, Mermaid diagrams, engineering conventions, and packaging steps for macOS and Windows (documents in Chinese, index bilingual) |
 | [apps/desktop/](apps/desktop/README.md) | **Desktop workbench** with a Tauri window, themes, preferences, [app updates](docs/应用更新详细设计.md) and browser tests |
 | [crates/specpilot-core/](crates/specpilot-core/src/lib.rs) | **Rust core** with phase transition policies, human checkpoints and repair limits |
 | [.agents/skills/spec-pilot/](.agents/skills/spec-pilot/) | **The SpecPilot skill** — an executable pipeline for ZCode: `SKILL.md` main workflow + 6 numbered artifact templates (including the pre-coding frozen test-case template) + a coding checklist + a lightweight-change template |
