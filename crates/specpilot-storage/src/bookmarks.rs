@@ -46,16 +46,13 @@ impl ProjectStore {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// 从已认证会话收藏，满额时仍允许更新同一身份的名称。
+    /// 从已认证会话收藏，同一身份只更新名称，条数不设上限。
     ///
     /// # Errors
-    /// 超过 32 条或事务失败时不改动已有书签。
+    /// 事务失败时不改动已有书签。
     pub fn remember_space(&mut self, link: &Link, name: &str) -> Result<(), StoreError> {
         let tx = self.db.transaction()?;
         tx.execute("INSERT INTO bookmarks(origin,space,member,name) VALUES(?,?,?,?) ON CONFLICT(origin,space,member) DO UPDATE SET name=excluded.name",params![link.origin,link.space,link.member,name])?;
-        if tx.query_row("SELECT count(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))? > 32 {
-            return Err(StoreError::Unsupported);
-        }
         Ok(tx.commit()?)
     }
 
@@ -74,7 +71,7 @@ impl ProjectStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// v16 迁移后按项目隔离，验证去重、上限、身份核对、重开与离线删除。
+    /// v16 迁移后按项目隔离，验证去重、不限条数、身份核对、重开与离线删除。
     #[test]
     fn project_private_bookmarks() {
         let dir = tempfile::tempdir().unwrap();
@@ -108,10 +105,11 @@ mod tests {
             link.space = format!("{n:032x}");
             store.remember_space(&link, "").unwrap();
         }
+        // 条数不设上限：旧的 32 条配额之外仍然可以继续收藏。
         link.origin = "https://example.com".into();
-        assert!(store.remember_space(&link, "").is_err());
+        store.remember_space(&link, "").unwrap();
         store.forget_space(list[0].id).unwrap();
-        assert_eq!(store.bookmarks().unwrap().len(), 31);
+        assert_eq!(store.bookmarks().unwrap().len(), 32);
         assert!(ProjectStore::open(root, &root.join("projects"))
             .unwrap()
             .bookmarks()

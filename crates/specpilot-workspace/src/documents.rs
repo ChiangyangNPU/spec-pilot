@@ -1,14 +1,13 @@
 //! 读写白名单内的契约材料。只按编译时白名单读取，拒绝链接、特殊文件和过大输入。
 use crate::{entry, Entry};
 use specpilot_contracts::{Documents, FILES};
+// 单文件预算与工程总预算共用同一常量：读到第一个超额字节即丢弃整份正文。
+use specpilot_core::limits::FILE_LIMIT as LIMIT;
 use std::{
     fs::{self, File},
     io::{self, Read},
     path::Path,
 };
-
-/// 单文件预算 1 MiB，读到第一个超额字节即丢弃整份正文。
-const LIMIT: u64 = 1024 * 1024;
 
 /// 从已选普通目录取得固定名称的快照。空缺或无法安全读取时按缺失材料处理。
 pub fn documents(root: &Path) -> Documents {
@@ -246,11 +245,39 @@ mod tests {
         fs::create_dir(root.join("docs")).unwrap();
         fs::write(root.join(FILES[1]), "需求").unwrap();
         fs::write(root.join(FILES[2]), [255]).unwrap();
-        fs::write(root.join(FILES[3]), vec![1; LIMIT as usize + 1]).unwrap();
+        // 超过单文件上限的文件只按长度拒绝，无需读入：用稀疏文件表示，不真的写 64 MiB。
+        fs::File::create(root.join(FILES[3]))
+            .unwrap()
+            .set_len(LIMIT + 1)
+            .unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join(FILES[1]), root.join(FILES[4])).unwrap();
         let d = documents(root);
         assert_eq!(d.0[1], "需求");
         assert!(d.0[2..].iter().all(String::is_empty));
+    }
+
+    /// 单文件上限与工程总预算一致。旧的 1 MiB 会把三 MiB 的文档和主入口当作缺失，现在
+    /// 整份读回并按编号发布；超过上限的正文在写盘前被拒。
+    #[test]
+    fn large_file_is_read_and_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("docs")).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        let body = "长".repeat(1024 * 1024);
+        let main = format!("fn main() {{ /*{body}*/ }}");
+        fs::write(root.join(FILES[5]), &body).unwrap();
+        fs::write(root.join("src/main.rs"), &main).unwrap();
+        assert_eq!(artifact(root, 5).unwrap(), body);
+        assert_eq!(artifact(root, 8).unwrap(), main);
+        publish(root, 5, &body, &format!("{body}尾")).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(FILES[5])).unwrap(),
+            format!("{body}尾")
+        );
+        publish(root, 8, &main, "fn main() {}").unwrap();
+        assert!(publish(root, 6, "", &"a".repeat(LIMIT as usize + 1)).is_err());
+        assert!(!root.join(FILES[6]).exists());
     }
 }

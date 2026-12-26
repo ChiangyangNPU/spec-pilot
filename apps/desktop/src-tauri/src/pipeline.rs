@@ -11,7 +11,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 #[derive(Default)]
 pub(crate) struct PipelineState(ProbeState);
 
-/// 在相同锁内读取、发布单份产物或变更集或提交人工新指引。
+/// 在相同锁内读取、发布单份产物或变更集或提交人工新指引。超过窗口可编辑上限的
+/// 文件只返回名称与大小，正文在送出前清空。
 ///
 /// # Errors
 /// 多项操作、无效编号、旧版本、不可写目标或无效指引均拒绝。
@@ -32,7 +33,10 @@ pub(crate) async fn pipeline(
             (Some(key), None, None, Some(note)) => store.guide_pipeline(key, note)?,
             _ => return Err("请单独提交一项有效操作。".into()),
         }
-        store.pipeline(root)
+        // 超大正文不送入窗口，避免整份装入文本框卡住界面。
+        let mut view = store.pipeline(root)?;
+        view.withhold_oversized();
+        Ok(view)
     })
     .await
 }

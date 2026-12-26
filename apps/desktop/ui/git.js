@@ -13,15 +13,24 @@ function initializeGit(bridge, canSwitch, renderProject) {
   const files = el('files')
   let view
 
+  /** 提交说明经命令行传给 Git 的字节上限，与宿主的 ARGUMENT_LIMIT 相同。 */
+  const MESSAGE_LIMIT = 30 * 1024
+  const encoder = new TextEncoder()
+
   /** 只允许已核对全部暂存区且提交说明非空的动作。 */
   function enable() {
-    el('commit').disabled = !view?.staged || !el('reviewed').checked || !el('message').value.trim()
+    const text = el('message').value
+    // 每个字符至多三个字节：只有字符数可能越界时才按 UTF-8 计字节。
+    const bytes = text.length > MESSAGE_LIMIT / 3 ? encoder.encode(text).length : 0
+    el('commit').disabled = !view?.staged || !el('reviewed').checked || !text.trim() || bytes > MESSAGE_LIMIT
+    status.textContent = bytes > MESSAGE_LIMIT ? '提交说明共 '+bytes+' 字节，超过命令行可容纳的 30 KiB。' : view?.message ?? status.textContent
   }
 
   /** 每次读取都撤销勾选并重建可选条目，正文只作为文本节点显示。 */
   function show(data) {
     const s = data.snapshot
     view.token = data.token
+    view.message = data.message
     view.staged = Boolean(s.staged)
     el('head').textContent = s.branch + ' · ' + s.head.slice(0,12)
     el('branches').replaceChildren()

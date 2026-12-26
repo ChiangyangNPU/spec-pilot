@@ -3255,6 +3255,7 @@ dependencies = [
  "regex",
  "serde",
  "sha2",
+ "specpilot-core",
 ]
 
 [[package]]
@@ -3344,6 +3345,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "specpilot-contracts",
+ "specpilot-core",
  "tempfile",
  "toml 1.1.8+spec-1.1.0",
 ]

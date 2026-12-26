@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+specpilot-core = { path = "../specpilot-core" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 regex = "1"

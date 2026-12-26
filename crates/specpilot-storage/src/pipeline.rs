@@ -3,7 +3,7 @@ use crate::{approval::evidence, manuscript::digest, operation::Ticket, project::
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     flow::{Flow, Life, ObservationSet, Proof},
-    limits::{ARGUMENT_LIMIT, OUTPUT_LIMIT, TASK_LIMIT},
+    limits::{ARGUMENT_LIMIT, CASE_LIMIT, EDIT_LIMIT, OUTPUT_LIMIT, PROJECT_LIMIT, TASK_LIMIT},
     repair::*,
     Stage,
 };
@@ -46,6 +46,9 @@ pub struct Pipeline {
     pub package: Option<String>,
     /// 按固定编号排列的原文。
     pub files: Vec<String>,
+    /// 超过窗口可编辑上限的文件编号与字节数，按编号升序。原文在此处仍然完整，
+    /// 由桌面宿主在送往窗口前清空，内部比较与发布不受影响。
+    pub oversized: Vec<(usize, usize)>,
     /// 当前允许显式发布的编号。
     pub editable: Vec<usize>,
     /// 需要逐项确认的编码任务。
@@ -56,6 +59,18 @@ pub struct Pipeline {
     pub behavior: bool,
     /// 完整行为计划已通过，避免误重放候选。
     pub ready: bool,
+}
+
+impl Pipeline {
+    /// 超过窗口可编辑上限的正文不送入窗口，避免整份装入文本框卡住界面。
+    ///
+    /// 清空后的文本无法通过发布校验（空正文被拒），不会被误写回磁盘；编译、验证和
+    /// 交付照常使用磁盘上的完整内容。只在送往窗口之前调用，内部比较仍使用完整原文。
+    pub fn withhold_oversized(&mut self) {
+        for &(index, _) in &self.oversized {
+            self.files[index] = String::new();
+        }
+    }
 }
 
 /// 用户只提交写入或执行所需的业务意图，具体程序和路径由模板固定。
@@ -137,6 +152,13 @@ pub(crate) fn load(root: &Path) -> Result<(Documents, Source), String> {
     for (index, body) in docs.0.iter_mut().enumerate() {
         *body = artifact(root, index).map_err(|_| format!("无法安全读取 {}。", FILES[index]))?;
     }
+    // 八份文档合计与工程快照共用同一预算：单份文件放开后，避免八份超大文档同时进入内存。
+    if docs.0.iter().map(String::len).sum::<usize>() > PROJECT_LIMIT {
+        return Err(format!(
+            "八份文档合计超过 {} MiB。",
+            PROJECT_LIMIT / 1024 / 1024
+        ));
+    }
     Ok((docs, Source::load(root)?))
 }
 
@@ -160,14 +182,19 @@ pub(crate) fn cases(docs: &Documents) -> Result<Vec<Case>, String> {
             .map_err(|_| format!("{} 第六列须提供 stdout、exit 和 ms。", row[0]))?;
         // 条数不设上限，用例数量只决定整轮耗时。参数不再按个数限制，统一由命令行
         // 长度预算约束；超出时操作系统本身也无法启动程序，提前给出明确原因。
+        // 耗时上限由用例自己声明，运行器的硬超时跟随声明值，不再固定 10 秒。
         if row[4].len() > ARGUMENT_LIMIT
             || args.iter().any(|s| s.contains('\0'))
-            || !(1..=10000).contains(&expected.ms)
+            || expected.ms == 0
+            || expected.ms > CASE_LIMIT
             || expected.stdout.len() > OUTPUT_LIMIT
         {
             return Err(format!(
-                "{} 的参数或断言超出模板范围：参数列最多 30 KiB，每例至多 10 秒，标准输出至多 4 MiB。",
-                row[0]
+                "{} 的参数或断言超出模板范围：参数列最多 {} KiB，每例耗时上限至多 {} 分钟，标准输出至多 {} MiB。",
+                row[0],
+                ARGUMENT_LIMIT / 1024,
+                CASE_LIMIT / 60_000,
+                OUTPUT_LIMIT / 1024 / 1024
             ));
         }
         plan.push(Case {
@@ -324,6 +351,13 @@ impl ProjectStore {
             names.push(name.to_owned());
             files.push(body.to_owned());
         }
+        // 超大正文只在送往窗口时清空，这里及发布路径的比较都使用完整原文。
+        let oversized = files
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| body.len() > EDIT_LIMIT)
+            .map(|(index, body)| (index, body.len()))
+            .collect();
         Ok(Pipeline {
             scope: self.audit.scope(&flow),
             drafts: specpilot_core::authoring::plan(
@@ -345,6 +379,7 @@ impl ProjectStore {
             names,
             package,
             files,
+            oversized,
             editable,
             tasks,
             repair: replay(&flow)?.state().clone(),

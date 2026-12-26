@@ -1,4 +1,5 @@
 //! 有界逐行比较。只返回有序区段，前端按原始字符串展示，不构造可执行补丁。
+use crate::limits::EDIT_LIMIT;
 use serde::Serialize;
 
 /// 公共行同时消耗两侧行号，增删各消耗一侧。
@@ -92,10 +93,14 @@ impl Diff {
 /// 比较原始 UTF-8 文本，保留行尾字节差异。大输入按中间区段替换，绝不截断。
 ///
 /// # Errors
-/// 单侧超过 1 MiB 时拒绝计算。
+/// 单侧超过窗口可编辑上限（[`crate::limits::EDIT_LIMIT`]）时拒绝计算；窗口本来也不会
+/// 持有这么大的正文。
 pub fn compare(before: &str, after: &str) -> Result<Diff, String> {
-    if before.len().max(after.len()) > 1024 * 1024 {
-        return Err("单个文件不能超过 1 MiB。".into());
+    if before.len().max(after.len()) > EDIT_LIMIT {
+        return Err(format!(
+            "单个文件不能超过 {} MiB。",
+            EDIT_LIMIT / 1024 / 1024
+        ));
     }
     let a = before.split_inclusive('\n').collect::<Vec<_>>();
     let b = after.split_inclusive('\n').collect::<Vec<_>>();
@@ -165,6 +170,13 @@ mod tests {
         assert!(result.coarse);
         assert_eq!((result.added, result.removed), (2000, 2000));
         assert!(!compare(&left, &format!("{left}新")).unwrap().coarse);
-        assert!(compare("", "长".repeat(400000).as_str()).is_err());
+        // 超过窗口可编辑上限的正文拒绝比较。
+        assert!(compare("", &"长".repeat(EDIT_LIMIT / 3 + 1)).is_err());
+        // 上限之内的大输入照常比较：旧的 1 MiB 上限会在这里拒绝，现在走整体替换，
+        // 不会为七十万行建立比较表。
+        let large = "长\n".repeat(700_000);
+        let result = compare(&large, &"久\n".repeat(700_000)).unwrap();
+        assert!(result.coarse);
+        assert_eq!((result.added, result.removed), (700_000, 700_000));
     }
 }

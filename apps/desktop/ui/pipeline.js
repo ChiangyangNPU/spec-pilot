@@ -51,21 +51,24 @@ function initializePipeline(bridge, published) {
   ]
   let session
 
-  /** 显示用户选中的正式文件，按钮严格按宿主提供的允许范围收敛。 */
+  /** 显示用户选中的正式文件，按钮严格按宿主提供的允许范围收敛。超大文件只读，只显示名称与大小。 */
   function display(index) {
     session.index = index
     session.dirty = false
     const data = session.data
     picker.value = String(index)
+    // 宿主不送入超过窗口可编辑上限的正文，这里按只读展示，避免整份装入文本框卡住界面。
+    const oversize = (data.oversized ?? []).find(([i]) => i === index)
     field.value = session.staged.get(index) ?? data.files[index]
-    field.readOnly = !data.editable.includes(index)
+    field.readOnly = !data.editable.includes(index) || !!oversize
     stage.hidden = compose.hidden = insert.hidden = field.readOnly
     save.hidden = field.readOnly || !!session.staged.size
     stage.textContent = session.staged.has(index) ? '更新变更集' : '加入变更集'
     renderSet()
     const name = data.names[index]
     const vendor = data.names.includes('Cargo.lock') && (name === 'Cargo.lock' || name.startsWith('vendor/'))
-    document.querySelector('#pipe-help').textContent = vendor ? '锁文件和第三方材料只读，参与离线构建、审批和交付。请核对依赖来源及许可。' :
+    document.querySelector('#pipe-help').textContent = oversize ? '文件共 '+oversize[1]+' 字节，超过窗口可编辑的 4 MiB，未载入窗口。编译、验证和交付照常使用磁盘上的完整内容；需要修改请在项目目录中用外部编辑器打开。' :
+      vendor ? '锁文件和第三方材料只读，参与离线构建、审批和交付。请核对依赖来源及许可。' :
       name.endsWith('Cargo.toml') ? '项目清单只读。单包可用精确版本和 vendor 目录，多包依赖限工作区内的库。' :
         hints[index] ?? '已纳入编译、审批和交付。src 下可用独立行注释 // specpilot: T1 标注实际任务。'
   }
@@ -138,7 +141,8 @@ function initializePipeline(bridge, published) {
     drafting.hidden = !data.drafts?.length || paused || data.ready
     targets.textContent = (data.drafts ?? []).map(i => data.names[i]).join(' → ')
     picker.replaceChildren()
-    for (const [i, name] of data.names.entries()) picker.add(new Option(name + (data.files[i] ? '' : ' · 缺少'), i))
+    const oversized = new Set((data.oversized ?? []).map(([i]) => i))
+    for (const [i, name] of data.names.entries()) picker.add(new Option(name + (data.files[i] ? '' : oversized.has(i) ? ' · 过大' : ' · 缺少'), i))
     display(index ?? {Requirements: 1, Design: 2, Implementation: 8, Test: 6}[data.stage])
     document.querySelector('#pipe-checks').hidden = !!data.ready || !['Implementation', 'Test'].includes(data.stage)
     tasks.replaceChildren()
@@ -194,12 +198,12 @@ function initializePipeline(bridge, published) {
     }
   }
 
-  /** 将待审阅正文放入窗口内存，保留换行风格。对磁盘无副作用。 */
+  /** 将待审阅正文放入窗口内存，保留换行风格。对磁盘无副作用。每组份数不设上限。 */
   function stageFile() {
     const {index, data, staged} = session
     const body = publicationText(data.files[index], field.value)
-    if (!body.trim() || body === data.files[index] || (!staged.has(index) && staged.size >= 32)) {
-      status.textContent = '请检查正文是否有变化，每组最多 32 份。'
+    if (!body.trim() || body === data.files[index]) {
+      status.textContent = '请检查正文是否有变化。'
       return
     }
     staged.set(index, body)

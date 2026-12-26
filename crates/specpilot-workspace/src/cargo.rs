@@ -1,5 +1,6 @@
 //! 受限 Cargo 布局。解析显式成员和本地依赖，磁盘枚举与反序列化复核共用同一规则。
 use crate::source::component;
+use specpilot_core::limits::{FILE_LIMIT, MEMBER_LIMIT};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 按根目录相对路径保存所有包，不包含虚拟根本身。
@@ -117,8 +118,8 @@ impl CargoLayout {
             let members = workspace
                 .get("members")
                 .and_then(toml::Value::as_array)
-                .filter(|v| (1..=16).contains(&v.len()))
-                .ok_or("请显式列出 1 至 16 个工作区成员。")?;
+                .filter(|v| (1..=MEMBER_LIMIT).contains(&v.len()))
+                .ok_or_else(|| format!("请显式列出 1 至 {MEMBER_LIMIT} 个工作区成员。"))?;
             let mut seen = BTreeSet::<String>::new();
             for item in members {
                 let dir = item.as_str().ok_or("成员必须是相对目录。")?;
@@ -229,7 +230,7 @@ impl CargoLayout {
         for (path, body) in files {
             if !seen.insert(path.to_ascii_lowercase())
                 || body.is_empty()
-                || body.len() > 1024 * 1024
+                || body.len() > FILE_LIMIT as usize
             {
                 return Err("快照文件重复、为空或超限。".into());
             }

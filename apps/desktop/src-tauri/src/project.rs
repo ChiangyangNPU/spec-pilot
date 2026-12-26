@@ -1,5 +1,6 @@
 //! 项目路径只来自系统选择器。后续命令携带本次选择编号，不能用显示路径重新授权。
 use serde::{Deserialize, Serialize};
+use specpilot_core::limits::EDIT_LIMIT;
 use specpilot_storage::project::{Node, ProjectStore, ResultKind, Snapshot};
 use specpilot_storage::recent::Recent;
 use specpilot_workspace::{inspect, ProjectReport};
@@ -347,15 +348,18 @@ pub(crate) async fn requirement(
     edit: Option<specpilot_storage::manuscript::Edit>,
 ) -> Result<specpilot_storage::manuscript::Manuscript, String> {
     with_project(app,selection,move |root,store|{
-        match edit {Some(change)=>store.edit(root,change),None=>store.manuscript(root)}
-        .map_err(|_|"无法读写需求，可能发生外部修改、草稿冲突、文件异常或超出 1 MiB。请保留输入并重新读取比对。".into())
+        let mut view = match edit {Some(change)=>store.edit(root,change),None=>store.manuscript(root)}
+            .map_err(|_| String::from("无法读写需求，可能发生外部修改、草稿冲突、文件异常或正文超过窗口可编辑的 4 MiB。请保留输入并重新读取比对。"))?;
+        // 超大正文不送入窗口，窗口据此只读展示，磁盘上的文件不受影响。
+        view.withhold_oversized();
+        Ok(view)
     }).await
 }
 
 /// 按当前项目内的修订号读取需求原文。
 ///
 /// # Errors
-/// 旧项目、无效修订或损坏内容拒绝加载。
+/// 旧项目、无效修订、损坏内容或超过窗口可编辑上限时拒绝加载。
 #[tauri::command]
 pub(crate) async fn requirement_revision(
     app: AppHandle,
@@ -365,7 +369,18 @@ pub(crate) async fn requirement_revision(
     with_project(app, selection, move |_, store| {
         store
             .revision(revision)
-            .map_err(|_| "无法验证历史版本。".into())
+            .map_err(|_| "无法验证历史版本。".to_owned())
+            .and_then(|text| {
+                // 历史修订同样只把可编辑大小的正文送入窗口。
+                if text.len() > EDIT_LIMIT {
+                    Err(format!(
+                        "该修订超过窗口可编辑的 {} MiB，无法载入窗口。",
+                        EDIT_LIMIT / 1024 / 1024
+                    ))
+                } else {
+                    Ok(text)
+                }
+            })
     })
     .await
 }

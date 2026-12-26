@@ -18,6 +18,9 @@ function initializeEditor(bridge, published) {
   const compose = document.querySelector('#srs-compose')
   const proposal = document.querySelector('#srs-insert')
   let view
+  /** 窗口可编辑的单份正文上限，与宿主的 EDIT_LIMIT 相同；超过时宿主拒绝保存和发布。 */
+  const EDIT_LIMIT = 4 * 1024 * 1024
+  const encoder = new TextEncoder()
 
   /** 大文档只预览开头，保留编辑区完整内容，避免构造过量节点。 */
   function paint() {
@@ -45,7 +48,9 @@ function initializeEditor(bridge, published) {
   /** 记录未落盘输入，导航时保留同一个编辑控件。 */
   function changed() {
     view.dirty = true
-    status.textContent = '尚未保存 · 发布将写入项目需求文件'
+    // 每个字符至多三个字节：只有字符数可能越界时才按 UTF-8 计字节，避免每次输入都编码整份正文。
+    const bytes = text.value.length > EDIT_LIMIT / 3 ? encoder.encode(text.value).length : 0
+    status.textContent = bytes > EDIT_LIMIT ? '正文共 '+bytes+' 字节，超过窗口可编辑的 4 MiB，无法保存或发布。需要更大的需求文档请在项目目录中用外部编辑器修改。' : '尚未保存 · 发布将写入项目需求文件'
     paint()
   }
 
@@ -92,10 +97,12 @@ function initializeEditor(bridge, published) {
       current.data = data
       current.dirty = false
       original.textContent = data.text
-      text.value = data.draft ?? data.text
+      // 宿主不送入超过窗口可编辑上限的正文，这里保持只读，避免整份装入文本框卡住界面。
+      text.value = data.oversized ? '' : data.draft ?? data.text
       history.replaceChildren(new Option('载入修订…', ''), new Option('磁盘原文', '0'))
       for (const version of data.versions) history.add(new Option('修订 #' + version, version))
-      status.textContent = data.conflict ? '草稿的基线已变化，请展开磁盘原文手动合并。' :
+      status.textContent = data.oversized ? '需求文档或本机草稿共 '+data.oversized+' 字节，超过窗口可编辑的 4 MiB，未载入窗口。磁盘上的文件不受影响；需要修改请在项目目录中用外部编辑器打开。' :
+        data.conflict ? '草稿的基线已变化，请展开磁盘原文手动合并。' :
         target === publish ? '已发布 · ' + data.base.slice(0, 12) : data.draft != null ? '本机草稿 · 尚未发布' : '磁盘版本 · ' + data.base.slice(0, 12)
       paint()
       if (target === publish) published()
@@ -104,7 +111,9 @@ function initializeEditor(bridge, published) {
     } finally {
       if (view === current) {
         panel.inert = current.busy = false
-        for (const field of [save, publish, text, history, template, compose, proposal]) field.disabled = !current.data
+        // 超大文档只读：编辑区与所有写入入口一并停用，磁盘上的文件不会被窗口里的空文本覆盖。
+        const locked = !current.data || !!current.data.oversized
+        for (const field of [save, publish, text, history, template, compose, proposal]) field.disabled = locked
       }
     }
   }

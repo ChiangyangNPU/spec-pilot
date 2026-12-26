@@ -1,4 +1,5 @@
 //! 单次执行的权限和临时副本。只接受宿主已核准的材料，不解析外部文件路径。
+use specpilot_core::limits::FILE_LIMIT;
 use std::{
     fs, io,
     process::Command,
@@ -65,9 +66,10 @@ impl Plan {
             || permission == Permission::Deny
             || permission != self.required
             || self.inputs.len() > 2
+            // 材料来自磁盘快照，单份上限与工程的单文件上限一致，不再是 1 MiB。
             || self.inputs.iter().enumerate().any(|(i, (kind, text))| {
                 text.trim().is_empty()
-                    || text.len() > 1024 * 1024
+                    || text.len() > FILE_LIMIT as usize
                     || self.inputs[..i].iter().any(|(k, _)| k == kind)
             })
         {
@@ -142,6 +144,23 @@ mod tests {
             isolated: false,
             inputs: vec![(Material::Requirements, "示例".into())],
         }
+    }
+    /// 材料上限与工程的单文件上限一致：旧的 1 MiB 会把导入的大文档当作越权。
+    #[test]
+    fn large_material_is_copied() {
+        let mut large = plan();
+        large.inputs[0].1 = "a".repeat(FILE_LIMIT as usize + 1);
+        assert!(large.authorize(Permission::Local).is_err());
+        let mut large = plan();
+        large.inputs[0].1 = "长".repeat(1024 * 1024);
+        let text = large.inputs[0].1.clone();
+        let work = large
+            .authorize(Permission::Local)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let file = work.root.path().join("input/01-srs.md");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
     /// 隔离不足、权限错误、重复输入和过期均不能产生有效工作区。
     #[test]

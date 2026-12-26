@@ -551,7 +551,7 @@ pub(crate) async fn team_bookmarks(
                     .ok_or("请先核对当前空间。")?;
                 store
                     .remember_space(&session.link, &session.name)
-                    .map_err(|_| "无法保存，请检查存储和 32 条书签上限。")?;
+                    .map_err(|_| "无法保存书签，请检查本机项目库。")?;
             }
             BookmarkAction::Remove { id } => store
                 .forget_space(id)

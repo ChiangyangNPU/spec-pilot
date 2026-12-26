@@ -8,6 +8,7 @@ use crate::{
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use specpilot_core::limits::{FILE_LIMIT, PROJECT_LIMIT};
 use specpilot_workspace::{publish, restore};
 use std::{collections::BTreeSet, path::Path};
 
@@ -56,8 +57,9 @@ impl ProjectStore {
         key: String,
         mut changes: Vec<Publication>,
     ) -> Result<(), String> {
-        if !(1..=32).contains(&changes.len()) {
-            return Err("一次只能发布 1 至 32 份文件。".into());
+        // 每组份数不设上限，整组只受工程正文总预算约束。
+        if changes.is_empty() {
+            return Err("至少发布一份文件。".into());
         }
         let mut snapshot = self.pipeline(root)?;
         let mut flow = self
@@ -82,7 +84,7 @@ impl ProjectStore {
                 || !snapshot.editable.contains(&i)
                 || !seen.insert(i)
                 || change.body.trim().is_empty()
-                || change.body.len() > 1024 * 1024
+                || change.body.len() > FILE_LIMIT as usize
                 || snapshot.files[i] == change.body
             {
                 return Err("文件已变化、重复、不可编辑或正文无效。".into());
@@ -94,8 +96,8 @@ impl ProjectStore {
                 target: digest(&change.body),
             });
         }
-        if snapshot.files[8..].iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024 {
-            return Err("工程超过 4 MiB。".into());
+        if snapshot.files[8..].iter().map(String::len).sum::<usize>() > PROJECT_LIMIT {
+            return Err(format!("工程超过 {} MiB。", PROJECT_LIMIT / 1024 / 1024));
         }
         let (docs, source) = load(root)?;
         if crate::pipeline::candidate(&docs, &source) != snapshot.revision {
@@ -187,7 +189,7 @@ impl ProjectStore {
         }
         let mut seen = BTreeSet::new();
         if state.version != expected
-            || !(1..=32).contains(&undo.len())
+            || undo.is_empty()
             || undo.iter().any(|prior| {
                 let i = prior.index;
                 !state.editable.contains(&i)

@@ -987,6 +987,208 @@ fn workspace_delivery() {
     assert!(!root.join("target").exists() && !root.join("Cargo.lock").exists());
 }
 
+/// 变更集不再限制每组份数：四十个模块文件一次发布并整组复核，编译与单测照常通过。
+#[test]
+fn large_changeset() {
+    use std::fs;
+    const MODULES: usize = 40;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let original = artifact(root, 8).unwrap();
+    let (helper, main) = original.split_once("/// 回显参数").unwrap();
+    let helper = helper
+        .split_once("// specpilot:")
+        .unwrap()
+        .1
+        .replace("fn first", "pub fn first");
+    fs::create_dir_all(root.join("apps/tool/src")).unwrap();
+    fs::create_dir_all(root.join("crates/parser/src")).unwrap();
+    fs::remove_file(root.join("src/main.rs")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['apps/tool','crates/parser']\nresolver='2'",
+    )
+    .unwrap();
+    fs::write(root.join("apps/tool/Cargo.toml"),"[package]\nname='echo-cli'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nparser={path='../../crates/parser'}").unwrap();
+    fs::write(
+        root.join("crates/parser/Cargo.toml"),
+        "[package]\nname='parser'\nversion='0.1.0'\nedition='2024'",
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/tool/src/main.rs"),
+        format!("use parser::first;\nuse std::process::ExitCode;\n/// 回显参数{main}"),
+    )
+    .unwrap();
+    let mut library = format!(
+        "// specpilot:{helper}\n/// 缺参行为校验。\n#[test] fn missing() {{ assert!(first(std::iter::empty()).is_none()); }}\n"
+    );
+    for i in 0..MODULES {
+        library.push_str(&format!("pub mod m{i};\n"));
+        fs::write(
+            root.join(format!("crates/parser/src/m{i}.rs")),
+            format!("pub fn value() -> usize {{ {i} }}"),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("crates/parser/src/lib.rs"), &library).unwrap();
+    // 源码只在实现阶段可编辑，因此在执行验证之前整组发布。
+    let p = store.pipeline(root).unwrap();
+    // 八份文档加四十五个工程文件：三份清单、主入口、库入口和四十个模块。
+    assert_eq!(p.names.len(), 8 + 45);
+    let files = (0..MODULES)
+        .map(|i| {
+            let name = format!("crates/parser/src/m{i}.rs");
+            let index = p.names.iter().position(|n| *n == name).unwrap();
+            assert!(p.editable.contains(&index));
+            Publication {
+                index,
+                body: format!("pub fn value() -> usize {{ {i} + 1 }}"),
+                revision: p.revision.clone(),
+            }
+        })
+        .collect();
+    store
+        .publish_set(
+            root,
+            Ticket {
+                command: "modules".into(),
+                expected: p.version,
+            },
+            files,
+        )
+        .unwrap();
+    assert!(fs::read_to_string(root.join("crates/parser/src/m7.rs"))
+        .unwrap()
+        .ends_with("7 + 1 }"));
+    verify(root, &mut store, false).unwrap();
+}
+
+/// 大文件可以导入：超过旧 1 MiB 上限的模块照常载入并参与编译与单测；超过窗口可编辑上限的
+/// 只报告编号与字节数，送往窗口前清空。清空后的正文不能发布，磁盘上的完整内容保持不变。
+#[test]
+fn large_files_are_imported() {
+    use specpilot_core::limits::EDIT_LIMIT;
+    use std::fs;
+    const MODULES: usize = 12;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut store = prepare(root, Strategy::Automatic);
+    let original = artifact(root, 8).unwrap();
+    let (helper, main) = original.split_once("/// 回显参数").unwrap();
+    let helper = helper
+        .split_once("// specpilot:")
+        .unwrap()
+        .1
+        .replace("fn first", "pub fn first");
+    fs::create_dir_all(root.join("apps/tool/src")).unwrap();
+    fs::create_dir_all(root.join("crates/parser/src")).unwrap();
+    fs::remove_file(root.join("src/main.rs")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['apps/tool','crates/parser']\nresolver='2'",
+    )
+    .unwrap();
+    fs::write(root.join("apps/tool/Cargo.toml"),"[package]\nname='echo-cli'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nparser={path='../../crates/parser'}").unwrap();
+    fs::write(
+        root.join("crates/parser/Cargo.toml"),
+        "[package]\nname='parser'\nversion='0.1.0'\nedition='2024'",
+    )
+    .unwrap();
+    fs::write(
+        root.join("apps/tool/src/main.rs"),
+        format!("use parser::first;\nuse std::process::ExitCode;\n/// 回显参数{main}"),
+    )
+    .unwrap();
+    let mut library = format!(
+        "// specpilot:{helper}\n/// 缺参行为校验。\n#[test] fn missing() {{ assert!(first(std::iter::empty()).is_none()); }}\n"
+    );
+    for i in 0..MODULES {
+        library.push_str(&format!("pub mod m{i};\n"));
+        // 第一个模块超过旧的单文件上限，第二个超过窗口可编辑上限。
+        let table = match i {
+            0 => "x".repeat(2 * 1024 * 1024),
+            1 => "y".repeat(EDIT_LIMIT + 1),
+            _ => String::new(),
+        };
+        fs::write(
+            root.join(format!("crates/parser/src/m{i}.rs")),
+            format!("pub static TABLE: &str = \"{table}\";\npub fn value() -> usize {{ {i} }}"),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("crates/parser/src/lib.rs"), &library).unwrap();
+    let p = store.pipeline(root).unwrap();
+    let index = |name: &str| p.names.iter().position(|n| n == name).unwrap();
+    let (medium, large) = (
+        index("crates/parser/src/m0.rs"),
+        index("crates/parser/src/m1.rs"),
+    );
+    let big = fs::read_to_string(root.join("crates/parser/src/m1.rs")).unwrap();
+    assert!(p.files[medium].len() > 1024 * 1024);
+    assert_eq!(p.oversized, vec![(large, big.len())]);
+    // 内部保留完整原文：编译、验证与交付都使用磁盘上的内容。
+    assert_eq!(p.files[large], big);
+    assert!(p.editable.contains(&large));
+    let mut view = store.pipeline(root).unwrap();
+    view.withhold_oversized();
+    assert!(view.files[large].is_empty());
+    assert_eq!(view.files[medium], p.files[medium]);
+    store
+        .publish_artifact(
+            root,
+            Ticket {
+                command: "empty".into(),
+                expected: view.version,
+            },
+            Publication {
+                index: large,
+                body: String::new(),
+                revision: view.revision.clone(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        fs::read_to_string(root.join("crates/parser/src/m1.rs")).unwrap(),
+        big
+    );
+    verify(root, &mut store, false).unwrap();
+}
+
+/// 行为用例的耗时上限由用例自己声明：运行十一秒的用例在旧的 10 秒硬超时下必然超时，
+/// 声明二十秒预算后照常通过，耗时按实际值记录。
+#[test]
+fn slow_case_follows_declared_budget() {
+    use specpilot_executor::rust_runner::{Case, Expectation, RustRunner};
+    use specpilot_workspace::Source;
+    let program = r#"#[test]
+fn unit() {
+    assert_eq!(2 + 2, 4);
+}
+fn main() {
+    if std::env::args().any(|a| a == "slow") {
+        std::thread::sleep(std::time::Duration::from_secs(11));
+    }
+    println!("done");
+}
+"#;
+    let source = Source::Single(program.into());
+    let case = Case {
+        id: "slow".into(),
+        args: vec!["slow".into()],
+        expected: Expectation {
+            stdout: "done\n".into(),
+            exit: 0,
+            ms: 20_000,
+        },
+    };
+    let result = RustRunner::verify(&source, &[case], &AtomicBool::new(false), |_| {}).unwrap();
+    let (reading, passed) = &result.results["slow"];
+    assert!(reading.ms >= 11_000, "{}", reading.ms);
+    assert!(passed);
+}
+
 /// 在真实样例上保存 Cargo 限制。旧运行不受影响，新运行重启后仍阻断单文件编译。
 #[test]
 fn frozen_recipe() {
@@ -1970,9 +2172,11 @@ fn large_case_table() {
         second.push_str(&format!("、TC-{i}"));
     }
     // 覆盖矩阵须与用例来源逐条对应，新增用例沿用 TC-1 的来源。
+    // 耗时预算写到 60 秒：旧的 10 秒上限会在这里直接拒绝整张用例表。
     body.push_str(&format!(
         "## 需求覆盖矩阵\n| FR-1 | {first} |\n| FR-2 | TC-2 |\n| NFR-1 | {second} |\n"
     ));
+    body = body.replace("\"ms\":10000", "\"ms\":60000");
     let old = artifact(root, 4).unwrap();
     publish(root, 4, &old, &body).unwrap();
     approve(root, &mut store);

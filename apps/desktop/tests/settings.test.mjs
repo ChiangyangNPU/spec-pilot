@@ -283,6 +283,8 @@ function installDesktop(config = {}) {
       case 'requirement_revision': return '旧版'
       case 'requirement':
         window.edit = args.edit
+        // 超过窗口可编辑上限的需求文档：宿主不送入正文，只报告字节数。
+        if (config.oversizedRequirement && !args.edit) return {base: 'old', generation: 0, text: '', draft: null, versions: [1], oversized: config.oversizedRequirement}
         return {base: 'old', generation: args.edit ? 1 : 0, text: args.edit?.publish ? args.edit.text : '', draft: args.edit?.publish ? null : args.edit?.text, versions: [1]}
       case 'checkpoint':
         window.vote = args.vote
@@ -1509,6 +1511,50 @@ test('vendored Cargo inputs are read only and clearly labelled', async function 
   }
 })
 
+/** 超过窗口可编辑上限的文件只报告名称与大小：只读、不能暂存或发布；上限之内的文件照常编辑。 */
+test('oversized project files stay read only in the workbench', async function oversizedFile(t) {
+  const cargo = {version:1,run:1,stage:'Implementation',revision:'big',package:'echo',
+    names:['约束','需求','设计','任务','用例','说明','报告','README.md','src/main.rs','src/table.rs'],
+    files:['','','','','','','','','fn main(){}',''],editable:[5,7,8,9],tasks:['T1'],repair:{phase:'Empty'},behavior:true,oversized:[[9,5242880]]}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),cargo})
+  await page.click('#home-open')
+  await page.click('a[href="#pipeline"]')
+  assert.match(await page.textContent('#pipe-file'),/src\/table\.rs · 过大/)
+  await page.selectOption('#pipe-file','9')
+  assert.equal(await page.inputValue('#pipe-text'),'')
+  assert.equal(await page.locator('#pipe-text').isEditable(),false)
+  assert.match(await page.textContent('#pipe-help'),/5242880 字节/)
+  assert.match(await page.textContent('#pipe-help'),/4 MiB/)
+  assert.equal(await page.isVisible('#pipe-insert'),false)
+  assert.equal(await page.isVisible('#pipe-stage'),false)
+  assert.equal(await page.isVisible('#pipe-publish'),false)
+  await page.selectOption('#pipe-file','8')
+  assert.equal(await page.locator('#pipe-text').isEditable(),true)
+  assert.equal(await page.isVisible('#pipe-publish'),true)
+})
+
+/** 需求文档超过窗口可编辑上限时不载入窗口，编辑与发布入口全部停用，磁盘文件不受影响。 */
+test('oversized requirement is withheld from the editor', async function oversizedSrs(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),oversizedRequirement:9437184})
+  await page.click('#home-open')
+  await page.click('a[href="#editor"]')
+  await page.waitForFunction(() => document.querySelector('#editor-status').textContent.includes('9437184 字节'))
+  assert.equal(await page.inputValue('#srs'),'')
+  for (const id of ['#srs','#publish-srs','#save-draft','#revisions','#srs-template','#srs-compose','#srs-insert']) assert.equal(await page.isDisabled(id),true,id)
+  assert.equal(await page.evaluate(() => window.edit), null)
+})
+
+/** 超过窗口可编辑上限的输入在保存前就提示，不会留下重开时无法载入的草稿。 */
+test('oversized requirement input is reported before saving', async function oversizedInput(t) {
+  const page = await open(t,installDesktop,{home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#editor"]')
+  await page.fill('#srs','短需求')
+  assert.doesNotMatch(await page.textContent('#editor-status'),/4 MiB/)
+  await page.fill('#srs','长'.repeat(1400000))
+  assert.match(await page.textContent('#editor-status'),/4200000 字节，超过窗口可编辑的 4 MiB/)
+})
+
 /** 评审和修订使用原始任务，独立意见不得成为可写候选，取消不清空已完成作者结果。 */
 test('role handoff keeps author and reviewer text separate', async function handoff(t) {
   const page = await open(t, installDesktop, {home: true, project: sampleProject()})
@@ -1964,6 +2010,13 @@ test('git review pins snapshot and requires explicit commit', async function git
   await page.fill('#git-message','修复')
   assert.equal(await page.isDisabled('#git-commit'),true)
   await page.check('#git-reviewed')
+  assert.equal(await page.isDisabled('#git-commit'),false)
+  // 提交说明经命令行传给 Git：汉字按 UTF-8 计字节，超过 30 KiB 时不能提交。
+  await page.fill('#git-message','长'.repeat(20000))
+  assert.equal(await page.isDisabled('#git-commit'),true)
+  assert.match(await page.textContent('#git-status'),/60000 字节/)
+  await page.fill('#git-message','修复')
+  assert.equal(await page.isDisabled('#git-commit'),false)
   await page.click('#git-commit')
   assert.equal(await page.isVisible('#git-body'),false)
   assert.match(await page.textContent('#git-status'),/已改变/)

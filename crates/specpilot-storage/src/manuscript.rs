@@ -3,6 +3,7 @@ use crate::{project::ProjectStore, StoreError};
 use rusqlite::{params, Transaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use specpilot_core::limits::EDIT_LIMIT;
 use specpilot_workspace::{publish_requirement, requirement};
 use std::path::Path;
 
@@ -21,6 +22,29 @@ pub struct Manuscript {
     pub generation: i64,
     /// 从新到旧的可回看版本。
     pub versions: Vec<i64>,
+    /// 正式版或草稿超过窗口可编辑上限时记录触发者的字节数，此时对应文本已清空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oversized: Option<usize>,
+}
+
+impl Manuscript {
+    /// 超过窗口可编辑上限的正文不送入窗口，避免整份装入文本框卡住界面。
+    ///
+    /// 清空后的文本不可能通过发布校验：空正文被拒，窗口据此只读展示。磁盘上的文件
+    /// 与本机草稿不受影响。只在送往窗口之前调用，内部比较仍使用完整正文。
+    pub fn withhold_oversized(&mut self) {
+        let too_large = |text: &str| text.len() > EDIT_LIMIT;
+        let mut trigger = None;
+        if too_large(&self.text) {
+            trigger = Some(self.text.len());
+            self.text = String::new();
+        }
+        if let Some(draft) = self.draft.as_mut().filter(|draft| too_large(draft)) {
+            trigger = trigger.max(Some(draft.len()));
+            draft.clear();
+        }
+        self.oversized = trigger;
+    }
 }
 
 /// 只能编辑固定位置的需求。
@@ -79,6 +103,7 @@ impl ProjectStore {
             draft,
             text,
             versions,
+            oversized: None,
         })
     }
 
@@ -100,14 +125,18 @@ impl ProjectStore {
 
     /// 以双版本保护草稿和原文。发布中断后，用户可通过重新读取恢复草稿。
     ///
+    /// 窗口提交的正文以 [`EDIT_LIMIT`] 为界，而不是磁盘上的单文件上限：草稿只能经由窗口
+    /// 修改和发布，超过窗口可载入大小的草稿将无法再打开。磁盘上更大的需求文档仍可读取，
+    /// 送往窗口前由 [`Manuscript::withhold_oversized`] 改为只读。
+    ///
     /// # Errors
-    /// 冲突、超限、文件替换或记账失败均不得宣称成功。
+    /// 冲突、超过窗口可编辑上限、文件替换或记账失败均不得宣称成功。
     pub fn edit(&mut self, root: &Path, edit: Edit) -> Result<Manuscript, StoreError> {
         let previous = self.manuscript(root)?;
         if edit.generation != previous.generation || edit.base != previous.base {
             return Err(StoreError::Busy);
         }
-        if edit.text.len() > 1024 * 1024 || (edit.publish && edit.text.trim().is_empty()) {
+        if edit.text.len() > EDIT_LIMIT || (edit.publish && edit.text.trim().is_empty()) {
             return Err(StoreError::Unsupported);
         }
         let tx = self.db.transaction()?;
@@ -161,6 +190,63 @@ mod tests {
         assert_eq!(open().revision(2).unwrap(), "外部");
         assert_eq!(saved.text, "新版");
         assert!(saved.draft.is_none());
+    }
+    /// 超过窗口可编辑上限的正文不送入窗口：正式版与草稿分别清空并报告触发者的字节数，
+    /// 上限之内原样保留，字节数按 UTF-8 计。
+    #[test]
+    fn oversized_is_withheld() {
+        let bytes = 3 * (EDIT_LIMIT / 3 + 1);
+        let mut view = Manuscript {
+            base: String::new(),
+            text: "a".repeat(EDIT_LIMIT),
+            draft: Some("b".repeat(EDIT_LIMIT + 1)),
+            conflict: false,
+            generation: 0,
+            versions: vec![],
+            oversized: None,
+        };
+        view.withhold_oversized();
+        assert_eq!(view.text.len(), EDIT_LIMIT);
+        assert!(view.draft.as_ref().unwrap().is_empty());
+        assert_eq!(view.oversized, Some(EDIT_LIMIT + 1));
+        view.text = "文".repeat(EDIT_LIMIT / 3 + 1);
+        view.withhold_oversized();
+        assert!(view.text.is_empty());
+        assert_eq!(view.oversized, Some(bytes));
+        view.text = "上限之内".into();
+        view.withhold_oversized();
+        assert_eq!(view.text, "上限之内");
+        assert_eq!(view.oversized, None);
+    }
+    /// 磁盘上超过窗口上限的需求文档照常读取，只对窗口只读；窗口提交的正文以上限为界，
+    /// 不会留下重开时无法载入的草稿。
+    #[test]
+    fn large_requirement_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let open = || ProjectStore::open(root, root).unwrap();
+        let text = "需".repeat(EDIT_LIMIT / 3 + 1);
+        std::fs::create_dir(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/01-srs.md"), &text).unwrap();
+        let mut view = open().manuscript(root).unwrap();
+        assert_eq!(view.text, text);
+        view.withhold_oversized();
+        assert!(view.text.is_empty());
+        assert_eq!(view.oversized, Some(text.len()));
+        let edit = Edit {
+            base: digest(&text),
+            generation: 0,
+            text: "a".repeat(EDIT_LIMIT + 1),
+            publish: false,
+        };
+        assert!(matches!(
+            open().edit(root, edit),
+            Err(StoreError::Unsupported)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(root.join("docs/01-srs.md")).unwrap(),
+            text
+        );
     }
     /// 父目录链接必须在创建临时文件之前拒绝。
     #[cfg(unix)]

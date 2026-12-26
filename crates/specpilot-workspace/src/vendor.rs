@@ -1,6 +1,12 @@
 //! 已锁定的单包 crates.io 库。只读取校验表列出的普通文件，归档还原也须通过相同内容核对。
-use crate::{documents::read, entry, source::component, Entry};
+use crate::{
+    documents::read,
+    entry,
+    source::{component, over_budget},
+    Entry,
+};
 use sha2::{Digest, Sha256};
+use specpilot_core::limits::{DEPENDENCY_LIMIT, PROJECT_FILES};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -43,7 +49,7 @@ fn safe(name: &str) -> bool {
 /// 危险路径、空清单、超量和非法 JSON 均拒绝。
 fn manifest(text: &str) -> Result<Checksums, String> {
     let checks: Checksums = serde_json::from_str(text).map_err(|_| "vendor 校验表无效。")?;
-    if checks.files.len() > 128
+    if checks.files.len() > PROJECT_FILES
         || !checks.files.contains_key("Cargo.toml")
         || !checks.files.contains_key("src/lib.rs")
         || checks.files.keys().any(|key| {
@@ -149,11 +155,11 @@ fn include(
         }
     }
     let raw=read(root,path).map_err(|_|format!("缺少或无法读取 {path}，请先准备 Cargo.lock 并在可信环境执行 cargo vendor --locked vendor。"))?;
-    *remaining = remaining
-        .checked_sub(raw.len())
-        .ok_or("含依赖的工程超过 4 MiB。")?;
-    if files.len() >= 128 || files.insert(path.into(), raw).is_some() {
-        return Err("含依赖的工程文件超量或路径重复。".into());
+    *remaining = remaining.checked_sub(raw.len()).ok_or_else(over_budget)?;
+    if files.len() >= PROJECT_FILES || files.insert(path.into(), raw).is_some() {
+        return Err(format!(
+            "含依赖的工程超过 {PROJECT_FILES} 个文件，或路径重复。"
+        ));
     }
     Ok(())
 }
@@ -179,9 +185,11 @@ impl Vendor {
                 if !component(name)
                     || name.starts_with('-')
                     || table.contains_key("workspace")
-                    || packages.len() >= 8
+                    || packages.len() >= DEPENDENCY_LIMIT
                 {
-                    return Err("外部库目前限单包、最多八个直接依赖。".into());
+                    return Err(format!(
+                        "外部库目前限单包，至多 {DEPENDENCY_LIMIT} 个直接依赖。"
+                    ));
                 }
                 packages.insert(name.clone(), version.to_string());
             }

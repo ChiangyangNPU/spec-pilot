@@ -6,14 +6,19 @@ use crate::{
     entry, Entry,
 };
 use serde::{Deserialize, Serialize};
+use specpilot_core::limits::{PROJECT_FILES, PROJECT_LIMIT};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
 };
 
-/// 一个快照最多包含 128 个清单和源码文件，正文总量限制为 4 MiB。
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// 正文总预算超限的原因，数字与 [`PROJECT_LIMIT`] 的取值保持一致。
+///
+/// 返回 String 而不是 &'static str，因为上限集中在核心常量里定义，不在本处重复字面量。
+pub(super) fn over_budget() -> String {
+    format!("工程超过 {} MiB。", PROJECT_LIMIT / 1024 / 1024)
+}
 
 /// 单文件兼容旧交付 JSON，Cargo 使用显式版本键保存排序后的项目相对路径。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +53,9 @@ pub(super) fn component(name: &str) -> bool {
 
 /// 从父目录向下枚举，读取前阻止重解析目录。空目录同样计入遍历预算。
 ///
+/// 文件数与正文总量沿用 [`PROJECT_FILES`] 与 [`PROJECT_LIMIT`]，清单、源码和 vendor
+/// 目录源共用同一份预算。
+///
 /// # Errors
 /// 对超预算、特殊文件或路径歧义立即停止，不产生部分快照。
 fn scan(
@@ -64,7 +72,9 @@ fn scan(
     }
     let mut seen = BTreeSet::new();
     for item in fs::read_dir(root.join(dir)).map_err(|_| "无法读取源码目录。")? {
-        *budget = budget.checked_sub(1).ok_or("源码目录项超过 256。")?;
+        *budget = budget
+            .checked_sub(1)
+            .ok_or_else(|| format!("源码目录项超过 {}。", 2 * PROJECT_FILES))?;
         let child = item
             .map_err(|_| "无法读取源码项。")?
             .file_name()
@@ -82,21 +92,15 @@ fn scan(
             {
                 scan(root, &name, files, budget, remaining)?
             }
-            Entry::File
-                if child.strip_suffix(".rs").is_some_and(component) && files.len() < 128 =>
-            {
+            Entry::File if child.strip_suffix(".rs").is_some_and(component) => {
+                if files.len() >= PROJECT_FILES {
+                    return Err(format!("工程超过 {PROJECT_FILES} 个文件。"));
+                }
                 let text = read(root, &name).map_err(|_| format!("无法安全读取 {name}。"))?;
-                *remaining = remaining
-                    .checked_sub(text.len())
-                    .ok_or("工程超过 4 MiB。")?;
+                *remaining = remaining.checked_sub(text.len()).ok_or_else(over_budget)?;
                 files.insert(name, text);
             }
-            _ => {
-                return Err(
-                    "源码目录仅支持普通 .rs 文件和模块目录，最多 127 个文件，不支持 src/bin。"
-                        .into(),
-                )
-            }
+            _ => return Err("源码目录仅支持普通 .rs 文件和模块目录，不支持 src/bin。".into()),
         }
     }
     Ok(())
@@ -119,9 +123,9 @@ impl Source {
         let text = read(root, "Cargo.toml").map_err(|_| "无法安全读取 Cargo.toml。")?;
         let layout = CargoLayout::members(&text)?;
         let vendor = crate::vendor::Vendor::parse(&text)?;
-        let mut remaining = MAX_BYTES - text.len();
+        let mut remaining = PROJECT_LIMIT - text.len();
         let mut files = BTreeMap::from([("Cargo.toml".into(), text)]);
-        let mut budget = 256;
+        let mut budget = 2 * PROJECT_FILES;
         for dir in &layout.packages {
             // 先检查中间目录，再读取成员清单。避免通过链接扩大根目录的读取范围。
             if !dir.is_empty() {
@@ -134,9 +138,7 @@ impl Source {
                 }
                 let key = relative(dir, "Cargo.toml");
                 let body = read(root, &key).map_err(|_| format!("无法读取 {key}。"))?;
-                remaining = remaining
-                    .checked_sub(body.len())
-                    .ok_or("工程超过 4 MiB。")?;
+                remaining = remaining.checked_sub(body.len()).ok_or_else(over_budget)?;
                 files.insert(key, body);
             }
             if ["build.rs", "examples", "benches"]
@@ -183,8 +185,13 @@ impl Source {
         let Self::Cargo { cargo_v1: files } = self else {
             return Ok(None);
         };
-        if files.len() > 128 || files.values().map(String::len).sum::<usize>() > MAX_BYTES {
-            return Err("清单及源码超过 128 个文件或 4 MiB。".into());
+        if files.len() > PROJECT_FILES
+            || files.values().map(String::len).sum::<usize>() > PROJECT_LIMIT
+        {
+            return Err(format!(
+                "清单及源码超过 {PROJECT_FILES} 个文件或 {} MiB。",
+                PROJECT_LIMIT / 1024 / 1024
+            ));
         }
         CargoLayout::members(files.get("Cargo.toml").ok_or("缺少清单。")?)?
             .verify(files)
@@ -228,6 +235,96 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 成员数、文件数和目录项都超过旧上限的虚拟工作区照常加载：二十个成员、三百余个文件。
+    #[test]
+    fn large_workspace_is_loaded() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let members = (0..19)
+            .map(|i| format!("\"crates/lib{i}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        fs::create_dir_all(root.join("crates/app/src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[workspace]\nmembers = [\"crates/app\",{members}]\nresolver = \"2\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("crates/app/Cargo.toml"),
+            "[package]\nname='app'\nversion='0.1.0'\nedition='2021'\n\n[dependencies]\nlib0 = { path = \"../lib0\" }\n",
+        )
+        .unwrap();
+        fs::write(root.join("crates/app/src/main.rs"), "fn main() {}").unwrap();
+        for i in 0..19 {
+            let dir = root.join(format!("crates/lib{i}/src"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                root.join(format!("crates/lib{i}/Cargo.toml")),
+                format!("[package]\nname='lib{i}'\nversion='0.1.0'\nedition='2021'\n"),
+            )
+            .unwrap();
+            let mut library = String::new();
+            for m in 0..14 {
+                library.push_str(&format!("pub mod m{m};\n"));
+                fs::write(
+                    dir.join(format!("m{m}.rs")),
+                    "pub fn value() -> usize { 0 }",
+                )
+                .unwrap();
+            }
+            fs::write(dir.join("lib.rs"), library).unwrap();
+        }
+        let snapshot = Source::load(root).unwrap();
+        assert_eq!(snapshot.package().unwrap().as_deref(), Some("app"));
+        let Source::Cargo { cargo_v1 } = &snapshot else {
+            panic!("应当加载为 Cargo 工作区");
+        };
+        assert!(cargo_v1.len() > 256, "{}", cargo_v1.len());
+    }
+
+    /// 超过旧 1 MiB 上限的模块照常载入，并按编号发布后读回；单文件与工程总预算共用 64 MiB。
+    #[test]
+    fn large_module_is_loaded_and_published() {
+        const MIB: usize = 1024 * 1024;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='big'\nversion='0.1.0'\nedition='2021'\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/main.rs"), "mod table;\nfn main() {}\n").unwrap();
+        let table = format!("pub static TABLE: &str = \"{}\";\n", "x".repeat(2 * MIB));
+        fs::write(root.join("src/table.rs"), &table).unwrap();
+        let snapshot = Source::load(root).unwrap();
+        let Source::Cargo { cargo_v1 } = &snapshot else {
+            panic!("应当加载为 Cargo 工作区");
+        };
+        assert_eq!(cargo_v1.get("src/table.rs"), Some(&table));
+        // 主入口排第一，其余路径有序，发布只认快照里的编号。
+        let index = snapshot
+            .entries()
+            .iter()
+            .position(|(name, _)| *name == "src/table.rs")
+            .unwrap();
+        let grown = format!("{table}// 追加\n");
+        snapshot.publish(root, index, &grown).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("src/table.rs")).unwrap(),
+            grown
+        );
+        // 单个文件仍受工程总预算约束：超出的文件按长度拒绝，不读入。稀疏文件免去写 64 MiB。
+        fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("src/table.rs"))
+            .unwrap()
+            .set_len(PROJECT_LIMIT as u64 + 1)
+            .unwrap();
+        assert!(Source::load(root).is_err());
+    }
+
     /// 防止链接、任意依赖以及清单失效时悄悄走单文件模式。
     #[test]
     fn reject_incomplete_scope() {

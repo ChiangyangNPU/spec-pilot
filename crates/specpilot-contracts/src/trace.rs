@@ -5,6 +5,7 @@ use crate::{
     Documents, Row,
 };
 use serde::Serialize;
+use specpilot_core::limits::TRACE_LIMIT;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 一行对应一项源需求，缺口与独立的 G1～G6 诊断同时保留。
@@ -41,29 +42,11 @@ fn names(text: &str, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-/// 限制关联展开前的工作量。超预算统一返回错误，不截断需求范围。
-///
-/// # Errors
-/// 单表超过 512 行或表格单元过长时拒绝生成矩阵。
-fn table(text: &str) -> Result<Vec<Row>, String> {
-    let result = rows(text);
-    if result.len() > 512
-        || result
-            .iter()
-            .any(|r| r.cells.iter().map(String::len).sum::<usize>() > 8192)
-    {
-        return Err("矩阵仅支持每份文档 512 个表格行，每行最多 8192 字节。".into());
-    }
-    Ok(result)
-}
-
 /// 从已核对的源文件收集显式任务位置。仅记录完整独占行，普通正文不作为引用。
 ///
-/// # Errors
-/// 标注超量时告知用户收敛范围，避免复制过多路径。
-fn markers(files: &[(&str, &str)]) -> Result<BTreeMap<String, Vec<String>>, String> {
+/// 标注数量随源码规模增长，只受工程自身的文件上限约束，不另设计数上限。
+fn markers(files: &[(&str, &str)]) -> BTreeMap<String, Vec<String>> {
     let mut locations: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut count = 0;
     for &(path, body) in files {
         // 仅认包根后的首个 src 或 tests，避免把集成测试里的嵌套 src 当实现。
         if path
@@ -80,10 +63,6 @@ fn markers(files: &[(&str, &str)]) -> Result<BTreeMap<String, Vec<String>>, Stri
                 .strip_prefix("// specpilot: ")
                 .filter(|s| task_id(s))
             {
-                count += 1;
-                if count > 1024 || key.len() > 64 {
-                    return Err("源码任务标注超过矩阵预算。".into());
-                }
                 locations
                     .entry(key.to_string())
                     .or_default()
@@ -91,48 +70,81 @@ fn markers(files: &[(&str, &str)]) -> Result<BTreeMap<String, Vec<String>>, Stri
             }
         }
     }
-    Ok(locations)
+    locations
+}
+
+/// 取指定章节内每个编号的首行，与逐行查找的结果一致。
+fn first<'a>(rows: &'a [Row], section: &str) -> BTreeMap<&'a str, &'a Row> {
+    let mut map = BTreeMap::new();
+    for row in rows.iter().filter(|r| r.section.contains(section)) {
+        map.entry(row.get(0)).or_insert(row);
+    }
+    map
 }
 
 impl Documents {
     /// 使用与追踪矩阵相同的源码位置规则，空任务或异常标注不予通过。
     pub fn trace_complete(&self, files: &[(&str, &str)]) -> bool {
         let tasks = self.coding_tasks();
-        !tasks.is_empty()
-            && markers(files).is_ok_and(|map| tasks.iter().all(|k| map.contains_key(k)))
+        !tasks.is_empty() && {
+            let locations = markers(files);
+            tasks.iter().all(|k| locations.contains_key(k))
+        }
     }
     /// 按源需求定义顺序建立关系。调用者只可传入同一版本的用例观测。
     ///
     /// # Errors
-    /// 规模超过显示预算时拒绝，绝不以部分结果估算覆盖。
+    /// 展开后的返回体超过 [`TRACE_LIMIT`] 时拒绝，绝不以部分结果估算覆盖。
     pub fn trace(
         &self,
         files: &[(&str, &str)],
         results: &BTreeMap<String, bool>,
     ) -> Result<Vec<TraceRow>, String> {
-        let req = table(&self.0[1])?;
-        let design = table(&self.0[2])?;
-        let work = table(&self.0[3])?;
-        let plan = table(&self.0[4])?;
-        let locations = markers(files)?;
+        let req = rows(&self.0[1]);
+        let design = rows(&self.0[2]);
+        let work = rows(&self.0[3]);
+        let plan = rows(&self.0[4]);
+        let locations = markers(files);
         let defined: BTreeSet<_> = design
             .iter()
             .map(|r| r.get(0))
             .filter(|s| s.starts_with("M-") && ids(s).contains(s))
             .collect();
-        let tasks: Vec<_> = work
-            .iter()
-            .filter(|r| task_id(r.get(0)))
-            .map(|r| (r, ids(r.get(3))))
-            .collect();
-        let cases: Vec<_> = plan
-            .iter()
-            .filter(|r| r.get(0).starts_with("TC-") && ids(r.get(0)).contains(r.get(0)))
-            .map(|r| (r.get(0), ids(r.get(1))))
-            .collect();
+        let coverage = first(&design, "需求覆盖");
+        let matrix = first(&plan, "覆盖矩阵");
+        // 各类关系按被引用的编号建索引，每条需求只展开与自己相关的行，开销与输出成正比。
+        let mut interfaces: BTreeMap<&str, Vec<(usize, &str)>> = BTreeMap::new();
+        for (position, row) in design.iter().enumerate() {
+            if row.get(0).starts_with("IF-") {
+                interfaces
+                    .entry(row.get(1))
+                    .or_default()
+                    .push((position, row.get(0)));
+            }
+        }
+        let targets: Vec<BTreeSet<&str>> = work.iter().map(|r| ids(r.get(3))).collect();
+        let mut tasks: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (position, row) in work.iter().enumerate() {
+            if task_id(row.get(0)) {
+                for target in &targets[position] {
+                    tasks.entry(target).or_default().push(position);
+                }
+            }
+        }
+        let mut sources: Vec<(&str, BTreeSet<&str>)> = Vec::new();
+        let mut cases: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for row in &plan {
+            let key = row.get(0);
+            if key.starts_with("TC-") && ids(key).contains(key) {
+                for reference in ids(row.get(1)) {
+                    cases.entry(reference).or_default().push(sources.len());
+                }
+                sources.push((key, ids(row.get(1))));
+            }
+        }
         let mut seen = BTreeSet::new();
         let mut output = Vec::new();
-        let mut budget = 2_000_000usize;
+        let mut budget = TRACE_LIMIT;
         for row in req.iter().filter(|r| requirement(r.get(0))) {
             let id = row.get(0);
             let mut item = TraceRow {
@@ -148,30 +160,35 @@ impl Documents {
             if item.criteria.is_empty() {
                 item.gaps.push("缺少验收条件".into())
             }
-            if let Some(link) = design
-                .iter()
-                .find(|r| r.section.contains("需求覆盖") && r.get(0) == id)
-            {
+            if let Some(link) = coverage.get(id) {
                 item.modules = names(link.cells.last().map(String::as_str).unwrap_or(""), "M-");
             }
             if item.modules.is_empty() {
                 item.gaps.push("缺少设计模块".into())
             }
             let modules: BTreeSet<_> = item.modules.iter().map(String::as_str).collect();
-            item.interfaces = design
+            // 关联按各自文档的原始顺序列出，接口取设计表顺序，任务取任务表顺序。
+            let mut found: Vec<_> = modules
                 .iter()
-                .filter(|r| r.get(0).starts_with("IF-") && modules.contains(r.get(1)))
-                .map(|r| r.get(0).to_owned())
+                .filter_map(|module| interfaces.get(*module))
+                .flatten()
+                .copied()
                 .collect();
-            let mut covered = BTreeSet::new();
-            for (task, targets) in &tasks {
-                if targets.is_disjoint(&modules) {
-                    continue;
+            found.sort_unstable();
+            item.interfaces = found.into_iter().map(|(_, id)| id.to_owned()).collect();
+            let mut related: BTreeSet<usize> = BTreeSet::new();
+            for module in &modules {
+                if let Some(list) = tasks.get(*module) {
+                    related.extend(list.iter().copied());
                 }
+            }
+            let mut covered = BTreeSet::new();
+            for position in related {
+                let task = &work[position];
                 let key = task.get(0);
                 item.tasks.push(key.into());
                 if !task.get(1).starts_with("验证") {
-                    covered.extend(targets.intersection(&modules).copied());
+                    covered.extend(targets[position].intersection(&modules).copied());
                     if let Some(lines) = locations.get(key) {
                         item.code.extend(lines.iter().cloned());
                     } else {
@@ -179,17 +196,18 @@ impl Documents {
                     }
                 }
             }
-            for module in &item.modules {
-                if !defined.contains(module.as_str()) {
+            for module in &modules {
+                if !defined.contains(module) {
                     item.gaps.push(format!("{module} 未定义"))
-                } else if !covered.contains(module.as_str()) {
+                } else if !covered.contains(module) {
                     item.gaps.push(format!("{module} 缺少编码任务"))
                 }
             }
             let mut tested = BTreeSet::new();
-            for (key, refs) in &cases {
-                if refs.contains(id) {
-                    tested.extend(refs.iter().copied());
+            if let Some(list) = cases.get(id) {
+                for position in list {
+                    let (key, references) = &sources[*position];
+                    tested.extend(references.iter().copied());
                     item.cases.insert((*key).into(), results.get(*key).copied());
                 }
             }
@@ -201,10 +219,7 @@ impl Documents {
                     item.gaps.push(format!("{criterion} 未覆盖"))
                 }
             }
-            let mapping = plan
-                .iter()
-                .find(|r| r.section.contains("覆盖矩阵") && r.get(0) == id);
-            if mapping.is_none_or(|r| {
+            if matrix.get(id).is_none_or(|r| {
                 !ids(r.get(1))
                     .into_iter()
                     .eq(item.cases.keys().map(String::as_str))
@@ -268,7 +283,78 @@ mod tests {
                 .cases["TC-1"],
             Some(false)
         );
+        // 表格行数不再设限：五百一十三行任务表照常生成矩阵，与模块无关的任务不产生关联。
         docs.0[3] = "| T1 | 编码 |\n".repeat(513);
-        assert!(docs.trace(&files, &BTreeMap::new()).is_err());
+        let trace = docs.trace(&files, &BTreeMap::new()).unwrap();
+        assert_eq!(trace.len(), 2);
+        assert!(trace[0].tasks.is_empty());
+        assert!(trace[0].gaps.iter().any(|s| s.contains("缺少编码任务")));
+    }
+    /// 八千条需求、任务、用例和源码标注照常建立一一对应的关系：旧的 512 行、1024 个
+    /// 标注和 200 万字节预算都会在这里拒绝。
+    #[test]
+    fn large_matrix_is_built() {
+        const COUNT: usize = 8000;
+        let mut docs = Documents::default();
+        for i in 1..=COUNT {
+            docs.0[1] += &format!("| FR-{i} | 名称 | 说明 | AC-{i} 可测 |\n");
+            docs.0[2] += &format!("| M-{i} | 模块 |\n| IF-{i} | M-{i} |\n");
+            if i == 1 {
+                docs.0[2] += "## 需求覆盖\n";
+            }
+            docs.0[2] += &format!("| FR-{i} | M-{i} |\n");
+            docs.0[3] += &format!("| T{i} | 编码 | 说明 | M-{i} |\n");
+            docs.0[4] += &format!("| TC-{i} | FR-{i}、AC-{i} |\n");
+            if i == 1 {
+                docs.0[4] += "## 需求覆盖矩阵\n";
+            }
+            docs.0[4] += &format!("| FR-{i} | TC-{i} |\n");
+        }
+        let source = (1..=COUNT)
+            .map(|i| format!("// specpilot: T{i}\n"))
+            .collect::<String>();
+        let files = [("src/lib.rs", source.as_str())];
+        assert!(docs.trace_complete(&files));
+        let trace = docs.trace(&files, &BTreeMap::new()).unwrap();
+        assert_eq!(trace.len(), COUNT);
+        assert!(
+            trace.iter().all(|item| item.gaps.is_empty()),
+            "{:?}",
+            trace[7]
+        );
+        assert_eq!(
+            trace[COUNT - 1].code,
+            [format!("T{COUNT} · src/lib.rs:{COUNT}")]
+        );
+        assert_eq!(trace[COUNT - 1].interfaces, [format!("IF-{COUNT}")]);
+    }
+    /// 同一模块挂上两万个任务时，每条需求都会带出全部任务和源码位置；返回体超过预算
+    /// 直接报告，不拿部分行冒充完整覆盖。
+    #[test]
+    fn expansion_is_bounded() {
+        const TASKS: usize = 20_000;
+        let mut docs = Documents::default();
+        docs.0[1] = (1..=4)
+            .map(|i| format!("| FR-{i} | 名称 | 说明 | AC-{i} 可测 |\n"))
+            .collect();
+        docs.0[2] = "| M-1 | 模块 |\n## 需求覆盖\n".to_owned();
+        docs.0[2] += &(1..=4)
+            .map(|i| format!("| FR-{i} | M-1 |\n"))
+            .collect::<String>();
+        docs.0[3] = (1..=TASKS)
+            .map(|i| format!("| T{i} | 编码 | 说明 | M-1 |\n"))
+            .collect();
+        let source = (1..=TASKS)
+            .map(|i| format!("// specpilot: T{i}\n"))
+            .collect::<String>();
+        let files = [("src/lib.rs", source.as_str())];
+        let error = docs.trace(&files, &BTreeMap::new()).unwrap_err();
+        assert!(error.contains("矩阵关联过多"), "{error}");
+        // 少一条需求时返回体落在预算之内，全部任务照常带出。
+        docs.0[1] = "| FR-1 | 名称 | 说明 | AC-1 可测 |\n".into();
+        docs.0[2] = "| M-1 | 模块 |\n## 需求覆盖\n| FR-1 | M-1 |\n".into();
+        let trace = docs.trace(&files, &BTreeMap::new()).unwrap();
+        assert_eq!(trace[0].tasks.len(), TASKS);
+        assert_eq!(trace[0].code.len(), TASKS);
     }
 }

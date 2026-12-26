@@ -5,7 +5,7 @@ use crate::{
     workspace::{Permission, Plan, Workspace},
 };
 use serde::Deserialize;
-use specpilot_core::limits::OUTPUT_LIMIT;
+use specpilot_core::limits::{CASE_GRACE, COMPILE_TIMEOUT, OUTPUT_LIMIT, TEST_TIMEOUT};
 use specpilot_workspace::Source;
 use std::{
     collections::BTreeMap,
@@ -26,7 +26,8 @@ pub struct Expectation {
     pub stdout: String,
     /// 可为非零的预期进程退出码。
     pub exit: i32,
-    /// 包括启动开销在内的上限，单位毫秒。
+    /// 包括启动开销在内的上限，单位毫秒，至多 [`specpilot_core::limits::CASE_LIMIT`]。
+    /// 运行器的硬超时跟随此值并留出余量。
     pub ms: u64,
 }
 
@@ -87,6 +88,14 @@ fn capture(stream: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Re
             .read_to_end(&mut bytes)?;
         Ok(bytes)
     })
+}
+
+/// 行为用例的硬超时，单位秒：用例声明的预算加上固定余量。
+///
+/// 旧实现固定 10 秒，与声明值无关，一条需要等待外部资源的用例无从声明更长的预算。
+/// 进程超过声明预算即判失败，余量只保证它有机会自行退出并留下诊断。
+fn case_timeout(declared_ms: u64) -> u64 {
+    declared_ms / 1000 + CASE_GRACE.as_secs()
 }
 
 /// 轮询真实退出状态，每次调用只拥有本次进程树。诊断不写入项目记录。
@@ -269,7 +278,7 @@ fn cargo_targets(
         };
         log(&format!("cargo {action} · {scope} · 离线"));
         // Cargo 元数据只用于定位产物，向用户展示 stderr 诊断与命令状态。
-        let reading = observe(&mut cmd, cancel, 60, &mut |line| {
+        let reading = observe(&mut cmd, cancel, COMPILE_TIMEOUT.as_secs(), &mut |line| {
             if !line.starts_with("{\"reason\":") {
                 log(line)
             }
@@ -429,7 +438,7 @@ impl RustRunner {
                 cmd
             }
         };
-        let reading = observe(&mut cmd, cancel, 60, &mut log)?;
+        let reading = observe(&mut cmd, cancel, COMPILE_TIMEOUT.as_secs(), &mut log)?;
         codes.push((action.into(), reading.code));
         if reading.code != 0 {
             return Err(format!("{action} 失败，退出码 {}", reading.code));
@@ -473,7 +482,7 @@ impl RustRunner {
                     let reading = observe(
                         &mut single_build(&work, &compiler, test),
                         cancel,
-                        45,
+                        COMPILE_TIMEOUT.as_secs(),
                         &mut log,
                     )?;
                     codes.push((name.into(), reading.code));
@@ -502,7 +511,7 @@ impl RustRunner {
             log(&format!("测试程序 #{}", index + 1));
             let mut cmd = Command::new(path);
             work.configure(&mut cmd);
-            let tests = observe(&mut cmd, cancel, 20, &mut log)?;
+            let tests = observe(&mut cmd, cancel, TEST_TIMEOUT.as_secs(), &mut log)?;
             codes.push((format!("unit-{}", index + 1), tests.code));
             let output = String::from_utf8_lossy(&tests.output);
             let summary = output
@@ -527,7 +536,12 @@ impl RustRunner {
             log(&case.id);
             let mut cmd = Command::new(&program);
             work.configure(&mut cmd);
-            let r = observe(cmd.args(&case.args), cancel, 10, &mut log)?;
+            let r = observe(
+                cmd.args(&case.args),
+                cancel,
+                case_timeout(case.expected.ms),
+                &mut log,
+            )?;
             codes.push((format!("case-{}", index + 1), r.code));
             let expected = &case.expected;
             let passed = r.code == expected.exit
@@ -541,5 +555,22 @@ impl RustRunner {
             result.results.insert(case.id.clone(), (r, passed));
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 硬超时跟随用例声明的预算：不足一秒的用例只留余量，满额用例也留同样的余量。
+    #[test]
+    fn case_timeout_follows_the_declared_budget() {
+        use specpilot_core::limits::CASE_LIMIT;
+        assert_eq!(case_timeout(500), CASE_GRACE.as_secs());
+        assert_eq!(case_timeout(2_000), 2 + CASE_GRACE.as_secs());
+        assert_eq!(
+            case_timeout(CASE_LIMIT),
+            CASE_LIMIT / 1000 + CASE_GRACE.as_secs()
+        );
     }
 }
