@@ -2,6 +2,9 @@
  * 管理本仓库的构建产物。所有入口同步持锁，不传入任意清理路径。
  * 归档先写同卷临时目录，生成器完成校验后才替换固定文件；安装包只保留最近一次成功构建，
  * 更新包仍按版本独立留存。
+ * 目录布局：归档根为仓库根 build/artifacts/，Cargo 缓存根为同级的 build/target/
+ * （由根 .cargo/config.toml 的 build.target-dir 指定）。二者并列而不嵌套，
+ * 使 cargo clean 只清缓存，不会连带删除已签名的归档。
  */
 import {
   copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
@@ -38,13 +41,29 @@ function directory(path, create = false) {
 }
 
 /**
+ * 定位仓库根 build/ 下的归档目录，并逐级确认每一层都是真实目录。
+ * 全新克隆时 build/ 尚未由 Cargo 创建，这里按需建立；任一级已是链接或非目录时中止。
+ * @param {string} root 仓库根目录。
+ * @param {...string} segments 接在 build/artifacts 之后的子目录，可为空。
+ * @returns {string} 已核对且必要时已创建的目录路径。
+ */
+function archiveDirectory(root, ...segments) {
+  let path = join(root, 'build')
+  directory(path, true)
+  for (const segment of ['artifacts', ...segments]) {
+    path = join(path, segment)
+    directory(path, true)
+  }
+  return path
+}
+
+/**
  * 在仓库级独占锁内同步执行构建、更新或清理，失败时也释放自己取得的锁。
  * @param {string} root 仓库根目录。
  * @param {() => void} action 持锁操作，禁止在回调返回后继续异步写入。
  */
 export function withArtifactLock(root, action) {
-  const store = join(root, 'artifacts')
-  directory(store, true)
+  const store = archiveDirectory(root)
   const lock = join(store, '.build-lock')
   try {
     mkdirSync(lock)
@@ -87,7 +106,7 @@ function replaceInstallerFile(source, destination) {
 /**
  * 安装包只保留最近一次成功构建。新包就位后清理旧的随机版本目录和其他固定安装包；
  * 不识别的文件、目录和符号链接一律保留，避免误删维护者手动放入的内容。
- * @param {string} parent artifacts/installers 已核对的真实目录。
+ * @param {string} parent build/artifacts/installers 已核对的真实目录。
  * @param {string} current 本次刚发布成功的安装包文件名。
  */
 function pruneInstallerHistory(parent, current) {
@@ -120,8 +139,7 @@ export function publishArchive(root, kind, version, generate) {
   if (!['verified', 'installers', 'updates'].includes(kind) || !/^\d+\.\d+\.\d+$/.test(version)) {
     throw new Error('归档类别或版本错误。')
   }
-  const parent = join(root, 'artifacts', kind)
-  directory(parent, true)
+  const parent = archiveDirectory(root, kind)
   const temp = mkdtempSync(join(parent, '.partial-'))
   try {
     generate(temp)
@@ -217,7 +235,7 @@ function retiredVerification(path) {
  * @returns {string[]} 实际处理或预览的绝对路径。
  */
 export function cleanCache(root, {scheduled = false, verified = false, all = false, dryRun = false, now = Date.now()} = {}) {
-  const target = join(root, 'target')
+  const target = join(root, 'build', 'target')
   if (!directory(target)) return []
   if (!cargoCache(target)) throw new Error('缺少 Cargo 缓存标记，停止清理。')
   const stamp = join(target, '.specpilot-sweep')

@@ -83,6 +83,7 @@ jobs:
       - run: cargo build --workspace --locked
 
   # 手动运行时才构建测试安装包。只上传 Actions 临时产物，不创建 Release。
+  # 产物路径以仓库根为基准：Cargo 目标目录由根 .cargo/config.toml 指到 build/target。
   package:
     name: Package / ${{ matrix.os }}
     if: github.event_name == 'workflow_dispatch'
@@ -94,10 +95,10 @@ jobs:
         include:
           - os: macos-latest
             script: dist:tauri:mac
-            artifact: target/release/bundle/dmg/SpecPilot_*.dmg
+            artifact: build/target/release/bundle/dmg/SpecPilot_*.dmg
           - os: windows-latest
             script: dist:tauri:win
-            artifact: target/release/bundle/nsis/SpecPilot_*-setup.exe
+            artifact: build/target/release/bundle/nsis/SpecPilot_*-setup.exe
     steps:
       - uses: actions/checkout@v6
         with:
@@ -116,13 +117,13 @@ jobs:
       - name: Verify macOS bundle and disk image
         if: runner.os == 'macOS'
         run: |
-          codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/SpecPilot.app
-          hdiutil verify target/release/bundle/dmg/SpecPilot_*.dmg
+          codesign --verify --deep --strict --verbose=2 build/target/release/bundle/macos/SpecPilot.app
+          hdiutil verify build/target/release/bundle/dmg/SpecPilot_*.dmg
       - name: Check Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $files = @(Get-ChildItem target/release/bundle/nsis/SpecPilot_*-setup.exe -File)
+          $files = @(Get-ChildItem build/target/release/bundle/nsis/SpecPilot_*-setup.exe -File)
           if ($files.Count -ne 1 -or $files[0].Length -eq 0) { throw "Expected one non-empty NSIS installer" }
           Get-FileHash $files[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v6

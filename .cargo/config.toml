@@ -1,0 +1,7 @@
+# 构建缓存与本机归档统一放在仓库根 build/ 下，二者并列、互不嵌套：
+#   build/target     Cargo 构建缓存，可随时重新编译
+#   build/artifacts  首装包、更新包与验证包，由 npm 脚本归档
+# 相对路径以本文件所在 .cargo/ 的上级目录（仓库根）为基准，在仓库内任意子目录运行 cargo 均生效。
+# 详见 docs/构建产物管理详细设计.md。
+[build]
+target-dir = "build/target"

@@ -44,7 +44,7 @@ function verifyMac(bundle, version) {
 
 /**
  * 编译并校验指定平台的产物。失败直接结束，避免将历史包误作本次结果。
- * 自定义 Cargo 目录仅供产物读取，自动清理仅限仓库默认 target。
+ * 自定义 Cargo 目录仅供产物读取，自动清理仅限仓库默认的 build/target。
  */
 function buildDesktop() {
   const windows = mode === 'win'
@@ -53,7 +53,7 @@ function buildDesktop() {
   const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {cwd: desktop}))
   const version = metadata.packages.find(pkg => pkg.name === 'specpilot-desktop').version
   const target = metadata.target_directory
-  const local = resolve(target) === join(root, 'target')
+  const local = resolve(target) === join(root, 'build', 'target')
   if (local && lstatSync(target, {throwIfNoEntry: false})?.isSymbolicLink()) throw new Error('拒绝使用链接的 target。')
   const bundle = join(target, 'release', 'bundle')
   const config = windows ? [] : ['--config', 'src-tauri/tauri.local-mac.json']

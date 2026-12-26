@@ -106,9 +106,9 @@ npm test
 
 ## 测试安装包
 
-在 `apps/desktop/` 执行 `npm ci --ignore-scripts` 后，在 macOS 运行 `npm run dist:tauri:mac`，在 Windows 运行 `npm run dist:tauri:win`。首装包以固定文件名归档到仓库根 `artifacts/installers/`，重复打包验包通过后原地替换，只保留最近一份并自动清理旧的随机版本目录；暂存产物位于 `target/release/bundle/`。macOS 测试包使用临时签名，Windows 脚本未配置发布者证书。更新包由维护者在本机单独签名并归档到 `artifacts/updates/`。完整步骤见[打包发布](../../docs/打包发布.md)。
+在 `apps/desktop/` 执行 `npm ci --ignore-scripts` 后，在 macOS 运行 `npm run dist:tauri:mac`，在 Windows 运行 `npm run dist:tauri:win`。构建缓存与本机归档统一放在仓库根 `build/` 下：Cargo 目标目录是 `build/target/`（由根 `.cargo/config.toml` 指定），归档是 `build/artifacts/`。首装包以固定文件名归档到 `build/artifacts/installers/`，重复打包验包通过后原地替换，只保留最近一份并自动清理旧的随机版本目录；暂存产物位于 `build/target/release/bundle/`。macOS 测试包使用临时签名，Windows 脚本未配置发布者证书。更新包由维护者在本机单独签名并归档到 `build/artifacts/updates/`。完整步骤见[打包发布](../../docs/打包发布.md)。
 
-macOS 日常验证用 `npm run dist:tauri:dir`，只保留 `artifacts/verified/SpecPilot.app.tar.gz`。运行 `npm run cache:clean -- --dry-run` 预览增量清理，加 `--all` 预览深度清理。实际执行时移除 `--dry-run`。详见[构建产物管理](../../docs/构建产物管理详细设计.md)。
+macOS 日常验证用 `npm run dist:tauri:dir`，只保留 `build/artifacts/verified/SpecPilot.app.tar.gz`。运行 `npm run cache:clean -- --dry-run` 预览增量清理，加 `--all` 预览深度清理；`cargo clean` 只清 `build/target/`，不会波及归档。实际执行时移除 `--dry-run`。详见[构建产物管理](../../docs/构建产物管理详细设计.md)。
 
 ## 当前边界
 

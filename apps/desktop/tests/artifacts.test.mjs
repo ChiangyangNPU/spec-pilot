@@ -40,15 +40,16 @@ function fixture(t) {
     rmSync(root, {recursive: true})
   }
   t.after(dispose)
-  mkdirSync(join(root, 'artifacts'))
-  cache(join(root, 'target'))
+  // 归档与 Cargo 缓存并列放在仓库根 build/ 下，与真实仓库布局一致。
+  mkdirSync(join(root, 'build', 'artifacts'), {recursive: true})
+  cache(join(root, 'build', 'target'))
   return root
 }
 
 /** 验证失败或空文件不能覆盖已验包，随后成功只保留一份。 */
 function latest(t) {
   const root = fixture(t)
-  const verified = join(root, 'artifacts', 'verified')
+  const verified = join(root, 'build', 'artifacts', 'verified')
   const path = publishArchive(root, 'verified', version, dir => writeFileSync(join(dir, app), 'first'))
   /** 模拟压缩写入后验包失败，避免把半成品暴露为最新版本。 */
   function interrupted(dir) {
@@ -66,7 +67,7 @@ function latest(t) {
 /** 相同版本重复打包只保留一份固定安装包，并清理历史随机目录；更新包继续独立留存。 */
 function installers(t) {
   const root = fixture(t)
-  const installers = join(root, 'artifacts', 'installers')
+  const installers = join(root, 'build', 'artifacts', 'installers')
   const fixed = join(installers, 'SpecPilot_0.0.1_x64-setup.exe')
   const file = join(root, 'SpecPilot_0.0.1_x64-setup.exe')
   writeFileSync(file, 'invalid')
@@ -102,7 +103,7 @@ function installers(t) {
 
   const update = publishArchive(root, 'updates', version, dir => writeFileSync(join(dir, 'latest.json'), '{}'))
   assert.throws(() => publishArchive(root, 'updates', version, () => assert.fail('签名失败')), /签名失败/)
-  assert.equal(readdirSync(join(root, 'artifacts', 'updates')).length, 1)
+  assert.equal(readdirSync(join(root, 'build', 'artifacts', 'updates')).length, 1)
   cleanCache(root, {all: true})
   assert.ok(existsSync(first) && existsSync(notes) && existsSync(join(update, 'latest.json')))
 }
@@ -110,7 +111,7 @@ function installers(t) {
 /** 失败后释放独占锁，重入失败不能解开外层锁。 */
 function locking(t) {
   const root = fixture(t)
-  const lock = join(root, 'artifacts', '.build-lock')
+  const lock = join(root, 'build', 'artifacts', '.build-lock')
   /** 外层操作遇到第二个任务时仍持锁，随后模拟构建报错。 */
   function interrupted() {
     assert.throws(() => withArtifactLock(root, () => assert.fail()), /已有构建/)
@@ -125,7 +126,7 @@ function locking(t) {
 /** 首次执行和满七天分别清理，未到期仍在成功验证后退役旧提交目录。 */
 function schedule(t) {
   const root = fixture(t)
-  const target = join(root, 'target')
+  const target = join(root, 'build', 'target')
   const now = Date.UTC(2026, 11, 1)
   const week = 604800000
   const old = join(target, 'verified-8d2cc14')
@@ -144,7 +145,7 @@ function schedule(t) {
 /** 预览不更新时钟，手动增量清理与深度清理都保护归档、旧更新包和未知目录。 */
 function preview(t) {
   const root = fixture(t)
-  const target = join(root, 'target')
+  const target = join(root, 'build', 'target')
   const inc = cache(target, 'debug')
   const release = join(target, 'release')
   const unknown = join(target, 'verified-abcdef0')
@@ -169,7 +170,7 @@ function preview(t) {
 /** 任何清理候选的祖先为链接时整份计划中止，不能删除该链接指向的缓存。 */
 function links(t) {
   const root = fixture(t)
-  const target = join(root, 'target')
+  const target = join(root, 'build', 'target')
   const outside = join(root, 'outside')
   const saved = cache(outside)
   const inc = cache(target, 'debug')
@@ -177,23 +178,41 @@ function links(t) {
   symlinkSync(outside, join(target, 'x86_64-pc-windows-msvc'), type)
   assert.throws(() => cleanCache(root), /链接/)
   assert.ok(existsSync(saved) && existsSync(inc))
-  symlinkSync(outside, join(root, 'artifacts', 'verified'), type)
+  symlinkSync(outside, join(root, 'build', 'artifacts', 'verified'), type)
   assert.throws(() => publishArchive(root, 'verified', version, () => assert.fail()), /链接/)
   // 安装包目录被替换为链接时，替换和历史清理都不得穿过链接删除目标内容。
-  symlinkSync(outside, join(root, 'artifacts', 'installers'), type)
+  symlinkSync(outside, join(root, 'build', 'artifacts', 'installers'), type)
   const installerSource = join(root, 'SpecPilot_0.0.1_x64-setup.exe')
   writeFileSync(installerSource, 'MZ')
   assert.throws(() => archiveInstaller(root, version, installerSource), /链接/)
   assert.throws(() => publishArchive(root, '../outside', version, () => assert.fail()), /类别/)
+  // build/ 本身被替换为链接时同样中止，不在链接目标内创建归档目录。
+  const linked = mkdtempSync(join(tmpdir(), 'specpilot-artifacts-'))
+  t.after(() => rmSync(linked, {recursive: true}))
+  symlinkSync(outside, join(linked, 'build'), type)
+  assert.throws(() => withArtifactLock(linked, () => assert.fail()), /链接/)
+  assert.ok(!existsSync(join(outside, 'artifacts')))
 }
 
 /** 缺少 Cargo 标记时不把同名用户文件夹当作可回收缓存。 */
 function unmarked(t) {
   const root = fixture(t)
-  const target = join(root, 'target')
+  const target = join(root, 'build', 'target')
   writeFileSync(join(target, 'CACHEDIR.TAG'), 'user data')
   assert.throws(() => cleanCache(root, {all: true}), /标记/)
   assert.ok(existsSync(join(target, 'release')))
+}
+
+/** 全新克隆尚无 build/ 时，持锁入口按需建立归档目录，不创建 Cargo 缓存，也没有可清理的缓存。 */
+function fresh(t) {
+  const root = mkdtempSync(join(tmpdir(), 'specpilot-artifacts-'))
+  t.after(() => rmSync(root, {recursive: true}))
+  assert.ok(!existsSync(join(root, 'build')))
+  const lock = join(root, 'build', 'artifacts', '.build-lock')
+  withArtifactLock(root, () => assert.ok(existsSync(lock)))
+  assert.ok(!existsSync(lock))
+  assert.ok(!existsSync(join(root, 'build', 'target')))
+  assert.deepEqual(cleanCache(root), [])
 }
 
 test('最新验证包原子替换与失败保留', latest)
@@ -203,3 +222,4 @@ test('定期清理与历史验证目录退役互相独立', schedule)
 test('预览、手动清理和深度清理', preview)
 test('不穿过链接且先完成全部检查', links)
 test('缺少 Cargo 标记时保护同名目录', unmarked)
+test('全新仓库按需创建归档目录且不建缓存目录', fresh)

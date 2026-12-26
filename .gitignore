@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 .python-version
 
+# 构建缓存与本机归档统一放在 build/，Cargo 目标目录由 .cargo/config.toml 指定。
+/build/
+# 旧布局的残留目录：其他开发机迁移完成并手动删除旧目录之前，继续忽略以免误提交。
 /target/
 /artifacts/
 /apps/desktop/node_modules/
