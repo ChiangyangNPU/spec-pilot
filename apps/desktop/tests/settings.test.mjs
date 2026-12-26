@@ -3207,3 +3207,43 @@ test('workbench connects pages without connecting teams and keeps designer draft
   assert.equal(await page.getAttribute('#recipe-focus','aria-pressed'),'false')
   assert.equal(await page.evaluate(() => window.teamCalls),undefined)
 })
+
+/**
+ * 知识/审批/Agent/流水线/追踪五个工作区工具栏中，链接式 .jump 按钮曾因
+ * .workspace .jump 的 margin-top:10px 在 flex 居中行内整体下移 5px。
+ * 这里以几何中心差锁定“同一水平线”，并保证独立成行的 jump 段前间距不被波及。
+ */
+test('toolbar jump actions align with solid buttons on one center line', async function toolbarAlignment(t) {
+  const page = await open(t, installDesktop, {home:true})
+  await page.setViewportSize({width:1280,height:800})
+  /** @type {{name:string,ref:string,jump:string}[]} 反馈的五组“实体按钮 + 跳转按钮”。 */
+  const groups = [
+    {name:'knowledge', ref:'#knowledge-refresh', jump:'#knowledge .jump[data-page="agent"]'},
+    {name:'review', ref:'#review-refresh', jump:'#review .jump[data-page="pipeline"]'},
+    {name:'agent', ref:'#agent-schedule', jump:'#agent .jump[data-page="center"]'},
+    {name:'pipeline', ref:'#pipe-refresh', jump:'#pipeline .jump[data-page="trace"]'},
+    {name:'trace', ref:'#trace-refresh', jump:'#trace .jump[data-page="center"]'}
+  ]
+  const metrics = await page.evaluate((defs) => {
+    // 业务区默认 hidden；这里只读取几何，统一展开让五个工具栏在同一文档内完成布局。
+    document.querySelectorAll('section.workspace').forEach((section) => { section.hidden = false })
+    return defs.map((g) => {
+      const ref = document.querySelector(g.ref)
+      const jump = document.querySelector(g.jump)
+      const rr = ref.getBoundingClientRect()
+      const jr = jump.getBoundingClientRect()
+      return {
+        name: g.name,
+        delta: Math.abs((jr.top + jr.height / 2) - (rr.top + rr.height / 2)),
+        jumpMarginTop: getComputedStyle(jump).marginTop
+      }
+    })
+  }, groups)
+  for (const metric of metrics) {
+    assert.equal(metric.jumpMarginTop, '0px', `${metric.name} 工具栏内的 jump 不应保留上外边距`)
+    assert.ok(metric.delta <= 1, `${metric.name} 跳转按钮与基准按钮中心偏差 ${metric.delta.toFixed(2)}px 应不超过 1px`)
+  }
+  // 非 .tools 内独立成行的 jump（如 Agent 区“管理项目知识”）仍保留 10px 段前距。
+  const standaloneMargin = await page.evaluate(() => getComputedStyle(document.querySelector('#agent .jump[data-page="knowledge"]')).marginTop)
+  assert.equal(standaloneMargin, '10px', '工具行修复不应影响正文流中独立 jump 的段前间距')
+})
