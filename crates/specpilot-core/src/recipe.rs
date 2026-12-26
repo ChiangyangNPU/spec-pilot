@@ -75,7 +75,7 @@ fn serial() -> u8 {
 pub struct StageReview {
     /// 评审所绑定的阶段材料。
     pub stage: crate::Stage,
-    /// 与模板一起冻结的单行问题，不解释为可执行指令。
+    /// 与模板一起冻结的问题，可换行分段，不解释为可执行指令。
     pub question: String,
 }
 

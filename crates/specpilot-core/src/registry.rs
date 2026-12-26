@@ -114,13 +114,13 @@ impl Step {
                 Ok(())
             }
             (Panel::Approval, None, Some(Action::Approval(question)), None)
-                if !question.trim().is_empty()
-                    && question.len() <= 1024
-                    && !question.chars().any(char::is_control) =>
+                if !question.trim().is_empty() && crate::human_text(question) =>
             {
                 Ok(())
             }
-            (Panel::Approval, _, _, _) => Err("审批问题须为非空单行且不超过 1024 字节。".into()),
+            (Panel::Approval, _, _, _) => {
+                Err("审批问题不能为空或超过 256 KiB，除换行外不能含控制符。".into())
+            }
             (Panel::Subflow, None, None, Some(v)) if v > 0 && v < version => Ok(()),
             (Panel::Subflow, _, _, _) => Err("子流程只可引用本项目已保存的较早版本。".into()),
             (Panel::Agent, Some(config), None, None) => {
@@ -211,5 +211,26 @@ mod tests {
         step.kind = Kind::Command(1);
         step.subflow = Some(1);
         assert!(step.validate_config(2).is_err());
+    }
+
+    /// 审批问题是单份人工文本：可换行分段、可长于旧的 1024 字节；空白、超限与控制符拒绝。
+    #[test]
+    fn approval_question_is_human_text() {
+        let definition = definitions()
+            .unwrap()
+            .iter()
+            .find(|item| item.panel == Panel::Approval)
+            .unwrap();
+        let mut step = definition.prototype.clone();
+        let long = format!("第一段核对要点\n第二段：{}", "问".repeat(70_000));
+        for (text, valid) in [
+            (long, true),
+            (" \n ".into(), false),
+            ("带\t制表符".into(), false),
+            ("a".repeat(TASK_LIMIT + 1), false),
+        ] {
+            step.action = Some(Action::Approval(text));
+            assert_eq!(step.validate_config(2).is_ok(), valid);
+        }
     }
 }

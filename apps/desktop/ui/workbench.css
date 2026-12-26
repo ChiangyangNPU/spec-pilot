@@ -142,7 +142,7 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 #recipe-stages b { color: var(--accent); }
 #recipe-stages small { margin: 0; }
 #recipe-stages span { font-size: 13px; line-height: 1.6; }
-#recipe-review { display: block; width: 100%; margin: 9px 0; padding: 9px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
+#recipe-review { display: block; width: 100%; margin: 9px 0; padding: 9px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); resize: vertical; min-height: 5.5em; max-height: 40vh; }
 #review-question { padding: 12px; background: var(--soft); border-left: 3px solid var(--accent); white-space: pre-wrap; }
 #recipe .tools { margin-block: 12px; }
 .flow-map { overflow: auto; background: var(--nav); border-radius: 12px; }
@@ -192,7 +192,8 @@ main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 .flow-map [data-state=Failed], .flow-map [data-state="检查失败"] { box-shadow: inset 4px 0 var(--remove); }
 .flow-map [data-state=Skipped], .flow-map [data-state=Blocked] { color: var(--muted); }
 #recipe-command, #recipe-question { margin-block: 14px; }
-#recipe-approval { width: min(100%,480px); padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#recipe-question label { display: block; }
+#recipe-approval { display: block; width: min(100%,480px); min-height: 4.5em; max-height: 40vh; resize: vertical; padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 #resume-target { max-width: 100%; }
 
 #templates { background: var(--nav); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }

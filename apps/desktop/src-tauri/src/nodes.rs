@@ -108,8 +108,12 @@ impl NodeHost for DesktopNodes {
             Action::Test => "单测 · 编译并运行全部单元测试",
             Action::Approval(_) => "人工审批",
         };
+        // 问题可长达一份单份文本，原生消息框不能滚动，与模型授权框一样只展示首尾。
         let notice = if let Action::Approval(question) = action {
-            format!("{id} · 仅同意本次节点继续，不代签阶段审批。\n\n模板中的审阅问题\n{question}")
+            format!(
+                "{id} · 仅同意本次节点继续，不代签阶段审批。\n\n模板中的审阅问题\n{}",
+                excerpt(question)
+            )
         } else {
             format!(
                 "{id} · {description}\n临时副本中的代码具有本机用户权限。仅允许已审阅的可信内容。"

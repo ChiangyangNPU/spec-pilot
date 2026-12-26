@@ -403,24 +403,33 @@ fn answer(root: &Path, store: &mut ProjectStore, stage: Stage, accept: bool) {
 /// 配置全部阶段并发布另一模板。真实单测与行为验证必须分开，附加问题不代替正式审批。
 #[test]
 fn stage_reviews_bind_frozen_inputs() {
+    use specpilot_core::limits::TASK_LIMIT;
     use specpilot_core::recipe::{Recipe, StageReview};
     use Stage::*;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut db = ProjectStore::open(root, root).unwrap();
+    // 问题可换行分段、可长于旧的 160 个字符，四个阶段全部照常保存与执行。
     let graph = Recipe {
         reviews: [Requirements, Design, Implementation, Test]
             .into_iter()
             .map(|stage| StageReview {
                 stage,
-                question: format!("{stage:?} 阶段是否兼容？"),
+                question: format!("{stage:?} 阶段是否兼容？\n第二段：{}", "字".repeat(200)),
             })
             .collect(),
         ..Default::default()
     };
-    for invalid in ["", " 空格", "两\n行", &"字".repeat(161)] {
+    let invalid = [
+        String::new(),
+        " 空格".to_owned(),
+        "空格 ".to_owned(),
+        "带\t制表符".to_owned(),
+        "a".repeat(TASK_LIMIT + 1),
+    ];
+    for invalid in invalid {
         let mut bad = graph.clone();
-        bad.reviews[1].question = invalid.into();
+        bad.reviews[1].question = invalid;
         assert!(db.recipe(root, Some(bad), true).is_err());
     }
     let mut duplicate = graph.clone();
@@ -1622,6 +1631,71 @@ fn resume_and_selective_retry() {
     }
 }
 
+/// 断点容量随任务数推导。七份带大量转义的满额回复超过旧的 4 MiB 固定上限，重开后断点
+/// 仍然有效；继续运行时全部复用，只向模型请求上次被拒绝的那一项。
+#[test]
+fn large_replies_are_resumable() {
+    use specpilot_core::limits::REPLY_LIMIT;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    let mut steps = vec![serde_json::json!({"kind":"Source","needs":[],"when":"Passed"})];
+    for n in 1..=8 {
+        steps.push(serde_json::json!({"kind":{"Agent":n},"needs":["Source"],"when":"Passed",
+            "agent":{"provider":"Claude","role":"Analyst","material":"Requirements","task":"列出边界"}}));
+    }
+    let all = (1..=8)
+        .map(|n| serde_json::json!({"Agent":n}))
+        .collect::<Vec<_>>();
+    steps.push(serde_json::json!({"kind":"Execute","needs":all,"when":"Passed"}));
+    let graph = serde_json::from_value::<specpilot_core::recipe::Recipe>(
+        serde_json::json!({"version":0,"parallel":1,"steps":steps}),
+    )
+    .unwrap();
+    db.recipe(root, Some(graph), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    // 每四个字节里有引号、反斜杠、换行和控制符，JSON 转义后膨胀到三倍。
+    let unit = "\"\\\n\u{1}";
+    let host = FakeNodes {
+        keep: true,
+        reject: Some("Agent(8)".into()),
+        reply: Some(unit.repeat(REPLY_LIMIT / unit.len())),
+        ..Default::default()
+    };
+    assert!(verify_with(root, &mut store, false, &host)
+        .unwrap_err()
+        .contains("拒绝"));
+    drop(store);
+    let path = std::fs::read_dir(root.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("runs.sqlite3");
+    let body = rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row("SELECT body FROM resume WHERE id=1", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap();
+    assert!(body.len() > 4 * 1024 * 1024, "{}", body.len());
+    let mut store = ProjectStore::open(root, root).unwrap();
+    let point = store.pipeline(root).unwrap().recovery.unwrap();
+    assert!(point.valid);
+    assert_eq!(point.completed.len(), 7);
+    assert_eq!(point.remaining, ["Agent(8)"]);
+    let second = FakeNodes {
+        keep: true,
+        resume: Some("Continue".into()),
+        ..Default::default()
+    };
+    let result = verify_with(root, &mut store, false, &second).unwrap();
+    assert!(result.contains("已复用") && !result.contains("本轮私有答复"));
+    assert_eq!(second.sent.lock().unwrap().len(), 1);
+}
+
 /// 未允许保存时不产生断点。文件变化、未知编号和损坏记录均不能重放或替代授权。
 #[test]
 fn stale_and_damaged_resume() {
@@ -1852,6 +1926,7 @@ fn controlled_command_failures() {
 /// 本机任务不能注入外部程序、调换操作类型或把用户确认编码进模板。
 #[test]
 fn controlled_graph_contract() {
+    use specpilot_core::limits::TASK_LIMIT;
     use specpilot_core::node::Action;
     let mut graph = local_graph();
     let mut data = serde_json::to_value(&graph).unwrap();
@@ -1861,7 +1936,7 @@ fn controlled_graph_contract() {
         None,
         Some(Action::Check),
         Some(Action::Approval(" ".into())),
-        Some(Action::Approval("a".repeat(1025))),
+        Some(Action::Approval("a".repeat(TASK_LIMIT + 1))),
     ] {
         graph.steps[1].action = action;
         assert!(graph.validate().is_err());

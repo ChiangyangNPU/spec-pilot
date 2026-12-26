@@ -126,14 +126,10 @@ impl Recipe {
                     "合并该阶段的评审问题。",
                 ));
             }
-            if question.is_empty()
-                || question.trim() != question
-                || question.chars().count() > 160
-                || question.chars().any(char::is_control)
-            {
+            if question.is_empty() || question.trim() != question || !crate::human_text(question) {
                 errors.push(issue(
                     None,
-                    "评审问题须为 1 至 160 个字符的单行文字，首尾不能留空。",
+                    "评审问题须为不超过 256 KiB 的文字，可换行分段，首尾不能留空。",
                     "请检查阶段卡片中的问题。",
                 ));
             }
@@ -343,6 +339,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Source, Docs]
         );
+    }
+
+    /// 阶段评审问题是单份人工文本：可换行分段、可长于旧的 160 个字符；首尾空白、
+    /// 超限与控制符仍作为结构错误报出。
+    #[test]
+    fn stage_review_question_is_human_text() {
+        let mut graph = Recipe::default();
+        let long = format!("第一段问题\n第二段：{}", "问".repeat(70_000));
+        graph.reviews = vec![crate::recipe::StageReview {
+            stage: crate::Stage::Design,
+            question: long,
+        }];
+        assert!(graph.validate().is_ok(), "{:?}", graph.validate().err());
+        for bad in [
+            "问题\n ".to_owned(),
+            "带\t制表符".to_owned(),
+            "a".repeat(crate::limits::TASK_LIMIT + 1),
+        ] {
+            graph.reviews[0].question = bad;
+            assert!(graph.validate().unwrap_err().contains("评审问题"));
+        }
     }
 
     /// 对照同一份子流程的真实展开结果，子图阻断不得因父出口选择全部已执行而被忽略。

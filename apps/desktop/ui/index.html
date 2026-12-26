@@ -363,7 +363,7 @@
           <h3>阶段编排</h3>
           <div id="recipe-stages" role="group" aria-label="选择需要评审的阶段"></div>
           <label for="recipe-review" id="recipe-label"></label>
-          <input id="recipe-review" maxlength="160" placeholder="留空沿用原流程，例如填写「是否兼容旧版接口？」">
+          <textarea id="recipe-review" rows="3" maxlength="262144" aria-labelledby="recipe-label" placeholder="留空沿用原流程，例如填写「是否兼容旧版接口？」"></textarea>
           <small id="recipe-guidance"></small>
         </section>
         <div class="design-grid">
@@ -447,8 +447,9 @@
                 <small>在临时副本运行固定 Rust 命令，失败将停止本次执行。根出口仍会重新验证。</small>
               </div>
               <div id="recipe-question" hidden>
-                <label>人工审批问题 <input type="text" id="recipe-approval" maxlength="1024" placeholder="例如，是否已核对接口变更？"></label>
-                <small>每次在原生窗口确认，不代签阶段审批。问题随模板保存，最多 1024 字节。</small>
+                <label for="recipe-approval">人工审批问题</label>
+                <textarea id="recipe-approval" rows="3" maxlength="262144" placeholder="例如，是否已核对接口变更？"></textarea>
+                <small>每次在原生窗口确认，不代签阶段审批。问题随模板保存，可换行分段，最多 256 KiB。</small>
               </div>
               <div id="recipe-agent" hidden>
                 <div class="tools">

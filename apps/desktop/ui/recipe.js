@@ -8,6 +8,16 @@ const stageContracts = {
 }
 
 /**
+ * 卡片、画布与对比里的只读标签只取问题首行并截断；完整问题保留在编辑框和原生授权框中。
+ * @param {string} text 模板中的审批或评审问题。
+ * @returns {string} 不含换行的短标签。
+ */
+function brief(text) {
+  const line = String(text).split('\n')[0]
+  return line.length > 60 ? line.slice(0, 60) + '…' : line
+}
+
+/**
  * 按固定顺序显示根模板中的附加问题，供预演和模板对比共用。
  * @param {object} graph 工作区草稿或冻结模板。
  * @returns {string[]} 问题按纯文本转义，空配置不改变旧摘要。
@@ -16,14 +26,14 @@ function describeReviews(graph) {
   const lines = []
   for (const [stage,[name]] of Object.entries(stageContracts)) {
     const review = graph.reviews?.find(item => item.stage === stage)
-    if (review) lines.push(name + '附加评审 · ' + JSON.stringify(review.question))
+    if (review) lines.push(name + '附加评审 · ' + JSON.stringify(brief(review.question)))
   }
   return lines
 }
 
 /** 固定操作与审阅问题共用只读文案，预演中不解释为任意命令。 */
 function actionName(action) {
-  return action?.Approval ?? ({Check:'代码检查',Build:'构建',Test:'单元测试'})[action]
+  return action?.Approval != null ? brief(action.Approval) : ({Check:'代码检查',Build:'构建',Test:'单元测试'})[action]
 }
 /**
  * 在 IPC 边界同时转换节点和每一条依赖，保持原图不变。
@@ -119,7 +129,7 @@ function initializeRecipe(bridge) {
       const stage = card.dataset.stage
       const review = graph?.reviews?.find(item => item.stage === stage)
       card.setAttribute('aria-pressed',String(selected === stage))
-      card.querySelector('span').textContent = review ? '评审 · ' + review.question : '无需附加评审'
+      card.querySelector('span').textContent = review ? '评审 · ' + brief(review.question) : '无需附加评审'
     }
     field('guidance').textContent = selected === 'Implementation'
       ? '添加后，自动流也将在单测完成后等待评审和放行，再进入行为测试。'

@@ -140,7 +140,11 @@ impl Snapshot {
         docs: &Documents,
     ) -> Result<Self, String> {
         let invalid = "断点已损坏或输入有变化，请从头执行。";
-        if body.len() > 4 * 1024 * 1024 || digest(&body) != checksum {
+        // 每个任务至多保存一份回复，控制符经 JSON 转义后至多六倍，另留任务编号与输入
+        // 摘要的余量。旧值固定 4 MiB：回复上限放开到 256 KiB 后，八份满额回复的运行就
+        // 无法续跑。
+        let budget = route.jobs.len() * (6 * REPLY_LIMIT + 512);
+        if body.len() > budget || digest(&body) != checksum {
             return Err(invalid.into());
         }
         let snapshot: Self = serde_json::from_str(&body).map_err(|_| invalid)?;

@@ -3,8 +3,12 @@ use crate::recipe::{Library, Recipe};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// 限制文件和序列化体积，避免导入时无界读取。
-pub const MAX_BYTES: usize = 1024 * 1024;
+/// 模板包的字节上限，与窗口可编辑的单个文件上限相同。
+///
+/// 导入的包会整份送入窗口预览全部引用版本，导出也由窗口发起，因此沿用窗口的上限。
+/// 旧值 1 MiB 按短任务估的：节点任务、角色提示词和自定义节点模板放开后，一个带几段长
+/// 提示的模板就会超出，既导不出也导不进。
+pub const MAX_BYTES: usize = crate::limits::EDIT_LIMIT;
 
 /// 图定义采用数组承载，防止重复版本在映射反序列化时被静默覆盖。
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,7 +43,7 @@ impl TemplateBundle {
     /// 文件超限、格式错误、未知字段或非法引用均拒绝。
     pub fn decode(input: &[u8]) -> Result<Self, String> {
         if input.len() > MAX_BYTES {
-            return Err("模板包不能超过 1 MiB。".into());
+            return Err(format!("模板包不能超过 {} MiB。", MAX_BYTES / 1024 / 1024));
         }
         let bundle: Self =
             serde_json::from_slice(input).map_err(|_| "模板 JSON 无效或含不支持的字段。")?;
@@ -55,18 +59,20 @@ impl TemplateBundle {
         self.ordered()?;
         let body = serde_json::to_vec_pretty(self).map_err(|_| "无法编码模板包。")?;
         if body.len() > MAX_BYTES {
-            return Err("模板包不能超过 1 MiB。".into());
+            return Err(format!("模板包不能超过 {} MiB。", MAX_BYTES / 1024 / 1024));
         }
         Ok(body)
     }
 
     /// 仅接受根图实际可达的版本，按旧版号升序排列，确保所有子引用先于父图。
     ///
+    /// 引用的版本数量不另设上限：随后解析引用闭包时按展开后的节点总量把关。
+    ///
     /// # Errors
     /// 拒绝未发布、重复、隐藏图以及任何违反正常保存规则的配置。
     fn ordered(&self) -> Result<Library, String> {
-        if self.format != 1 || self.root.version <= 0 || self.dependencies.len() >= 64 {
-            return Err("不支持的模板格式、根版号或依赖数量。".into());
+        if self.format != 1 || self.root.version <= 0 {
+            return Err("不支持的模板格式或根版号。".into());
         }
         let mut graphs = Library::new();
         for child in &self.dependencies {

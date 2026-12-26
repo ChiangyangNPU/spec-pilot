@@ -62,7 +62,10 @@ impl ImportState {
 fn read_bundle(path: &Path) -> Result<TemplateBundle, String> {
     let meta = fs::symlink_metadata(path).map_err(|_| "无法读取所选文件。")?;
     if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
-        return Err("请选择最大 1 MiB 的普通 JSON 文件。".into());
+        return Err(format!(
+            "请选择最大 {} MiB 的普通 JSON 文件。",
+            MAX_BYTES / 1024 / 1024
+        ));
     }
     let mut data = Vec::new();
     fs::File::open(path)

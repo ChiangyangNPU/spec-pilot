@@ -2,6 +2,7 @@
 use crate::{project::ProjectStore, StoreError};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use specpilot_core::limits::FILE_LIMIT;
 use specpilot_core::repair::{Change, Phase, Repair, State};
 
 /// 活动缺陷组及其当前状态，历史指引和原始事件不直接交给页面。
@@ -90,7 +91,9 @@ impl ProjectStore {
         }
         let tx = self.db.transaction()?;
         let payload = serde_json::to_string(change).map_err(|_| StoreError::Unsupported)?;
-        if payload.len() > 1024 * 1024 {
+        // 事件由计划表的用例逐条展开，载荷上限与来源文档的单文件上限相同。旧值固定
+        // 1 MiB：用例条数不限后，大表的首次发现事件可能触顶。
+        if payload.len() > FILE_LIMIT as usize {
             return Err(StoreError::Unsupported);
         }
         let old = tx

@@ -52,23 +52,21 @@ fn index<'a>(
     map
 }
 
-/// 识别任务依赖的显式列表和有限的 T1~T4 区间，非法输入不降级成无依赖。
+/// 识别任务依赖的显式列表和 T1~Tn 区间，非法输入不降级成无依赖。
+///
+/// 依赖数量只受任务表自身规模约束。旧值限制表达式 1024 字节、128 项、区间不超过 128：
+/// 任务较多时，最后一个集成或验证任务无法声明依赖全部前序任务，被判成依赖无效。
 fn dependencies(text: &str, count: usize) -> Option<BTreeSet<String>> {
     let mut result = BTreeSet::new();
     if text == "无" {
         return Some(result);
     }
-    if text.len() > 1024 {
-        return None;
-    }
     for item in text.split(['、', ',', '，', '/']).map(str::trim) {
-        if result.len() > 128 {
-            return None;
-        }
         if let Some((a, b)) = item.split_once('~') {
             let start = a.strip_prefix('T')?.parse::<usize>().ok()?;
             let end = b.strip_prefix('T')?.parse::<usize>().ok()?;
-            if end < start || end - start >= count || end - start >= 128 {
+            // 区间必须落在当前任务表之内。
+            if end < start || end - start >= count {
                 return None;
             }
             for n in start..=end {
@@ -387,5 +385,25 @@ fn results(d: &Documents, test: &[Row], cases: &Index<'_>, e: &Evidence, r: &mut
         .collect();
     if !matches!(verdicts.as_slice(), ["全部通过，可交付"] | ["可交付"]) {
         r.issue(5, 6, 0, "verdict", "结论缺失、否定或矛盾")
+    }
+}
+
+#[cfg(test)]
+mod dependency_tests {
+    use super::dependencies;
+    /// 依赖数量只受任务表规模约束：五百项的区间与两百项的显式列表在旧的 128 项、1024 字节
+    /// 上限下都会被判成依赖无效；越界的区间与非法项照旧拒绝。
+    #[test]
+    fn wide_dependencies_are_accepted() {
+        let range = dependencies("T1~T500", 501).unwrap();
+        assert_eq!(range.len(), 500);
+        assert!(range.contains("T500"));
+        let list = (1..=200)
+            .map(|n| format!("T{n}"))
+            .collect::<Vec<_>>()
+            .join("、");
+        assert_eq!(dependencies(&list, 500).unwrap().len(), 200);
+        assert!(dependencies("T1~T500", 499).is_none());
+        assert!(dependencies("T1、T2、错误", 500).is_none());
     }
 }

@@ -17,6 +17,35 @@ pub mod repair;
 pub mod team;
 pub mod template;
 
+/// 单份人工文本的通用格式规则：不超过 [`limits::TASK_LIMIT`]，除换行外不含控制符，
+/// 也不含双向排版控制符。
+///
+/// 换行用于分段。网页输入框按规范把回车归一为换行，其他来源带回车、制表符的文本一律
+/// 拒绝，服务端因此只需保存一种换行；双向控制符会改变显示顺序、掩盖真实内容。是否允许
+/// 首尾空白由调用者按各自场景判断。
+pub fn human_text(text: &str) -> bool {
+    text.len() <= limits::TASK_LIMIT
+        && !text.chars().any(|c| {
+            (c.is_control() && c != '\n')
+                || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::human_text;
+    /// 换行放行，回车、制表符与双向控制符拒绝；长度以字节计，恰好一份单份文本仍可接受。
+    #[test]
+    fn human_text_accepts_paragraphs_only() {
+        assert!(human_text("第一段\n第二段"));
+        assert!(human_text(&"长".repeat(crate::limits::TASK_LIMIT / 3)));
+        for bad in ["回车\r换行", "制表\t符", "\u{202e}伪装", "空\0字符"] {
+            assert!(!human_text(bad), "{bad:?}");
+        }
+        assert!(!human_text(&"a".repeat(crate::limits::TASK_LIMIT + 1)));
+    }
+}
+
 /// 通过门禁后，设计和编码两个中间阶段的推进方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Strategy {
