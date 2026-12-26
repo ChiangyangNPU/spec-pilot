@@ -2,6 +2,7 @@
 use crate::{collaboration::Assignment, manuscript::digest, project::ProjectStore};
 use serde::{Deserialize, Serialize};
 use specpilot_core::flow::{Flow, Life};
+use specpilot_core::limits::{PROMPT_LIMIT, REPLY_LIMIT};
 use specpilot_executor::Provider;
 
 /// 选择保存的内容，不包含已解析的知识原文。
@@ -103,7 +104,8 @@ pub struct History {
 }
 
 impl Context {
-    /// 检验正文上限和交接资格。用完即清除展开的知识，防止二次序列化落盘。
+    /// 检验正文上限和交接资格。任务可能由「准备 Agent 任务」带入整份参考材料，因此与单次发送
+    /// 共用上限；候选和评审意见是模型回复，按单份回复限制。用完即清除展开的知识，防止二次序列化落盘。
     ///
     /// # Errors
     /// 非法输入、过期凭据或失效引用不能作为完整候选恢复。
@@ -113,13 +115,13 @@ impl Context {
         if self.target.len() > 1024
             || self.target.chars().any(char::is_control)
             || job.task.trim().is_empty()
-            || job.task.len() > 8192
+            || job.task.len() > PROMPT_LIMIT
             || job.task.contains('\0')
             || job.candidate.is_none() && (job.feedback.is_some() || !job.references.is_empty())
             || [job.candidate.as_ref(), job.feedback.as_ref()]
                 .into_iter()
                 .flatten()
-                .any(|s| s.trim().is_empty() || s.len() > 65536 || s.contains('\0'))
+                .any(|s| s.trim().is_empty() || s.len() > REPLY_LIMIT || s.contains('\0'))
         {
             return Err("任务、目标或候选无效，草稿不保存引用。".into());
         }

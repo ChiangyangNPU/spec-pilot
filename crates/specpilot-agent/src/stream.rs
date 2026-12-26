@@ -1,6 +1,7 @@
 //! 一次性 stream-json 文本协议。只提取助手增量，不把回显、推理、日志或工具结果拼进候选。
 use super::{checked, Status};
 use serde_json::Value;
+use specpilot_core::limits::REPLY_LIMIT;
 
 pub use specpilot_core::node::Provider;
 
@@ -108,7 +109,7 @@ impl JsonStream {
             _ => return Err(Status::Protocol),
         };
         let text = chunk.as_str().ok_or(Status::Protocol)?;
-        if text.contains('\0') || self.body.len() + text.len() > 65536 {
+        if text.contains('\0') || self.body.len() + text.len() > REPLY_LIMIT {
             return Err(Status::Protocol);
         }
         self.body.push_str(text);

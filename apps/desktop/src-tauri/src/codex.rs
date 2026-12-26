@@ -30,6 +30,26 @@ fn credential_hint(provider: Provider) -> String {
     }
 }
 
+/// 原生消息框能够完整展示的字符数。消息框不能滚动，更长的内容读不到后半部分。
+const EXCERPT_LIMIT: usize = 800;
+/// 节选保留的结尾字符数，用来确认材料在哪里结束。
+const EXCERPT_TAIL: usize = 200;
+
+/// 授权框中展示的发送内容。不超过 [`EXCERPT_LIMIT`] 个字符时原样返回；更长时保留开头和结尾，
+/// 注明总字数与省略数量。完整正文始终留在窗口里：任务在输入区，候选和评审意见在交接区。
+pub(crate) fn excerpt(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= EXCERPT_LIMIT {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(EXCERPT_LIMIT - EXCERPT_TAIL).collect();
+    let tail: String = text.chars().skip(count - EXCERPT_TAIL).collect();
+    format!(
+        "{head}\n……（中间省略 {} 个字符）……\n{tail}\n\n全文共 {count} 个字符，此处只截取首尾；完整内容请在窗口中核对。",
+        count - EXCERPT_LIMIT
+    )
+}
+
 /// 取得一次执行资格，使用系统对话框展示实际程序及授权范围。
 ///
 /// # Errors
@@ -165,9 +185,10 @@ pub(crate) async fn agent_turn(
         let notice = format!(
             "{}\n\n{label}\n{}。\
              只提交下方文本和 CLI 必需上下文，不附加其他项目文件。\
-             禁止调用工具，临时目录不提供系统级隔离。\n\n{prompt}",
+             禁止调用工具，临时目录不提供系统级隔离；文本过长时此处只显示首尾。\n\n{}",
             cli.description(),
-            credential_hint(provider)
+            credential_hint(provider),
+            excerpt(&prompt)
         );
         let allowed = window
             .dialog()
@@ -315,6 +336,7 @@ impl Dialogue {
     }
 
     /// 原生确认覆盖本轮已合成的全部材料。每次调用重新询问，不继承上一轮许可。
+    /// 材料过长时消息框只显示首尾和总字数，全文留在窗口中。
     ///
     /// # Errors
     /// 拒绝、通道断开或窗口关闭均终止调度。
@@ -325,9 +347,10 @@ impl Dialogue {
         let notice = format!(
             "{}\n{label}\n{}。\
              只发送以下材料和 CLI 必要上下文。禁止工具，临时目录不保证系统级隔离。\
-             取消将停止后续任务。\n\n{prompt}",
+             取消将停止后续任务；材料过长时此处只显示首尾。\n\n{}",
             self.cli.description(),
-            credential_hint(self.provider)
+            credential_hint(self.provider),
+            excerpt(prompt)
         );
         if self
             .window
@@ -440,4 +463,27 @@ pub(crate) async fn draft_stage(
         ),
     }
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::excerpt;
+    /// 短文本原样展示；长文本保留首尾、注明总字数与省略数量，长度有界，不随输入增长。
+    #[test]
+    fn excerpt_keeps_head_and_tail_within_bounds() {
+        assert_eq!(excerpt("仅回复 SpecPilot OK"), "仅回复 SpecPilot OK");
+        let text = format!(
+            "{}{}{}",
+            "头".repeat(1000),
+            "中".repeat(5000),
+            "尾".repeat(1000)
+        );
+        let shown = excerpt(&text);
+        assert!(shown.starts_with(&"头".repeat(600)), "保留开头");
+        assert!(shown.ends_with("完整内容请在窗口中核对。"));
+        assert!(shown.contains(&"尾".repeat(200)), "保留结尾");
+        assert!(!shown.contains("中中"), "中段不进入消息框");
+        assert!(shown.contains("中间省略 6200 个字符") && shown.contains("全文共 7000 个字符"));
+        assert!(shown.chars().count() < 1000, "消息框长度有界");
+    }
 }

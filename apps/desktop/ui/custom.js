@@ -38,7 +38,8 @@ function instanceForm(form,instance,steps,target) {
     if (parameter.kind === 'Boolean') {
       for (const value of ['','true','false']) input.add(new Option(value || '请选择',value))
     } else {
-      input.maxLength = 2048
+      // 与 Rust 的 specpilot_core::limits::TASK_LIMIT（256 KiB）一致；按字符计数的上限不会比字节上限更严。
+      input.maxLength = 262144
       input.placeholder = parameter.fallback ?? '必填'
     }
     input.value = Object.hasOwn(values,parameter.name) ? values[parameter.name] : parameter.fallback ?? ''
@@ -130,7 +131,7 @@ function initializeCustom(bridge,current,board,draw) {
     const fallback = document.createElement('input')
     fallback.placeholder = '默认值（可选）'
     fallback.setAttribute('aria-label','默认值')
-    fallback.maxLength = 2048
+    fallback.maxLength = 262144
     fallback.value = item.fallback ?? ''
     const remove = document.createElement('button')
     remove.textContent = '移除参数'

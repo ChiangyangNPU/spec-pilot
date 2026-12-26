@@ -1,5 +1,6 @@
 //! 项目自定义节点的纯数据契约。仅对参数执行一次字面替换，回复正文由运行宿主按绑定提供。
 use crate::{
+    limits::TASK_LIMIT,
     node::{AgentSpec, Material, Provider, Role},
     recipe::{Kind, Step, When},
 };
@@ -85,7 +86,7 @@ impl Parameter {
     /// 默认值和实参共用同一规则，避免保存无法在实例中使用的默认值。
     fn accepts(&self, value: &str) -> bool {
         !value.trim().is_empty()
-            && value.len() <= 2048
+            && value.len() <= TASK_LIMIT
             && !value.contains('\0')
             && match self.kind {
                 ParameterType::Text => true,
@@ -109,10 +110,10 @@ impl Blueprint {
             return Err("节点名称须为 1 到 40 个字符的单行文本。".into());
         }
         if self.template.trim().is_empty()
-            || self.template.len() > 2048
+            || self.template.len() > TASK_LIMIT
             || self.template.contains('\0')
         {
-            return Err("任务模板不能为空或超过 2048 字节。".into());
+            return Err("任务模板不能为空或超过 256 KiB。".into());
         }
         let mut names = BTreeSet::new();
         if self.parameters.len() > 8 || self.inputs.len() > 7 || !identifier(&self.output) {
@@ -163,8 +164,8 @@ impl Blueprint {
                     .or(p.fallback.as_ref())
                     .filter(|v| p.accepts(v))
                     .ok_or_else(|| format!("请检查参数 {key} 的类型和必填值。"))?;
-                if result.len() + value.len() > 2048 {
-                    return Err("替换后的任务超过 2048 字节。".into());
+                if result.len() + value.len() > TASK_LIMIT {
+                    return Err("替换后的任务超过 256 KiB。".into());
                 }
                 result.push_str(value);
             }
@@ -174,8 +175,8 @@ impl Blueprint {
             return Err("请核对双花括号并在任务模板中使用每个参数。".into());
         }
         result.push_str(rest);
-        if result.len() > 2048 {
-            return Err("替换后的任务超过 2048 字节。".into());
+        if result.len() > TASK_LIMIT {
+            return Err("替换后的任务超过 256 KiB。".into());
         }
         Ok(result)
     }

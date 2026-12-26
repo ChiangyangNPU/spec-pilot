@@ -151,6 +151,7 @@ impl ProjectStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use specpilot_core::limits::TASK_LIMIT;
     use specpilot_core::node::{Provider, Role};
 
     /// 生成与角色界面共用协议的最小配置。
@@ -215,7 +216,7 @@ mod tests {
         );
     }
 
-    /// 限制配置结构和字节长度，拒绝损坏列表并回滚失败的新建。
+    /// 限制配置结构和字节长度，拒绝损坏列表并回滚失败的新建；超过旧 2048 字节上限的提示词可以保存。
     #[test]
     fn malformed_profile_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
@@ -224,7 +225,7 @@ mod tests {
             r#"{"role":"Tester","provider":"Codex","name":"a","prompt":"p","path":"x"}"#
         )
         .is_err());
-        for text in [" ", "a\0b", &"测".repeat(683)] {
+        for text in [" ", "a\0b", &"测".repeat(TASK_LIMIT / 3 + 1)] {
             assert!(db
                 .profiles(Some(Request::Create {
                     profile: sample(text)
@@ -233,9 +234,10 @@ mod tests {
         }
         assert!(db.profiles(None).unwrap().is_empty());
         db.profiles(Some(Request::Create {
-            profile: sample("检查"),
+            profile: sample(&"测".repeat(2_000)),
         }))
         .unwrap();
+        assert_eq!(db.profiles(None).unwrap().len(), 1);
         db.db.execute("UPDATE profiles SET body='{}'", []).unwrap();
         assert!(db.profiles(None).is_err());
     }

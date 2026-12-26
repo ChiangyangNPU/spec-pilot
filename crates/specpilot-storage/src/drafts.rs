@@ -13,6 +13,7 @@ use specpilot_core::{
     audit::RunRef,
     authoring::{plan, DraftStep},
     flow::Life,
+    limits::REPLY_LIMIT,
     node::Provider,
     Stage,
 };
@@ -153,17 +154,18 @@ impl ProjectStore {
                 .ok_or("本轮已经派发。")?;
             authorize(&label, &prompt)?;
             verify()?;
-            // 只有正常结束、未取消、输入未漂移的整份回复可以替换内存候选。
+            // 只有正常结束、未取消、输入未漂移的整份回复可以替换内存候选。候选是模型回复，
+            // 与执行器的回复上限一致；下一轮把它作为材料时受单次发送上限约束。
             let generate = |_: &mut specpilot_core::flow::Flow| {
                 running(cancel)?;
                 let text = execute(number, prompt)?;
                 verify()?;
-                if text.trim().is_empty() || text.contains('\0') || text.len() > 1024 * 1024 {
-                    return Err("候选为空、含无效字符或超过 1 MiB。".into());
+                if text.trim().is_empty() || text.contains('\0') || text.len() > REPLY_LIMIT {
+                    return Err("候选为空、含无效字符或超过 256 KiB。".into());
                 }
                 let body = normalize(&snapshot.files[index], &text);
-                if body.len() > 1024 * 1024 {
-                    return Err("转换换行后候选超过 1 MiB。".into());
+                if body.len() > REPLY_LIMIT {
+                    return Err("转换换行后候选超过 256 KiB。".into());
                 }
                 let summary = format!("候选 · {} 字节 · {}", body.len(), digest(&body));
                 files[index] = body;

@@ -651,7 +651,7 @@ fn draft_interruptions_never_publish() {
                 cancel.store(true, std::sync::atomic::Ordering::Release);
             }
             Ok(if scenario == "oversize" {
-                "x".repeat(8500)
+                "x".repeat(specpilot_core::limits::REPLY_LIMIT + 1)
             } else {
                 "临时候选".into()
             })
@@ -1128,7 +1128,7 @@ fn invalid_node_configuration() {
     assert!(graph.validate().unwrap_err().contains("编号"));
 }
 
-/// 空输出、超限、交接编码溢出和工作区漂移均不能进入真实编译。
+/// 空输出和超过回复上限的输出不能进入真实编译，也不会派发下游节点。
 #[test]
 fn node_failure_boundaries() {
     let dir = tempfile::tempdir().unwrap();
@@ -1137,14 +1137,17 @@ fn node_failure_boundaries() {
     db.recipe(root, Some(agent_graph()), true).unwrap();
     drop(db);
     let mut store = prepare(root, Strategy::Automatic);
-    for reply in [String::new(), "a".repeat(8193), "b".repeat(8192)] {
+    for reply in [
+        String::new(),
+        "a".repeat(specpilot_core::limits::REPLY_LIMIT + 1),
+    ] {
         let host = FakeNodes {
             reply: Some(reply),
             ..Default::default()
         };
         assert!(verify_with(root, &mut store, false, &host)
             .unwrap_err()
-            .contains("8192"));
+            .contains("256 KiB"));
         assert_eq!(host.sent.lock().unwrap().len(), 1);
     }
     let host = FakeNodes {
@@ -1156,6 +1159,26 @@ fn node_failure_boundaries() {
         .contains("材料已变化"));
     assert!(store.head().unwrap().1.unwrap().proof.is_none());
     assert!(artifact(root, 6).unwrap().is_empty());
+}
+
+/// 三万汉字的上游回复原样进入下游 Agent 的提示；旧 8192 字节预算下这种交接会被拒绝。
+#[test]
+fn long_upstream_reply_is_handed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut db = ProjectStore::open(root, root).unwrap();
+    db.recipe(root, Some(agent_graph()), true).unwrap();
+    drop(db);
+    let mut store = prepare(root, Strategy::Automatic);
+    let reply = "需".repeat(30_000);
+    let host = FakeNodes {
+        reply: Some(reply.clone()),
+        ..Default::default()
+    };
+    verify_with(root, &mut store, false, &host).unwrap();
+    let sent = host.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].contains(&reply), "下游节点应收到完整上游回复");
 }
 
 /// 构造引用上一历史版的父图，允许多个调用位置共用定义。

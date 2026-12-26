@@ -110,6 +110,7 @@ impl ProjectStore {
 mod tests {
     use super::*;
     use crate::{collaboration::Role, workflow::Request};
+    use specpilot_core::limits::PROMPT_LIMIT;
     use specpilot_core::{flow::Control, Strategy};
 
     /// 每一步都需要独立授权，拒绝或取消后保留上轮交接，不再发送下一条提示。
@@ -232,10 +233,65 @@ mod tests {
                 job,
                 &AtomicBool::new(false),
                 |_, _| Ok(()),
-                |_, _| Ok("长".repeat(3000)),
+                |_, _| Ok("长".repeat(PROMPT_LIMIT / 3 + 1)),
             )
             .unwrap();
         assert_eq!(result.completed, 1);
-        assert!(result.stopped.is_some());
+        assert!(result
+            .stopped
+            .as_deref()
+            .is_some_and(|m| m.contains("超过 1 MiB")));
+        assert!(result.candidate.is_some(), "超长候选仍交还人工核对");
+    }
+
+    /// 一万汉字的候选和评审意见可以走完起草、评审、修订三轮，提示随轮次带上已有材料。
+    #[test]
+    fn long_texts_complete_three_rounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        store
+            .workflow(
+                Some(Request {
+                    command: "start".into(),
+                    expected: 0,
+                    control: Control::Create(Strategy::Automatic),
+                }),
+                None,
+            )
+            .unwrap();
+        let job = Assignment {
+            provider: Default::default(),
+            role: Role::Analyst,
+            task: "起草需求".into(),
+            candidate: None,
+            feedback: None,
+            references: vec![],
+            knowledge: vec![],
+        };
+        let sizes = std::cell::RefCell::new(Vec::new());
+        let result = store
+            .schedule(
+                Ticket {
+                    command: "long".into(),
+                    expected: 1,
+                },
+                job,
+                &AtomicBool::new(false),
+                |_, prompt| {
+                    sizes.borrow_mut().push(prompt.len());
+                    Ok(())
+                },
+                |step, _| Ok(["需", "评", "稿"][step - 1].repeat(10_000)),
+            )
+            .unwrap();
+        assert_eq!(result.completed, 3, "三轮都应完成：{:?}", result.stopped);
+        assert_eq!(
+            result.candidate.as_deref(),
+            Some("稿".repeat(10_000).as_str())
+        );
+        assert_eq!(result.feedback, None);
+        let sizes = sizes.into_inner();
+        assert!(sizes[1] > 30_000, "评审提示带上三万字节候选");
+        assert!(sizes[2] > 60_000, "修订提示带上候选与评审意见");
     }
 }

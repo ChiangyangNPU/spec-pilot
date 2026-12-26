@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use specpilot_agent::{codex::Codex, Adapter, Event, Status};
+use specpilot_core::limits::{PROMPT_LIMIT, REPLY_LIMIT};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -20,20 +21,20 @@ use std::{
 };
 
 /// 最大单行字节数，整次连接还限制总流量。
-const LINE_LIMIT: usize = 256 * 1024;
+///
+/// 终态帧可能携带整份回复并经 JSON 转义（一个换行变成两个字节），因此取回复上限的四倍。
+const LINE_LIMIT: usize = 4 * REPLY_LIMIT;
 /// 整次连接允许读取的总字节数。
 ///
 /// 正文最多 [`REPLY_LIMIT`] 字节，而 Codex 0.180 给每个增量通知另加约 200 字节的
-/// JSON-RPC 封装（单字增量实测 205 字节），逐字输出时光正文就需要约 13 MiB；
-/// 推理摘要等不计入正文的通知还要占用流量，因此取 64 MiB。读帧线程逐行转发、主循环即读即弃，
+/// JSON-RPC 封装（单字增量实测 205 字节），按最细粒度逐字输出时正文最多约 54 MiB；
+/// 推理摘要等不计入正文的通知还要占用流量，因此取 128 MiB。读帧线程逐行转发、主循环即读即弃，
 /// 放宽该上限不增加内存占用。
-const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
-/// 单轮正文的累计字节上限，超出即中止，不把超长输出当作候选。
-const REPLY_LIMIT: usize = 65536;
+const TOTAL_LIMIT: u64 = 128 * 1024 * 1024;
 /// 模型轮次允许的最长静默时间，覆盖首个 token 之前的思考与网络停顿。
 const MODEL_IDLE: Duration = Duration::from_secs(60);
-/// 模型轮次的总时长兜底。正文上限在慢速模型上也需要十多分钟才能写完，取 30 分钟。
-const MODEL_TOTAL: Duration = Duration::from_secs(30 * 60);
+/// 模型轮次的总时长兜底。回复上限在慢速模型（约每秒 30 字）上需要近一小时才能写完，取 60 分钟。
+const MODEL_TOTAL: Duration = Duration::from_secs(60 * 60);
 /// 连接检查只完成握手，静默与总时长共用这一时限。
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
 /// 固定的模型探测消息，须与原生授权框一致。
@@ -59,6 +60,17 @@ impl CodexReport {
     pub fn completed(&self) -> bool {
         self.status == Status::Completed
     }
+}
+
+/// 三种执行器共用的发送前校验：空白、含空字符或超过 [`PROMPT_LIMIT`] 的提示不启动任何进程。
+///
+/// # Errors
+/// 返回可直接展示的固定提示，不回显提示内容。
+pub(crate) fn check_prompt(prompt: &str) -> Result<(), &'static str> {
+    if prompt.trim().is_empty() || prompt.contains('\0') || prompt.len() > PROMPT_LIMIT {
+        return Err("任务内容为空、无效或超过 1 MiB 上限。");
+    }
+    Ok(())
 }
 
 /// 已解析的本机原生入口。页面不能构造该类型。
@@ -139,7 +151,7 @@ impl Installation {
     /// 发送一次用户已授权的任务，按协议次序交付文本。回调返回假立即清理进程。
     ///
     /// # Errors
-    /// 空输入、超长、断开、服务调用失败或工具请求均中止。
+    /// 空输入、超过发送上限、断开、服务调用失败或工具请求均中止。
     pub fn stream(
         &self,
         id: u64,
@@ -147,9 +159,7 @@ impl Installation {
         cancel: &AtomicBool,
         emit: impl FnMut(&str) -> bool,
     ) -> Result<CodexReport, &'static str> {
-        if prompt.trim().is_empty() || prompt.len() > 8192 {
-            return Err("任务内容为空或超限。");
-        }
+        check_prompt(&prompt)?;
         self.execute(id, Some(prompt), cancel, emit)
     }
 
@@ -427,7 +437,7 @@ pub(crate) enum FrameError {
     Truncated,
 }
 
-/// 分行读取，单帧 256 KiB，总量 64 MiB，队列只保留四帧，避免无界分配。
+/// 分行读取，单帧 1 MiB，总量 128 MiB，队列只保留四帧，避免无界分配。
 ///
 /// 读到输入结束时不发送错误：调用方排空队列后会看到通道断开，再结合进程状态判断是否正常结束。
 /// 只有超限和读取失败经通道报告具体原因。
@@ -497,7 +507,7 @@ pub(crate) struct Watchdog {
 }
 
 impl Watchdog {
-    /// 连接检查只完成握手，静默与总时长都是 15 秒；模型轮次静默 60 秒、总时长 30 分钟。
+    /// 连接检查只完成握手，静默与总时长都是 15 秒；模型轮次静默 60 秒、总时长 60 分钟。
     pub(crate) fn new(model: bool) -> Self {
         let (idle, total) = if model {
             (MODEL_IDLE, MODEL_TOTAL)
@@ -569,7 +579,7 @@ fn run(
         if let Some(expiry) = watchdog.expired() {
             return Err(match expiry {
                 Expiry::Idle => "Codex 响应超时。",
-                Expiry::Total => "Codex 本轮超过最长运行时间（30 分钟），已停止。",
+                Expiry::Total => "Codex 本轮超过最长运行时间（60 分钟），已停止。",
             });
         }
         for frame in step.send.drain(..) {
@@ -597,9 +607,7 @@ fn run(
                     .receive(serde_json::from_slice(&line).map_err(|_| "Codex 返回非法 JSON。")?)
                     .map_err(|_| "Codex 响应不符合只读协议或服务调用失败。")?
             }
-            Ok(Err(FrameError::Oversize)) => {
-                return Err("Codex 单条消息超过 256 KiB，已停止读取。")
-            }
+            Ok(Err(FrameError::Oversize)) => return Err("Codex 单条消息超过 1 MiB，已停止读取。"),
             Ok(Err(FrameError::Exhausted)) => return Err("Codex 本次输出超过总量上限。"),
             Ok(Err(FrameError::Truncated)) => return Err("Codex 输出在读取时中断。"),
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -653,17 +661,18 @@ mod tests {
         second.join().unwrap();
     }
 
-    /// 逐字流式的长回复会在 stdout 上产生远超旧 2 MiB 上限的通知流量，正文仍须完整交付。
+    /// 逐字流式的长回复会在 stdout 上产生远超旧 2 MiB 上限的通知流量，正文本身也超过旧的
+    /// 64 KiB 回复上限，仍须完整交付。
     ///
-    /// Codex 0.180 对每个单字增量写出约 205 字节的 JSON-RPC 封装，一万两千个增量的
-    /// 传输量约 2.4 MiB，而正文只有 36 KiB，远低于 64 KiB 的正文上限。
+    /// Codex 0.180 对每个单字增量写出约 205 字节的 JSON-RPC 封装，三万个增量的传输量约 6 MiB，
+    /// 而正文是 90 KiB，低于 256 KiB 的正文上限。
     #[test]
     fn long_local_stream() {
         if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
             return;
         }
         use std::sync::LazyLock;
-        static REPLY: LazyLock<String> = LazyLock::new(|| "需求".repeat(6_000));
+        static REPLY: LazyLock<String> = LazyLock::new(|| "需求".repeat(15_000));
         roundtrip(4, &REPLY, 1)
     }
 
@@ -911,6 +920,16 @@ command = "node_repl.exe"
     #[test]
     fn reject_broken_settings() {
         assert!(parse_settings("model_provider = [unterminated").is_err());
+    }
+
+    /// 发送前校验对三种执行器一致：空白、空字符和超限在启动进程前被拒，刚好达到上限的内容可以通过。
+    #[test]
+    fn prompt_limit_is_enforced_before_launch() {
+        assert!(check_prompt(" \n ").is_err());
+        assert!(check_prompt("a\0b").is_err());
+        assert!(check_prompt(&"a".repeat(PROMPT_LIMIT + 1)).is_err());
+        assert!(check_prompt(&"需".repeat(REPLY_LIMIT / 3)).is_ok());
+        assert_eq!(check_prompt(&"a".repeat(PROMPT_LIMIT)), Ok(()));
     }
 
     /// 动态值转义后生成的内联供应商表必须仍是合法 TOML，且成对输出 `-c` 参数。

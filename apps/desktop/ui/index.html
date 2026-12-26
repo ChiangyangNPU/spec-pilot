@@ -390,7 +390,7 @@
                   <select id="custom-provider" aria-label="自定义执行器"></select>
                   <select id="custom-role" aria-label="自定义角色"></select>
                 </div>
-                <textarea id="custom-template" aria-label="任务模板" placeholder="例如，列出 {{limit}} 项兼容性风险" maxlength="2048"></textarea>
+                <textarea id="custom-template" aria-label="任务模板" placeholder="例如，列出 {{limit}} 项兼容性风险" maxlength="262144"></textarea>
                 <small>用 {{参数名}} 引用参数。参数名和端口名以英文字母开头，后接字母、数字或下划线，最多 32 个字符。默认值留空表示必填。</small>
                 <div id="custom-parameters"></div>
                 <div class="tools"><button id="custom-param">＋ 参数</button></div>
@@ -456,7 +456,7 @@
                   <select id="recipe-role" aria-label="节点角色"><option value="General">通用助手</option><option value="Analyst">需求分析师</option><option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option></select>
                   <select id="recipe-material" aria-label="节点材料"><option value="Task">仅任务</option><option value="Requirements">附加正式需求</option><option value="Design">附加冻结设计</option><option value="Upstream">附加直接上游 Agent 回复</option></select>
                 </div>
-                <textarea id="recipe-task" aria-label="节点任务" maxlength="2048" placeholder="描述要分析的问题，最多 2048 字节"></textarea>
+                <textarea id="recipe-task" aria-label="节点任务" maxlength="262144" placeholder="描述要分析的问题，最多 256 KiB"></textarea>
                 <small>任务随模板保存，请勿填写密钥。每次调用单独授权，禁止工具。回复仅供审阅或交给后续节点。</small>
               </div>
               <div id="custom-instance" hidden>
@@ -618,7 +618,7 @@
             <label>基础身份 <select id="profile-role"></select></label>
             <label>执行器 <select id="profile-provider"></select></label>
           </div>
-          <textarea id="profile-prompt" rows="4" maxlength="2048" aria-label="角色提示词" placeholder="写下工作要求和预期输出，保存后可反复套用"></textarea>
+          <textarea id="profile-prompt" rows="4" maxlength="262144" aria-label="角色提示词" placeholder="写下工作要求和预期输出，保存后可反复套用"></textarea>
           <small id="profile-budget"></small>
           <div class="tools">
             <button id="profile-save" class="primary">保存角色</button>
@@ -638,7 +638,7 @@
             <option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option>
           </select>
         </div>
-        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令最多 8192 字节。<span id="agent-key">Codex 可使用 OPENAI_API_KEY 或本机 Codex/CC Switch 当前供应商配置</span>，逐次授权，可能产生费用。</p>
+        <p>每轮新建会话。起草发送任务，评审附带候选，修订再附带意见。含角色指令的发送内容最多 1 MiB，回复最多 256 KiB；过长时授权框只显示首尾。<span id="agent-key">Codex 可使用 OPENAI_API_KEY 或本机 Codex/CC Switch 当前供应商配置</span>，逐次授权，可能产生费用。</p>
         <details id="agent-library">
           <summary>引用项目知识 · 默认不附加</summary>
           <p id="agent-library-status">创建运行后可选择已固定的知识。</p>

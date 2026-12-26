@@ -1,5 +1,6 @@
 //! 内置节点的唯一目录。编译期包含数据，运行时只对外提供不可变定义和受控任务。
 use crate::{
+    limits::TASK_LIMIT,
     node::{Action, Material, Task},
     recipe::{Kind, Step, When},
 };
@@ -124,10 +125,10 @@ impl Step {
             (Panel::Subflow, _, _, _) => Err("子流程只可引用本项目已保存的较早版本。".into()),
             (Panel::Agent, Some(config), None, None) => {
                 if config.task.trim().is_empty()
-                    || config.task.len() > 2048
+                    || config.task.len() > TASK_LIMIT
                     || config.task.contains('\0')
                 {
-                    return Err("Agent 任务不能为空或超过 2048 字节。".into());
+                    return Err("Agent 任务不能为空或超过 256 KiB。".into());
                 }
                 if config.custom.is_none()
                     && config.material == Material::Upstream

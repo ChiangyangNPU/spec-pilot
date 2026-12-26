@@ -1,4 +1,6 @@
 //! 流程图节点专属的原生授权边界。界面只接收节点文本，不能指定程序或提交终态。
+use crate::codex::excerpt;
+use specpilot_core::limits::REPLY_LIMIT;
 use specpilot_executor::providers::Installation;
 use specpilot_storage::nodes::{Invocation, NodeHost, NodeState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -127,13 +129,15 @@ impl NodeHost for DesktopNodes {
             Err("用户未同意本次节点。".into())
         }
     }
-    /// 在任何模型调用前固定程序，展示材料全文和所用凭据名。
+    /// 在任何模型调用前固定程序，展示材料节选和所用凭据名。
+    ///
+    /// 提示可能带着整份需求或设计文档，原生消息框放不下，因此只展示首尾并注明总字数。
     ///
     /// # Errors
     /// 找不到程序或拒绝授权时不创建临时会话。
     fn authorize(&self, call: &Invocation) -> Result<Installation, String> {
         let cli = Installation::find(call.provider)?;
-        let notice=format!("{} · {}\n{}\n使用 {} 发送下方完整提示及 CLI 必需上下文，可能产生费用。禁止工具，临时目录无法保证系统级隔离。回复仅供审阅。\n\n{}",call.id,call.label,cli.description(),call.provider.key(),call.prompt);
+        let notice=format!("{} · {}\n{}\n使用 {} 发送下方完整提示及 CLI 必需上下文，可能产生费用。禁止工具，临时目录无法保证系统级隔离。回复仅供审阅。\n\n{}",call.id,call.label,cli.description(),call.provider.key(),excerpt(&call.prompt));
         if !self
             .window
             .dialog()
@@ -148,7 +152,7 @@ impl NodeHost for DesktopNodes {
         Ok(cli)
     }
 
-    /// 向已核对的 CLI 提交同一份提示，丢弃协议失败或超限的输出。
+    /// 向已核对的 CLI 提交同一份提示，丢弃协议失败或超过回复上限的输出。
     ///
     /// # Errors
     /// 取消、通道关闭、授权越界或未获完整终态时不交接。
@@ -162,7 +166,7 @@ impl NodeHost for DesktopNodes {
         let mut overflow = false;
         // 按 UTF-8 字节累计。停止接收即触发执行器的进程树清理。
         let emit = |part: &str| {
-            if body.len() + part.len() > 8192 {
+            if body.len() + part.len() > REPLY_LIMIT {
                 overflow = true;
                 return false;
             }
@@ -184,7 +188,7 @@ impl NodeHost for DesktopNodes {
             emit,
         );
         if overflow {
-            return Err("Agent 输出超过 8192 字节。".into());
+            return Err(format!("Agent 输出超过 {} KiB。", REPLY_LIMIT / 1024));
         }
         let report = report.map_err(String::from)?;
         if !report.completed() {

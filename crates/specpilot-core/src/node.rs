@@ -1,4 +1,5 @@
 //! 流程节点和独立角色任务共享的声明式配置。这里不查找或运行任何 CLI。
+use crate::limits::TASK_LIMIT;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,7 +51,7 @@ pub struct AgentSpec {
     pub provider: Provider,
     /// 生成角色指令的业务身份。
     pub role: Role,
-    /// 人工填写的任务，最多 2048 字节。
+    /// 人工填写的任务，最多 [`TASK_LIMIT`] 字节。
     pub task: String,
     /// 发送前须逐次授权的附加材料。
     pub material: Material,
@@ -204,7 +205,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// 按两种任务入口共用的较小预算校验，禁止空内容和名称换行。
+    /// 角色提示词套用后成为任务正文，因此与单份文本共用上限；同时禁止空内容和名称换行。
     ///
     /// # Errors
     /// 不合法时返回不包含原文的可显示提示。
@@ -215,8 +216,11 @@ impl Profile {
         {
             return Err("角色名称须为非空单行，最多 80 字节。".into());
         }
-        if self.prompt.trim().is_empty() || self.prompt.len() > 2048 || self.prompt.contains('\0') {
-            return Err("角色提示词不能为空，最多 2048 字节。".into());
+        if self.prompt.trim().is_empty()
+            || self.prompt.len() > TASK_LIMIT
+            || self.prompt.contains('\0')
+        {
+            return Err("角色提示词不能为空，最多 256 KiB。".into());
         }
         Ok(())
     }

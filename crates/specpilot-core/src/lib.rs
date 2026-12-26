@@ -9,6 +9,7 @@ pub mod authoring;
 pub mod custom;
 pub mod diff;
 pub mod flow;
+pub mod limits;
 pub mod node;
 pub mod recipe;
 pub mod registry;

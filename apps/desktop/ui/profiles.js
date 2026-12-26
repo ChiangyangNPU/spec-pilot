@@ -36,14 +36,14 @@ function initializeProfiles(bridge,applyNode) {
     return {name:field('name').value.trim(),role:field('role').value,provider:field('provider').value,prompt:field('prompt').value}
   }
 
-  /** 字节数与 Rust 一致，错误时禁止保存和应用，但保留用户输入。 */
+  /** 字节数与 Rust 一致（specpilot_core::limits::TASK_LIMIT），错误时禁止保存和应用，但保留用户输入。 */
   function budget() {
     const {name,prompt} = draft()
     const encoder = new TextEncoder()
     const size = encoder.encode(prompt).length
     const length = encoder.encode(name).length
-    field('budget').textContent = '名称 '+length+' / 80 · 提示词 '+size+' / 2048 字节'
-    for (const key of ['apply','node','save','copy']) field(key).disabled = !name || !prompt.trim() || size>2048 || length>80
+    field('budget').textContent = '名称 '+length+' / 80 · 提示词 '+size+' / 262144 字节'
+    for (const key of ['apply','node','save','copy']) field(key).disabled = !name || !prompt.trim() || size>262144 || length>80
   }
 
   /** 用稳定编号定位项目角色。内置项只生成新草稿，无法覆盖内置内容。 */

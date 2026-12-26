@@ -2,6 +2,7 @@
 use crate::{manuscript::digest, nodes::prepare, pipeline::Review, project::ProjectStore};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use specpilot_core::limits::REPLY_LIMIT;
 use specpilot_core::{flow::Flow, recipe::Route};
 use specpilot_workspace::Documents;
 use std::collections::BTreeMap;
@@ -160,7 +161,7 @@ impl Snapshot {
                 continue;
             };
             if !job.after.is_subset(&available)
-                || entry.text.len() > 8192
+                || entry.text.len() > REPLY_LIMIT
                 || entry.text.contains('\0')
                 || entry.text.trim().is_empty()
                 || digest(&prepare(job, docs, &verified)?.prompt) != entry.input

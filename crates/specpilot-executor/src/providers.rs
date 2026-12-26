@@ -1,6 +1,6 @@
 //! 原生 CLI 定位和单次执行。复用 Codex 的工作区、进程组、时限和有界读帧，禁止通过 Shell 启动包装脚本。
 use crate::{
-    codex::{self, read_frames, CodexReport, Expiry, FrameError, Watchdog, PROMPT},
+    codex::{self, check_prompt, read_frames, CodexReport, Expiry, FrameError, Watchdog, PROMPT},
     tree::Tree,
     workspace::{Permission, Plan},
     Provider,
@@ -152,9 +152,7 @@ impl Installation {
         cancel: &AtomicBool,
         emit: impl FnMut(&str) -> bool,
     ) -> Result<CodexReport, &'static str> {
-        if prompt.trim().is_empty() || prompt.len() > 8192 || prompt.contains('\0') {
-            return Err("任务无效。");
-        }
+        check_prompt(&prompt)?;
         if let Some(cli) = &self.codex {
             return cli.stream(id, prompt, cancel, emit);
         }
@@ -290,7 +288,7 @@ fn collect(
         if let Some(expiry) = watchdog.expired() {
             return Err(match expiry {
                 Expiry::Idle => "执行器响应超时。",
-                Expiry::Total => "执行器本轮超过最长运行时间（30 分钟），已停止。",
+                Expiry::Total => "执行器本轮超过最长运行时间（60 分钟），已停止。",
             });
         }
         match rx.recv_timeout(Duration::from_millis(20)) {
@@ -331,9 +329,7 @@ fn collect(
                 thread::sleep(Duration::from_millis(10));
             }
             Ok(Ok(_)) => return Err("执行器输出异常或超限。"),
-            Ok(Err(FrameError::Oversize)) => {
-                return Err("执行器单条消息超过 256 KiB，已停止读取。")
-            }
+            Ok(Err(FrameError::Oversize)) => return Err("执行器单条消息超过 1 MiB，已停止读取。"),
             Ok(Err(FrameError::Exhausted)) => return Err("执行器本次输出超过总量上限。"),
             Ok(Err(FrameError::Truncated)) => return Err("执行器输出在读取时中断。"),
         }
