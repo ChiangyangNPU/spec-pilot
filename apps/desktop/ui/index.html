@@ -51,12 +51,9 @@
 <!-- 偏好恢复完成后再启用输入，避免旧值覆盖用户操作。 -->
 <body inert>
   <!-- 自定义桌面标题栏：仅 Tauri 壳内由 titlebar.js 移除 hidden 并显示；浏览器预览与自动化模拟环境保持隐藏。
-       颜色全部取自主题 CSS 变量，切换明暗或色板时与内容区同帧变色。 -->
+       标题栏不放置应用图标与页面名：左侧整条弹性区域负责拖拽/双击，右侧为主题与窗口操作簇；
+       页面名只同步到 document.title，供任务栏、Alt+Tab 与系统窗口菜单显示。颜色全部取自主题 CSS 变量。 -->
   <div class="titlebar" id="titlebar" hidden>
-    <div class="titlebar-leading" data-titlebar-drag>
-      <img class="titlebar-mark" src="mark.svg" alt="" width="18" height="18">
-      <span class="titlebar-title" id="titlebar-title" data-titlebar-drag>项目首页</span>
-    </div>
     <div class="titlebar-drag" data-titlebar-drag></div>
     <!-- 深浅快捷切换：三平台统一位于右侧操作簇，Win/Linux 紧贴最小化按钮左侧；
          图标由 html[data-mode] 经 CSS 切换，业务逻辑统一走 settings.js 的偏好通道。 -->

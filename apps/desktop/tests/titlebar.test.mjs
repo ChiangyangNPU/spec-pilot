@@ -123,9 +123,12 @@ test('桌面壳显示自绘标题栏，并为侧栏与内容让出 40px 空间',
     assert.equal(await page.locator(`#${id}`).isVisible(), true, `${id} 应可见`)
   }
 
+  // 标题栏不再显示应用图标与页面名；页面名只同步到 document.title 供任务栏/窗口菜单使用。
+  assert.equal(await page.locator('.titlebar-leading').count(), 0, '不应存在左侧图标+标题容器')
+  assert.equal(await page.locator('#titlebar-title').count(), 0, '标题栏不应渲染页面标题文本')
+  assert.equal(await page.locator('.titlebar-mark').count(), 0, '标题栏不应渲染应用图标')
   const heading = (await page.locator('#heading').textContent())?.trim()
-  const title = (await page.locator('#titlebar-title').textContent())?.trim()
-  assert.equal(title, heading, '标题栏文本应镜像页面一级标题')
+  assert.equal(await page.title(), `${heading} · SpecPilot`, 'document.title 应镜像页面一级标题')
 })
 
 test('窗口按钮调用对应 API，最大化后切换为还原图标与 aria 状态', async (t) => {
@@ -165,7 +168,7 @@ test('拖拽区按下启动拖拽，双击标题只切换一次最大化', async
   assert.ok(await page.evaluate(() => window.__titlebarMock.calls.includes('drag')))
 
   const before = await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c.startsWith('toggle')).length)
-  await page.locator('.titlebar-title').dblclick()
+  await page.locator('.titlebar-drag').dblclick()
   await page.waitForTimeout(80)
   const after = await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c.startsWith('toggle')).length)
   assert.equal(after, before + 1, '双击应恰好触发一次 toggleMaximize')
@@ -196,17 +199,23 @@ test('标题栏颜色复用主题变量，深色/色板/玻璃切换时同帧变
   assert.ok(glass.backdrop && glass.backdrop !== 'none', `玻璃主题应有 backdrop-filter，实际 ${glass.backdrop}`)
 })
 
-test('macOS 隐藏自绘按钮簇并为红绿灯预留左侧空间，主题键停靠标题栏右缘', async (t) => {
+test('macOS 隐藏自绘按钮簇，红绿灯悬浮左上且主题键停靠标题栏右缘', async (t) => {
   const page = await openPage(t, { userAgent: MAC_UA })
   const mac = await page.evaluate(() => ({
     classes: document.documentElement.className,
-    controlsDisplay: getComputedStyle(document.querySelector('.win-controls')).display,
-    paddingLeft: getComputedStyle(document.querySelector('.titlebar-leading')).paddingLeft
+    controlsDisplay: getComputedStyle(document.querySelector('.win-controls')).display
   }))
   assert.ok(mac.classes.includes('platform-mac'), `html 应有 platform-mac 类，实际 ${mac.classes}`)
   assert.equal(mac.controlsDisplay, 'none')
-  assert.ok(parseInt(mac.paddingLeft, 10) >= 70, `应为红绿灯预留至少 70px，实际 ${mac.paddingLeft}`)
   assert.equal(await page.locator('#titlebar').isVisible(), true)
+
+  // 左侧图标与标题已移除，macOS 不再需要为标题内容预留左内边距；
+  // 红绿灯悬浮在空白拖拽区上，左缘 70px 内不应出现任何自绘按钮。
+  assert.equal(await page.locator('.titlebar-leading').count(), 0)
+  assert.equal(await page.locator('#titlebar-title').count(), 0)
+  const themeBox = await page.locator('#theme-toggle').boundingBox()
+  assert.ok(themeBox, '主题键应渲染')
+  assert.ok(themeBox.x > 1280 - 200, `主题键应停靠右侧并远离红绿灯区域，实际 x=${themeBox.x}`)
 
   // macOS 没有窗口控制簇：分隔线隐藏，主题键仍可见并作为最右元素保留右侧留白。
   assert.equal(await page.locator('#theme-toggle').isVisible(), true)

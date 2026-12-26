@@ -221,16 +221,10 @@ html.desktop-shell .titlebar:not([hidden]) { display: flex; }
 /* 固定侧栏从标题栏下沿开始；主内容经 body 顶部内边距整体下移。 */
 html.desktop-shell body { padding-top: var(--titlebar-height); }
 html.desktop-shell aside { top: var(--titlebar-height); }
-.titlebar-leading { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; padding: 0 10px 0 12px; }
-.titlebar-mark { width: 17px; height: 17px; border-radius: 5px; flex: none; }
-.titlebar-title {
-  min-width: 0; max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 12.5px; font-weight: 600; letter-spacing: .2px; color: var(--muted);
-}
-/* 中间弹性空白承担主要拖拽面积。 */
+/* 整条弹性空白承担主要拖拽面积，并把右侧操作簇推到右端。
+   标题栏左侧不再放置图标与页面名：macOS 红绿灯以 Overlay 悬浮在该空白区左上角，
+   原生按钮位于 WebView 之上，既不遮挡任何内容，也无需额外左内边距避让。 */
 .titlebar-drag { flex: 1 1 auto; min-width: 16px; }
-/* macOS 不显示自绘按钮簇，红绿灯以 Overlay 悬浮在左上，标题内容让出其宽度。 */
-html.platform-mac .titlebar-leading { padding-left: 78px; }
 .win-controls { display: none; align-items: stretch; flex: 0 0 auto; }
 html.platform-win .win-controls, html.platform-linux .win-controls { display: flex; }
 .win-btn {
@@ -268,9 +262,6 @@ html.platform-win .titlebar-separator,
 html.platform-linux .titlebar-separator { display: block; }
 html.platform-mac .titlebar-theme { margin-right: 10px; }
 @media (max-width: 620px) {
-  .titlebar-leading { padding-left: 10px; }
-  html.platform-mac .titlebar-leading { padding-left: 70px; }
-  .titlebar-title { max-width: 46vw; }
   .win-btn { width: 40px; }
   .titlebar-theme { width: 40px; }
   html.platform-mac .titlebar-theme { margin-right: 6px; }

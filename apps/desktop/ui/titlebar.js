@@ -6,7 +6,8 @@
  * macOS 使用 Overlay 样式保留红绿灯，标题栏本体统一由本文件接管：
  * - 标题栏空白区域按下左键拖动窗口，双击切换最大化/还原（对齐 TMD 壳的交互）；
  * - 右侧最小化/最大化/关闭按钮调用 Tauri 窗口 API，并随最大化状态切换图标；
- * - 标题文本镜像页面一级标题 #heading，导航切换后自动跟随。
+ * - 标题栏本身不显示应用图标与页面名；页面名只把 #heading 同步到 document.title，
+ *   供任务栏、Alt+Tab 与 macOS 窗口菜单/调度中心显示，导航切换后自动跟随。
  *
  * 浏览器预览与 Playwright 模拟环境只注入了 core.invoke，没有窗口 API，
  * 此时直接返回，#titlebar 保留 hidden，布局与接入前完全一致。
@@ -34,14 +35,13 @@
 
   const platform = detectPlatform()
   const root = document.documentElement
-  // desktop-shell 是标题栏布局避让的总开关；platform-* 控制 Mac 红绿灯留白与 Win/Linux 按钮簇。
+  // desktop-shell 是标题栏布局避让的总开关；platform-* 控制平台按钮簇显隐与主题键位置。
   root.classList.add('desktop-shell', `platform-${platform}`)
   titlebar.removeAttribute('hidden')
 
   const minimizeButton = document.getElementById('win-minimize')
   const maximizeButton = document.getElementById('win-maximize')
   const closeButton = document.getElementById('win-close')
-  const titleText = document.getElementById('titlebar-title')
 
   /**
    * 查询一次窗口最大化状态并同步按钮图标与无障碍状态。
@@ -112,21 +112,21 @@
   })
   void syncMaximized()
 
-  // 镜像主内容区的页面标题：导航模块只更新 #heading，这里用观察器解耦跟随。
+  // 同步系统窗口标题：标题栏视觉上只保留拖拽区与右侧操作簇，但任务栏、Alt+Tab
+  // 与 macOS 窗口菜单/调度中心仍需要“页面 · 产品”标题。导航模块只更新 #heading，
+  // 这里用观察器解耦跟随，标题为空时回退完整产品名。
   const heading = document.getElementById('heading')
-  if (heading && titleText) {
+  if (heading) {
     /**
-     * 把 #heading 的最新文本复制到标题栏并同步 document.title。
-     * 标题栏文本空值回退产品名；文档标题保留“页面 · 产品”后缀，供任务栏、
-     * Alt+Tab 与 macOS 窗口菜单/调度中心显示。
+     * 把 #heading 的最新文本同步为 document.title。
+     * @returns {void} 仅写浏览器/窗口标题，不触碰任何标题栏可见节点。
      */
-    function copyHeading() {
+    function syncDocumentTitle() {
       const name = heading.textContent?.trim()
-      titleText.textContent = name || 'SpecPilot'
       document.title = name ? `${name} · SpecPilot` : 'SpecPilot · 研发工作台'
     }
-    copyHeading()
-    new MutationObserver(copyHeading).observe(heading, {
+    syncDocumentTitle()
+    new MutationObserver(syncDocumentTitle).observe(heading, {
       childList: true,
       characterData: true,
       subtree: true
