@@ -15,11 +15,12 @@ function initializeAgent(bridge, refresh) {
   const status = document.querySelector('#agent-status')
   const errorBox = document.querySelector('#agent-error')
   const provider = document.querySelector('#agent-provider')
-  /** 各执行器凭证来源的中文说明；Codex 还可只读复用本机 Codex/CC Switch 供应商配置。 */
+  /** 各执行器凭证来源的中文说明：宿主环境变量优先，缺失时只读复用本机对应 CLI 或 CC Switch 的当前供应商配置。 */
   const keyHints = {
     Codex: 'OPENAI_API_KEY 或本机 Codex/CC Switch 当前供应商配置（如 DeepSeek）',
-    Claude: 'ANTHROPIC_API_KEY',
-    Gemini: 'GEMINI_API_KEY'
+    Claude: 'ANTHROPIC_API_KEY 或本机 Claude Code/CC Switch 当前供应商配置',
+    Gemini: 'GEMINI_API_KEY 或本机 Gemini CLI/CC Switch 当前供应商配置',
+    DeepSeek: 'DEEPSEEK_API_KEY 或本机 DeepSeek Harness 已保存的密钥'
   }
   /**
    * 在实时输出上方展示醒目错误并滚动到反馈区；传入空消息时隐藏横幅。

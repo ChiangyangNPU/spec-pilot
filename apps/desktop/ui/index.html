@@ -457,7 +457,7 @@
               </div>
               <div id="recipe-agent" hidden>
                 <div class="tools">
-                  <select id="recipe-provider" aria-label="节点执行器"><option>Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+                  <select id="recipe-provider" aria-label="节点执行器"><option>Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option><option value="DeepSeek">DeepSeek Harness</option></select>
                   <select id="recipe-role" aria-label="节点角色"><option value="General">通用助手</option><option value="Analyst">需求分析师</option><option value="Architect">架构师</option><option value="Developer">开发工程师</option><option value="Tester">测试工程师</option></select>
                   <select id="recipe-material" aria-label="节点材料"><option value="Task">仅任务</option><option value="Requirements">附加正式需求</option><option value="Design">附加冻结设计</option><option value="Upstream">附加直接上游 Agent 回复</option></select>
                 </div>
@@ -636,7 +636,7 @@
       </details>
       <p id="agent-run">请在运行中心创建或恢复运行。</p>
       <div class="panel">
-        <div class="tools"><h2>角色协作</h2><label for="agent-provider">执行器</label><select id="agent-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+        <div class="tools"><h2>角色协作</h2><label for="agent-provider">执行器</label><select id="agent-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option><option value="DeepSeek">DeepSeek Harness</option></select>
           <label for="agent-role">作者角色</label>
           <select id="agent-role">
             <option value="General">通用助手</option><option value="Analyst">需求分析师</option>
@@ -775,7 +775,7 @@
             <p id="pipe-targets"></p>
             <small>每轮单独授权，可能产生费用。后续任务会引用已完成的候选。整组成功后仅暂存，仍需逐份审阅并确认发布。</small>
             <div class="tools">
-              <label>执行器 <select id="pipe-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select></label>
+              <label>执行器 <select id="pipe-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option><option value="DeepSeek">DeepSeek Harness</option></select></label>
               <button id="pipe-draft" type="button">按阶段起草</button>
             </div>
           </details>
@@ -959,7 +959,7 @@
             <ul id="environment-list" class="checks" hidden></ul>
             <p class="about-foot">结果仅在当前窗口显示。工具的登录状态和沙箱隔离能力需另行验证。</p>
             <div id="codex-check" hidden>
-              <h2>Agent CLI</h2><label for="check-provider">检查执行器</label> <select id="check-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option></select>
+              <h2>Agent CLI</h2><label for="check-provider">检查执行器</label> <select id="check-provider"><option value="Codex">Codex</option><option value="Claude">Claude Code</option><option value="Gemini">Gemini CLI</option><option value="DeepSeek">DeepSeek Harness</option></select>
               <p>检查连接只核对版本或临时会话。模型验证会向所选服务 发送固定测试消息，可能产生费用。</p>
               <div class="row"><button data-model="no" type="button">检查连接</button>
                 <button data-model="yes" type="button">验证模型回复</button>

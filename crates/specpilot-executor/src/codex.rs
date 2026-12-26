@@ -527,6 +527,14 @@ impl Watchdog {
         self.last = Instant::now();
     }
 
+    /// 首帧之后取消静默判定，只保留总时长上限。
+    ///
+    /// DeepSeek Harness 在模型生成期间不输出任何事件，正文要到步骤提交才到达，这段时间的静默不代表卡死；
+    /// 首帧之前的启动阶段仍按静默时限判定。期间用户随时可以取消。
+    pub(crate) fn disable_idle(&mut self) {
+        self.idle = Duration::MAX;
+    }
+
     /// 静默或总时长到期时返回原因。握手阶段两个时限相同，持续有帧直到到顶也按响应超时提示。
     pub(crate) fn expired(&self) -> Option<Expiry> {
         if self.last.elapsed() >= self.idle {

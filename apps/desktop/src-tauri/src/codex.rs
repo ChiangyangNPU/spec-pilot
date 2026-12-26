@@ -14,20 +14,14 @@ pub(crate) struct CodexState(ProbeState);
 
 /// 构造授权框中的凭证来源说明，确保界面声明与 Rust 实际解析顺序一致。
 ///
-/// Codex 在缺少 `OPENAI_API_KEY` 时会只读复用本机 Codex/CC Switch 当前供应商配置与令牌；
-/// Claude/Gemini 仍只接受各自固定的环境变量，不读取对应 CLI 的登录文件。
+/// 四种执行器同一顺序：宿主环境变量里的密钥优先，缺失时只读复用本机对应 CLI 或 CC Switch 写入的
+/// 当前供应商（端点、模型名与访问令牌）；子进程仍运行在一次性目录内，不加载用户的插件、历史与会话。
 fn credential_hint(provider: Provider) -> String {
-    match provider {
-        Provider::Codex => format!(
-            "将优先使用环境变量 {key}，缺失时只读复用本机 Codex/CC Switch 当前供应商配置与访问令牌连接模型服务，可能产生费用",
-            key = provider.key()
-        ),
-        _ => format!(
-            "将使用环境变量 {key} 中的密钥连接 {name} 模型服务，可能产生费用",
-            key = provider.key(),
-            name = provider.name()
-        ),
-    }
+    format!(
+        "将优先使用环境变量 {key}，缺失时只读复用本机 {source} 当前供应商配置与访问令牌连接模型服务，可能产生费用",
+        key = provider.key(),
+        source = provider.local_config()
+    )
 }
 
 /// 原生消息框能够完整展示的字符数。消息框不能滚动，更长的内容读不到后半部分。

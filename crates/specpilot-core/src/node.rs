@@ -13,6 +13,8 @@ pub enum Provider {
     Claude,
     /// Gemini CLI 非交互模式。
     Gemini,
+    /// DeepSeek Harness 无人值守模式，经官方 npm 入口启动。
+    DeepSeek,
 }
 
 /// 负责产出候选的角色。独立评审由材料结构触发，不允许自行指定评审结果。
@@ -103,6 +105,7 @@ impl Provider {
             Self::Codex => "Codex",
             Self::Claude => "Claude Code",
             Self::Gemini => "Gemini CLI",
+            Self::DeepSeek => "DeepSeek Harness",
         }
     }
     /// 唯一允许注入该模型进程的凭据名。
@@ -111,6 +114,16 @@ impl Provider {
             Self::Codex => "OPENAI_API_KEY",
             Self::Claude => "ANTHROPIC_API_KEY",
             Self::Gemini => "GEMINI_API_KEY",
+            Self::DeepSeek => "DEEPSEEK_API_KEY",
+        }
+    }
+    /// 环境变量缺失时只读复用的本机配置来源，授权框据此如实说明解析顺序。
+    pub fn local_config(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex/CC Switch",
+            Self::Claude => "Claude Code/CC Switch",
+            Self::Gemini => "Gemini CLI/CC Switch",
+            Self::DeepSeek => "DeepSeek Harness",
         }
     }
 }
@@ -223,5 +236,27 @@ impl Profile {
             return Err("角色提示词不能为空，最多 256 KiB。".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::Provider;
+
+    /// 四种执行器的持久化名称保持稳定：历史任务按存档里的名称还原，授权框与凭据提示各取其名。
+    #[test]
+    fn providers_round_trip_with_names_and_keys() {
+        for (json, name, key) in [
+            ("\"Codex\"", "Codex", "OPENAI_API_KEY"),
+            ("\"Claude\"", "Claude Code", "ANTHROPIC_API_KEY"),
+            ("\"Gemini\"", "Gemini CLI", "GEMINI_API_KEY"),
+            ("\"DeepSeek\"", "DeepSeek Harness", "DEEPSEEK_API_KEY"),
+        ] {
+            let provider: Provider = serde_json::from_str(json).unwrap();
+            assert_eq!(provider.name(), name);
+            assert_eq!(provider.key(), key);
+            assert_eq!(serde_json::to_string(&provider).unwrap(), json);
+        }
+        assert!(serde_json::from_str::<Provider>("\"Unknown\"").is_err());
     }
 }

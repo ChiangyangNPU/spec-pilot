@@ -108,6 +108,7 @@ function installDesktop(config = {}) {
         return structuredClone(config.registry)
       case 'check_codex':
         window.codex.push(args.model)
+        window.codexProvider = args.provider
         args.onStarted.onmessage(0)
         if (args.model) return {version: '0.180.0', status: 'Completed', output: true}
         return new Promise(resolve => { window.codexDone = resolve })
@@ -1250,6 +1251,20 @@ test('Codex connection and paid probe require separate actions', async function 
   await page.waitForFunction(() => document.querySelector('#codex-state').textContent.includes('固定回复已核对'))
   assert.deepEqual(await page.evaluate(() => window.codex), [false, 0, true])
 })
+/** 四处执行器下拉都提供 DeepSeek Harness；连接检查把它原样交给桌面命令，结果行显示执行器名称。 */
+test('DeepSeek Harness is offered by every provider picker and reaches the connection check', async function harnessPicker(t) {
+  const page = await open(t, installDesktop)
+  for (const id of ['#recipe-provider', '#agent-provider', '#pipe-provider', '#check-provider']) {
+    assert.deepEqual(await page.locator(`${id} option`).evaluateAll(options => options.map(option => option.value)),
+      ['Codex', 'Claude', 'Gemini', 'DeepSeek'])
+  }
+  await page.click('a[href="#environment"]')
+  await page.selectOption('#check-provider', 'DeepSeek')
+  await page.click('[data-model=yes]')
+  await page.waitForFunction(() => document.querySelector('#codex-state').textContent.includes('固定回复已核对'))
+  assert.equal(await page.evaluate(() => window.codexProvider), 'DeepSeek')
+  assert.match(await page.textContent('#codex-state'), /DeepSeek Harness 0\.180\.0 · 固定回复已核对/)
+})
 /** 预检不触发执行。只有用户查阅记录后才会携带已知版本发起重试。 */
 test('project attempts are scoped and versioned', async function projectHistory(t) {
   const project = {selection: 0, root: '/demo', git: 'absent', buildFiles: [], guidance: [], documents: [], missing: [], skipped: []}
@@ -1919,6 +1934,7 @@ test('provider is pinned to each handoff', async function switchProvider(t) {
   await page.click('#new-flow')
   await page.click('a[href="#agent"]')
   await page.selectOption('#agent-provider','Claude')
+  assert.match(await page.textContent('#agent-key'), /ANTHROPIC_API_KEY.*Claude Code\/CC Switch/)
   await page.fill('#agent-input','检查说明')
   await page.click('#agent-send')
   await page.waitForSelector('#agent-cancel')
@@ -1928,7 +1944,11 @@ test('provider is pinned to each handoff', async function switchProvider(t) {
   await page.waitForSelector('#agent-peer:enabled')
   await page.selectOption('#agent-provider','Gemini')
   assert.equal(await page.textContent('#agent-draft'),'')
-  assert.match(await page.textContent('#agent-key'), /GEMINI_API_KEY/)
+  assert.match(await page.textContent('#agent-key'), /GEMINI_API_KEY.*Gemini CLI\/CC Switch/)
+  assert.equal(await page.isVisible('#agent-peer'),false)
+  await page.selectOption('#agent-provider','DeepSeek')
+  assert.equal(await page.textContent('#agent-draft'),'')
+  assert.match(await page.textContent('#agent-key'), /DEEPSEEK_API_KEY.*DeepSeek Harness/)
   assert.equal(await page.isVisible('#agent-peer'),false)
 })
 
