@@ -7,6 +7,7 @@
  * 每个用例使用独立上下文并注入最小窗口 API 模拟；普通浏览器降级单独覆盖。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test, before, after } from 'node:test'
 import { chromium } from 'playwright'
 
@@ -199,7 +200,7 @@ test('标题栏颜色复用主题变量，深色/色板/玻璃切换时同帧变
   assert.ok(glass.backdrop && glass.backdrop !== 'none', `玻璃主题应有 backdrop-filter，实际 ${glass.backdrop}`)
 })
 
-test('macOS 隐藏自绘按钮簇，红绿灯悬浮左上且主题键停靠标题栏右缘', async (t) => {
+test('macOS 隐藏自绘按钮簇，红绿灯悬浮左侧且主题键停靠标题栏右缘', async (t) => {
   const page = await openPage(t, { userAgent: MAC_UA })
   const mac = await page.evaluate(() => ({
     classes: document.documentElement.className,
@@ -222,6 +223,25 @@ test('macOS 隐藏自绘按钮簇，红绿灯悬浮左上且主题键停靠标�
   assert.equal(await page.locator('.titlebar-separator').isVisible(), false)
   const themeRight = await page.locator('#theme-toggle').evaluate((el) => el.getBoundingClientRect().right)
   assert.ok(themeRight <= 1280 - 6, `主题键不应贴死窗口右缘，实际 right=${themeRight}`)
+})
+
+test('macOS 红绿灯在自绘标题栏内垂直居中：trafficLightPosition.y 与标题栏高度联动', () => {
+  const config = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  const css = readFileSync(new URL('../ui/settings.css', import.meta.url), 'utf8')
+  const main = config.app.windows.find((window) => window.label === 'main')
+  assert.equal(main.titleBarStyle, 'Overlay')
+  assert.equal(main.hiddenTitle, true)
+
+  const height = Number(/html\.desktop-shell \{ --titlebar-height: (\d+)px/.exec(css)?.[1])
+  assert.ok(height > 0, '应能从 settings.css 读到桌面壳的标题栏高度')
+
+  // trafficLightPosition.y 不是红绿灯中心：tao 的 inset_traffic_lights 把系统标题栏容器高度设为
+  // “按钮高 + y” 并把容器顶边钉在窗口顶部，而 AppKit 让按钮底边固定在容器底部上方 9pt。
+  // macOS 26 按钮高 14pt，因此红绿灯中心距窗口顶边 = y - 9 + 14 / 2 = y - 2。
+  const buttonHeight = 14
+  const bottomInset = 9
+  const center = main.trafficLightPosition.y - bottomInset + buttonHeight / 2
+  assert.equal(center, height / 2, `红绿灯中心应落在标题栏中线 ${height / 2}pt，实际 ${center}pt`)
 })
 
 test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单同步且不触发拖拽', async (t) => {

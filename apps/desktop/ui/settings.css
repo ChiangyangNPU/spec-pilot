@@ -222,7 +222,8 @@ html.desktop-shell .titlebar:not([hidden]) { display: flex; }
 html.desktop-shell body { padding-top: var(--titlebar-height); }
 html.desktop-shell aside { top: var(--titlebar-height); }
 /* 整条弹性空白承担主要拖拽面积，并把右侧操作簇推到右端。
-   标题栏左侧不再放置图标与页面名：macOS 红绿灯以 Overlay 悬浮在该空白区左上角，
+   标题栏左侧不再放置图标与页面名：macOS 红绿灯以 Overlay 悬浮在该空白区左侧，
+   垂直居中由 tauri.conf.json 的 trafficLightPosition.y 决定（随本高度联动）；
    原生按钮位于 WebView 之上，既不遮挡任何内容，也无需额外左内边距避让。 */
 .titlebar-drag { flex: 1 1 auto; min-width: 16px; }
 .win-controls { display: none; align-items: stretch; flex: 0 0 auto; }
