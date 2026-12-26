@@ -86,3 +86,41 @@ sequenceDiagram
 执行 `cargo test -p specpilot-agent -p specpilot-executor` 和桌面浏览器回归。交互用模拟通知覆盖串号、拒绝、取消与错误。安装受支持的 CLI 时以 `SPECPILOT_CODEX_TEST=1` 运行连接测试；以 `SPECPILOT_CODEX_MODEL_TEST=1` 运行一次真实固定模型轮次（可能产生少量费用）。macOS 上实测 0.180.0 创建只读临时会话；**2026-12-25 在 Windows 11 + Codex CLI 0.180.0（npm 原生包）+ CC Switch 配置的 DeepSeek（`deepseek-v4-flash`，`wire_api="responses"`）上，经隔离 CODEX_HOME 与上述凭证注入完成真实 turn，收到 `item/agentMessage/delta` 与 `turn/completed`，固定回复逐字匹配**。其他供应商、线路协议（`chat`）与安装版本仍须另外核验。
 
 另用真实 CLI 和仅监听本机回环地址的模拟 Responses 服务验证了 turn/start、增量、turn/completed 和正常退出。该测试不使用用户凭证，不调用付费模型。
+
+## 流量与时限
+
+执行器按行读取 `codex app-server` 的标准输出，内存占用只取决于单帧大小，因此各上限以正文上限为基准反推，而不是各自为政：
+
+| 上限 | 取值 | 依据 |
+|---|---|---|
+| 输入 | 8192 字节 | 单轮任务与引用材料的既有上限 |
+| 正文 | 64 KiB | 超出即中止，不把超长输出当作候选 |
+| 单帧 | 256 KiB | 携带完整正文的终态通知也远低于此值 |
+| 总流量 | 64 MiB | Codex 0.180 给每个增量通知另加约 200 字节的 JSON-RPC 封装（单字增量实测 205 字节），64 KiB 正文逐字输出约需 13 MiB，再为推理摘要等不计入正文的通知留出余量 |
+
+2026-12-26 之前总流量上限是 2 MiB：需求分析师起草一份约一万字的文档、流式输出约 40 秒就会触顶，读帧线程随 `take()` 读到末尾而退出，界面只显示笼统的「Codex 消息缺失或超过限制。」；固定验证只回一句 `SpecPilot OK`，所以连接检查和模型验证都能通过，真实任务却稳定失败。
+
+时限不再按整轮总时长计算。模型输出可能持续数分钟，持续有帧就不算超时：
+
+| 阶段 | 静默上限 | 总时长上限 |
+|---|---|---|
+| 连接检查（握手） | 15 秒 | 15 秒 |
+| 模型轮次 | 60 秒 | 30 分钟 |
+
+静默指连续收不到任何帧，覆盖首个 token 之前的思考与网络停顿；总时长只是兜底，期间用户随时可以取消。两处时限由 `Watchdog` 统一计算，Claude/Gemini 的读取循环同样复用。
+
+```mermaid
+flowchart TB
+    CLI["Codex app-server · stdout"] -->|按行读取| Reader["读帧线程 read_frames"]
+    Reader -->|"单行超过 256 KiB"| Oversize["FrameError::Oversize"]
+    Reader -->|"累计 64 MiB"| Exhausted["FrameError::Exhausted"]
+    Reader -->|"读取失败或末尾无换行"| Truncated["FrameError::Truncated"]
+    Reader -->|正常帧| Loop["run 循环"]
+    Loop -->|收到帧| Feed["Watchdog.feed 重置静默计时"]
+    Loop -->|"静默 60 秒"| Idle["Codex 响应超时。"]
+    Loop -->|"总时长 30 分钟"| Total["Codex 本轮超过最长运行时间"]
+    Loop -->|"完成通知前通道断开"| Exit["Codex 在发出完成通知前退出。"]
+```
+
+- **失败处理**：读帧线程只在超限和读取失败时经通道报告具体原因；读到输入结束不报错，由调用方结合协议终态判断。`run` 把三种原因与「完成前退出」分别映射成提示，经 `agent_turn` 原样显示在实时输出下方，不再合并成一句「消息缺失」。任何一种中止都由 `Tree` 终止整个进程组，不签收半截正文。
+- **回归**：[codex.rs](../crates/specpilot-executor/src/codex.rs) 的 `long_local_stream` 用真实 CLI 连本机回环服务逐字流出 12000 字（stdout 约 2.4 MiB），断言正文完整且状态为 Completed，修复前该用例稳定复现旧报错；`reject_oversize`、`total_limit_is_reported` 用小额度覆盖三种读帧原因，`watchdog_resets_on_frames`、`watchdog_total_limit` 覆盖静默重置与总时长兜底。

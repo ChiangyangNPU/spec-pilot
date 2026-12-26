@@ -1,6 +1,6 @@
-//! 原生 CLI 定位和单次执行。复用 Codex 的工作区、进程组和有界读帧，禁止通过 Shell 启动包装脚本。
+//! 原生 CLI 定位和单次执行。复用 Codex 的工作区、进程组、时限和有界读帧，禁止通过 Shell 启动包装脚本。
 use crate::{
-    codex::{self, read_frames, CodexReport, PROMPT},
+    codex::{self, read_frames, CodexReport, Expiry, FrameError, Watchdog, PROMPT},
     tree::Tree,
     workspace::{Permission, Plan},
     Provider,
@@ -16,7 +16,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// 授权前固定程序与可选的 Node 入口。
@@ -280,18 +280,22 @@ fn collect(
     let writer = thread::spawn(move || stdin.write_all(payload.as_bytes()));
     let (tx, rx) = mpsc::sync_channel(4);
     thread::spawn(move || read_frames(stdout, tx));
-    let deadline = Instant::now() + Duration::from_secs(if prompt.is_some() { 60 } else { 15 });
+    let mut watchdog = Watchdog::new(prompt.is_some());
     let mut parser = JsonStream::new(provider);
     let mut version = None;
     let success = loop {
         if cancel.load(Ordering::Acquire) {
             return Err("已取消。");
         }
-        if Instant::now() >= deadline {
-            return Err("执行器响应超时。");
+        if let Some(expiry) = watchdog.expired() {
+            return Err(match expiry {
+                Expiry::Idle => "执行器响应超时。",
+                Expiry::Total => "执行器本轮超过最长运行时间（30 分钟），已停止。",
+            });
         }
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(Ok(line)) if prompt.is_some() => {
+                watchdog.feed();
                 let frame = serde_json::from_slice(&line).map_err(|_| "执行器返回非法消息。")?;
                 if let Some(chunk) = parser
                     .receive(&frame)
@@ -303,6 +307,7 @@ fn collect(
                 }
             }
             Ok(Ok(line)) if version.is_none() => {
+                watchdog.feed();
                 version = std::str::from_utf8(&line)
                     .ok()
                     .and_then(|s| s.split_whitespace().next())
@@ -325,7 +330,12 @@ fn collect(
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-            _ => return Err("执行器输出异常或超限。"),
+            Ok(Ok(_)) => return Err("执行器输出异常或超限。"),
+            Ok(Err(FrameError::Oversize)) => {
+                return Err("执行器单条消息超过 256 KiB，已停止读取。")
+            }
+            Ok(Err(FrameError::Exhausted)) => return Err("执行器本次输出超过总量上限。"),
+            Ok(Err(FrameError::Truncated)) => return Err("执行器输出在读取时中断。"),
         }
     };
     tree.stop().map_err(|_| "无法确认进程已停止。")?;

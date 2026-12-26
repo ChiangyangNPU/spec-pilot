@@ -8,7 +8,7 @@ use specpilot_agent::{codex::Codex, Adapter, Event, Status};
 use std::{
     collections::BTreeMap,
     env, fs,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -21,6 +21,21 @@ use std::{
 
 /// 最大单行字节数，整次连接还限制总流量。
 const LINE_LIMIT: usize = 256 * 1024;
+/// 整次连接允许读取的总字节数。
+///
+/// 正文最多 [`REPLY_LIMIT`] 字节，而 Codex 0.180 给每个增量通知另加约 200 字节的
+/// JSON-RPC 封装（单字增量实测 205 字节），逐字输出时光正文就需要约 13 MiB；
+/// 推理摘要等不计入正文的通知还要占用流量，因此取 64 MiB。读帧线程逐行转发、主循环即读即弃，
+/// 放宽该上限不增加内存占用。
+const TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
+/// 单轮正文的累计字节上限，超出即中止，不把超长输出当作候选。
+const REPLY_LIMIT: usize = 65536;
+/// 模型轮次允许的最长静默时间，覆盖首个 token 之前的思考与网络停顿。
+const MODEL_IDLE: Duration = Duration::from_secs(60);
+/// 模型轮次的总时长兜底。正文上限在慢速模型上也需要十多分钟才能写完，取 30 分钟。
+const MODEL_TOTAL: Duration = Duration::from_secs(30 * 60);
+/// 连接检查只完成握手，静默与总时长共用这一时限。
+const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
 /// 固定的模型探测消息，须与原生授权框一致。
 pub const PROMPT: &str = "仅回复 SpecPilot OK，不调用工具。";
 /// 注入隔离子进程的供应商密钥环境变量名，内联供应商表的 `env_key` 必须引用它。
@@ -401,23 +416,119 @@ fn toml_quote(value: &str) -> String {
     out
 }
 
-/// 分行读取，单帧 256 KiB，总量 2 MiB，队列只保留四帧，避免无界分配。
-pub(crate) fn read_frames(reader: impl Read, tx: mpsc::SyncSender<io::Result<Vec<u8>>>) {
-    let mut input = BufReader::new(reader.take(2 * 1024 * 1024));
+/// 读帧中止的原因。调用方据此给出准确提示，不再笼统报告“消息缺失”。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FrameError {
+    /// 单行超过行上限，多半不是协议帧。
+    Oversize,
+    /// 整次连接的流量达到总量上限。
+    Exhausted,
+    /// 管道读取失败，或末尾帧缺少换行（执行器写到一半退出）。
+    Truncated,
+}
+
+/// 分行读取，单帧 256 KiB，总量 64 MiB，队列只保留四帧，避免无界分配。
+///
+/// 读到输入结束时不发送错误：调用方排空队列后会看到通道断开，再结合进程状态判断是否正常结束。
+/// 只有超限和读取失败经通道报告具体原因。
+pub(crate) fn read_frames(reader: impl Read, tx: mpsc::SyncSender<Result<Vec<u8>, FrameError>>) {
+    read_with(reader, tx, LINE_LIMIT, TOTAL_LIMIT)
+}
+
+/// [`read_frames`] 的参数化实现，单测用小限额覆盖全部中止原因。
+fn read_with(
+    reader: impl Read,
+    tx: mpsc::SyncSender<Result<Vec<u8>, FrameError>>,
+    line_limit: usize,
+    total_limit: u64,
+) {
+    let mut input = BufReader::new(reader.take(total_limit));
     loop {
         let mut line = Vec::new();
         let n = (&mut input)
-            .take(LINE_LIMIT as u64 + 1)
+            .take(line_limit as u64 + 1)
             .read_until(b'\n', &mut line);
         if matches!(n, Ok(0)) {
+            // 总量到顶与执行器关闭输出都表现为读不到数据；没读够就不能当作完整结束。
+            if input.get_ref().limit() == 0 {
+                let _ = tx.send(Err(FrameError::Exhausted));
+            }
             break;
         }
-        if n.is_err() || line.len() > LINE_LIMIT || !line.ends_with(b"\n") {
-            let _ = tx.send(Err(io::ErrorKind::InvalidData.into()));
+        if line.len() > line_limit {
+            let _ = tx.send(Err(FrameError::Oversize));
+            break;
+        }
+        if n.is_err() || !line.ends_with(b"\n") {
+            let error = if n.is_ok() && input.get_ref().limit() == 0 {
+                FrameError::Exhausted
+            } else {
+                FrameError::Truncated
+            };
+            let _ = tx.send(Err(error));
             break;
         }
         if tx.send(Ok(line)).is_err() {
             break;
+        }
+    }
+}
+
+/// 时限到期的两种原因。调用方按自己的执行器名称生成提示。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Expiry {
+    /// 超过静默时间没有收到任何帧。
+    Idle,
+    /// 超过自启动以来的总时长。
+    Total,
+}
+
+/// 流式轮次的时限。模型输出可能持续数分钟，所以只在长时间收不到任何帧时判定超时；
+/// 总时长另设上限兜底，期间用户随时可以取消。
+pub(crate) struct Watchdog {
+    /// 距上一帧允许的最长静默时间。
+    idle: Duration,
+    /// 自启动起允许的最长总时长。
+    total: Duration,
+    /// 上一帧到达的时刻，启动时等于起始时刻。
+    last: Instant,
+    /// 启动时刻。
+    start: Instant,
+}
+
+impl Watchdog {
+    /// 连接检查只完成握手，静默与总时长都是 15 秒；模型轮次静默 60 秒、总时长 30 分钟。
+    pub(crate) fn new(model: bool) -> Self {
+        let (idle, total) = if model {
+            (MODEL_IDLE, MODEL_TOTAL)
+        } else {
+            (HANDSHAKE_TIME, HANDSHAKE_TIME)
+        };
+        Self {
+            idle,
+            total,
+            last: Instant::now(),
+            start: Instant::now(),
+        }
+    }
+
+    /// 收到任何帧后重新开始计算静默时间。
+    pub(crate) fn feed(&mut self) {
+        self.last = Instant::now();
+    }
+
+    /// 静默或总时长到期时返回原因。握手阶段两个时限相同，持续有帧直到到顶也按响应超时提示。
+    pub(crate) fn expired(&self) -> Option<Expiry> {
+        if self.last.elapsed() >= self.idle {
+            Some(Expiry::Idle)
+        } else if self.start.elapsed() >= self.total {
+            Some(if self.idle == self.total {
+                Expiry::Idle
+            } else {
+                Expiry::Total
+            })
+        } else {
+            None
         }
     }
 }
@@ -450,20 +561,23 @@ fn run(
     let mut agent = Codex::new(prompt);
     let mut step = agent.start().map_err(|_| "初始化失败。")?;
     let mut reply = String::new();
-    let deadline = Instant::now() + Duration::from_secs(if model { 60 } else { 15 });
+    let mut watchdog = Watchdog::new(model);
     loop {
         if cancel.load(Ordering::Acquire) && step.end.is_none() {
             step = agent.cancel()
         }
-        if Instant::now() >= deadline {
-            return Err("Codex 响应超时。");
+        if let Some(expiry) = watchdog.expired() {
+            return Err(match expiry {
+                Expiry::Idle => "Codex 响应超时。",
+                Expiry::Total => "Codex 本轮超过最长运行时间（30 分钟），已停止。",
+            });
         }
         for frame in step.send.drain(..) {
             writeln!(stdin, "{frame}").map_err(|_| "Codex 连接中断。")?;
         }
         for event in step.events.drain(..) {
             match event {
-                Event::Text(s) if reply.len() + s.len() <= 65536 => {
+                Event::Text(s) if reply.len() + s.len() <= REPLY_LIMIT => {
                     if !emit(&s) {
                         return Err("输出通道已关闭。");
                     }
@@ -478,12 +592,20 @@ fn run(
         }
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(Ok(line)) => {
+                watchdog.feed();
                 step = agent
                     .receive(serde_json::from_slice(&line).map_err(|_| "Codex 返回非法 JSON。")?)
                     .map_err(|_| "Codex 响应不符合只读协议或服务调用失败。")?
             }
+            Ok(Err(FrameError::Oversize)) => {
+                return Err("Codex 单条消息超过 256 KiB，已停止读取。")
+            }
+            Ok(Err(FrameError::Exhausted)) => return Err("Codex 本次输出超过总量上限。"),
+            Ok(Err(FrameError::Truncated)) => return Err("Codex 输出在读取时中断。"),
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            _ => return Err("Codex 消息缺失或超过限制。"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("Codex 在发出完成通知前退出。")
+            }
         }
     }
     drop(stdin);
@@ -516,7 +638,7 @@ mod tests {
         if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
             return;
         }
-        roundtrip(1, "本机回复")
+        roundtrip(1, "本机回复", 0)
     }
 
     /// 在两个真实临时目录分别连接本机测试服务。不同输出用于检测会话交叉和环境串用。
@@ -525,14 +647,29 @@ mod tests {
         if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
             return;
         }
-        let first = thread::spawn(|| roundtrip(2, "独立回复甲"));
-        let second = thread::spawn(|| roundtrip(3, "独立回复乙"));
+        let first = thread::spawn(|| roundtrip(2, "独立回复甲", 0));
+        let second = thread::spawn(|| roundtrip(3, "独立回复乙", 0));
         first.join().unwrap();
         second.join().unwrap();
     }
 
+    /// 逐字流式的长回复会在 stdout 上产生远超旧 2 MiB 上限的通知流量，正文仍须完整交付。
+    ///
+    /// Codex 0.180 对每个单字增量写出约 205 字节的 JSON-RPC 封装，一万两千个增量的
+    /// 传输量约 2.4 MiB，而正文只有 36 KiB，远低于 64 KiB 的正文上限。
+    #[test]
+    fn long_local_stream() {
+        if env::var_os("SPECPILOT_CODEX_TEST").is_none() {
+            return;
+        }
+        use std::sync::LazyLock;
+        static REPLY: LazyLock<String> = LazyLock::new(|| "需求".repeat(6_000));
+        roundtrip(4, &REPLY, 1)
+    }
+
     /// 为给定编号分配独立的回环端口和临时目录，核对真实 CLI 只收到当前测试服务的正文。
-    fn roundtrip(id: u64, reply: &'static str) {
+    /// `chunk` 为每个增量携带的字符数，零表示整段回复一次送达。
+    fn roundtrip(id: u64, reply: &'static str, chunk: usize) {
         use serde_json::json;
         use std::net::TcpListener;
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -560,15 +697,34 @@ mod tests {
             let events = [
                 json!({"type":"response.created","response":{"id":"resp1","status":"in_progress"}}),
                 json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}}),
-                json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":reply}),
-                json!({"type":"response.output_item.done","output_index":0,"item":item}),
-                json!({"type":"response.completed","response":{"id":"resp1","status":"completed","output":[item]}}),
             ];
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
             .unwrap();
+            for event in events {
+                write!(
+                    socket,
+                    "event: {}\ndata: {event}\n\n",
+                    event["type"].as_str().unwrap()
+                )
+                .unwrap();
+            }
+            let text: Vec<char> = reply.chars().collect();
+            for part in text.chunks(chunk.max(1)) {
+                let delta: String = part.iter().collect();
+                write!(
+                    socket,
+                    "event: response.output_text.delta\ndata: {}\n\n",
+                    json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":delta})
+                )
+                .unwrap();
+            }
+            let events = [
+                json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                json!({"type":"response.completed","response":{"id":"resp1","status":"completed","output":[item]}}),
+            ];
             for event in events {
                 write!(
                     socket,
@@ -607,14 +763,82 @@ mod tests {
         assert_eq!(output, reply);
         assert_eq!(report.status, Status::Completed);
     }
-    /// 超长帧不截成合法消息，损坏的末尾不被签收。
+    /// 超长帧不截成合法消息，损坏的末尾不被签收，两种原因分开报告。
     #[test]
     fn reject_oversize() {
-        for data in [vec![b'x'; LINE_LIMIT + 1], b"{}".to_vec()] {
-            let (tx, rx) = mpsc::sync_channel(1);
-            read_frames(data.as_slice(), tx);
-            assert!(rx.recv().unwrap().is_err());
+        let (tx, rx) = mpsc::sync_channel(1);
+        read_frames(&vec![b'x'; LINE_LIMIT + 1][..], tx);
+        assert_eq!(rx.recv().unwrap(), Err(FrameError::Oversize));
+        let (tx, rx) = mpsc::sync_channel(1);
+        read_frames(&b"{}"[..], tx);
+        assert_eq!(rx.recv().unwrap(), Err(FrameError::Truncated));
+    }
+
+    /// 总量上限用小额度复现：额度用尽后的结束报告为总量耗尽，没用满额度的正常结束不报错。
+    #[test]
+    fn total_limit_is_reported() {
+        // 额度恰好在换行处用尽，此前的帧照常交付。
+        let (tx, rx) = mpsc::sync_channel(4);
+        read_with(&b"a\nb\n"[..], tx, 1024, 4);
+        assert_eq!(rx.recv().unwrap(), Ok(b"a\n".to_vec()));
+        assert_eq!(rx.recv().unwrap(), Ok(b"b\n".to_vec()));
+        assert_eq!(rx.recv().unwrap(), Err(FrameError::Exhausted));
+        // 额度把一行截成两半：残缺的末尾算总量耗尽，而不是读取中断。
+        let (tx, rx) = mpsc::sync_channel(4);
+        read_with(&b"a\nbcdef"[..], tx, 1024, 6);
+        assert_eq!(rx.recv().unwrap(), Ok(b"a\n".to_vec()));
+        assert_eq!(rx.recv().unwrap(), Err(FrameError::Exhausted));
+        // 正常结束不发送错误，调用方排空后只看到通道断开。
+        let (tx, rx) = mpsc::sync_channel(4);
+        read_with(&b"a\nb\n"[..], tx, 1024, 6);
+        assert_eq!(rx.recv().unwrap(), Ok(b"a\n".to_vec()));
+        assert_eq!(rx.recv().unwrap(), Ok(b"b\n".to_vec()));
+        assert!(rx.recv().is_err());
+    }
+
+    /// 静默计时随每一帧重置：持续有帧的流即使超过静默时限也不超时，停下来才报告。
+    #[test]
+    fn watchdog_resets_on_frames() {
+        let now = Instant::now();
+        let mut watchdog = Watchdog {
+            idle: Duration::from_millis(300),
+            total: Duration::from_secs(30),
+            last: now,
+            start: now,
+        };
+        for _ in 0..8 {
+            thread::sleep(Duration::from_millis(60));
+            assert_eq!(watchdog.expired(), None, "帧间隔小于静默时限");
+            watchdog.feed();
         }
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(watchdog.expired(), Some(Expiry::Idle));
+    }
+
+    /// 总时长到期不受持续来帧影响；握手阶段两个时限相同，到顶也只按响应超时报告。
+    #[test]
+    fn watchdog_total_limit() {
+        let now = Instant::now();
+        let mut model = Watchdog {
+            idle: Duration::from_secs(10),
+            total: Duration::from_millis(500),
+            last: now,
+            start: now,
+        };
+        thread::sleep(Duration::from_millis(100));
+        model.feed();
+        assert_eq!(model.expired(), None, "总时长未到");
+        thread::sleep(Duration::from_millis(600));
+        model.feed();
+        assert_eq!(
+            model.expired(),
+            Some(Expiry::Total),
+            "持续来帧也不能超过总时长"
+        );
+        let handshake = Watchdog::new(false);
+        let model = Watchdog::new(true);
+        assert_eq!(handshake.idle, handshake.total);
+        assert!(model.idle > handshake.idle && model.total > model.idle);
     }
     /// 开发机显式启用的本地握手，不传凭证或模型请求。
     #[test]
