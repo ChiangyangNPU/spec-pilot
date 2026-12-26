@@ -19,6 +19,8 @@ html:has(#settings-dialog[open]) { overflow: hidden; }
 #settings-dialog::backdrop { background: #0b15274f; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 .settings-bar, .settings-tools { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .settings-bar { padding: 12px 16px 12px 23px; border-bottom: 1px solid var(--line); }
+/* 标题栏兼作拖动把手：不选中标题文字，并让指针事件独占触摸手势；拖动逻辑见 settings.js 的 placeDialog。 */
+.settings-bar { touch-action: none; user-select: none; }
 #settings-title { font-size: 17px; }
 #settings-close { padding: 6px; color: var(--muted); border: 0; }
 .settings-body { display: grid; grid-template-columns: 182px minmax(0, 1fr); min-height: 0; }

@@ -438,6 +438,71 @@ test('settings preserve editor state and return focus without changing routes', 
   assert.deepEqual(await page.evaluate(() => window.writes), [])
 })
 
+/** 设置面板可按标题栏拖动：位置跟随指针但标题栏不会离开视口，关闭后重新打开恢复居中。 */
+test('settings panel moves by its title bar and recenters after closing', async function dragging(t) {
+  const page = await open(t)
+  const dialog = page.locator('#settings-dialog')
+  const initial = await dialog.boundingBox()
+
+  // 在标题文字右侧按下并拖动：面板随指针平移同样的距离。
+  const bar = await page.locator('.settings-bar').boundingBox()
+  await page.mouse.move(bar.x + 60, bar.y + bar.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(bar.x + 180, bar.y + bar.height / 2 - 20, {steps: 4})
+  await page.mouse.up()
+  const moved = await dialog.boundingBox()
+  assert.ok(Math.abs(moved.x - initial.x - 120) <= 1, `面板应右移 120px，实际 x=${moved.x}`)
+  assert.ok(Math.abs(moved.y - initial.y + 20) <= 1, `面板应上移 20px，实际 y=${moved.y}`)
+
+  // 继续拖出窗口：面板被限制在视口内，右缘贴住窗口、上缘贴住顶部，关闭按钮仍可见。
+  const viewport = page.viewportSize()
+  await page.mouse.move(moved.x + 60, moved.y + bar.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(viewport.width - 20, 10, {steps: 4})
+  await page.mouse.up()
+  const confined = await dialog.boundingBox()
+  assert.ok(Math.abs(confined.x + confined.width - viewport.width) <= 1,
+    `拖到窗口外后右缘应贴住窗口，实际 right=${confined.x + confined.width}`)
+  assert.equal(confined.y, 0)
+
+  // 窗口缩小时已拖动的面板被重新限制，仍然完整留在视口内。
+  await page.setViewportSize({width: 700, height: 500})
+  await page.waitForFunction(() => {
+    const box = document.querySelector('#settings-dialog').getBoundingClientRect()
+    return box.right <= document.documentElement.clientWidth + 1
+  })
+  const shrunk = await dialog.boundingBox()
+  assert.ok(shrunk.x >= 0 && shrunk.x + shrunk.width <= 700 + 1, `缩小窗口后面板应在视口内，实际 x=${shrunk.x}`)
+  assert.equal(shrunk.y, 0)
+
+  // 关闭按钮是交互元素：在它上面按下再移开，面板不移动。
+  await page.setViewportSize({width: 1280, height: 720})
+  await page.waitForFunction(() => document.documentElement.clientWidth === 1280)
+  const beforeButton = await dialog.boundingBox()
+  const close = await page.locator('#settings-close').boundingBox()
+  await page.mouse.move(close.x + close.width / 2, close.y + close.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(close.x - 300, close.y + 80, {steps: 3})
+  await page.mouse.up()
+  assert.deepEqual(await dialog.boundingBox(), beforeButton)
+
+  // 关闭后重新打开恢复居中；仅在标题栏单击（位移不足）不算拖动，缩放窗口后仍跟随居中。
+  await page.click('#settings-close')
+  await page.click('#settings-open')
+  await page.waitForSelector('#appearance')
+  const reopened = await dialog.boundingBox()
+  assert.ok(Math.abs(reopened.x - (1280 - reopened.width) / 2) <= 1, `重新打开应水平居中，实际 x=${reopened.x}`)
+  assert.ok(Math.abs(reopened.y - (720 - reopened.height) / 2) <= 1, `重新打开应垂直居中，实际 y=${reopened.y}`)
+  const again = await page.locator('.settings-bar').boundingBox()
+  await page.mouse.move(again.x + 60, again.y + again.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.setViewportSize({width: 1000, height: 600})
+  const centered = await dialog.boundingBox()
+  assert.ok(Math.abs(centered.x - (1000 - centered.width) / 2) <= 1, `单击后缩放窗口仍应水平居中，实际 x=${centered.x}`)
+  assert.ok(Math.abs(centered.y - (600 - centered.height) / 2) <= 1, `单击后缩放窗口仍应垂直居中，实际 y=${centered.y}`)
+})
+
 /** 旧地址仍可打开面板。隐藏后出现的写入错误与可用更新在工作台上仍有入口。 */
 test('settings retain legacy links, update badges and late save errors', async function settingsFeedback(t) {
   const page = await open(t, installDesktop, {

@@ -22,6 +22,8 @@ async function confirmAction(message) {
 
 const {state, defaults, save, invoke} = preferences
 const settingsDialog = document.querySelector('#settings-dialog')
+/** 面板标题栏，兼作拖动把手：按下拖动可把面板从浏览器给的居中位置移到视口内其他位置。 */
+const settingsBar = settingsDialog.querySelector('.settings-bar')
 
 /**
  * 关于页的 GitHub、Gitee 仓库与邮箱链接不在 WebView 内导航：桌面端统一调用
@@ -60,6 +62,10 @@ let appearancePending = false
 let previewId = 0
 let saveId = 0
 let savingTimer
+/** 拖动起点：按下时的指针坐标与面板左上角；为空表示当前没有拖动。 */
+let dragOrigin = null
+/** 面板是否已被拖离浏览器居中的默认位置；只有拖过的面板才需要在窗口缩放时重新限制位置。 */
+let dialogMoved = false
 
 /**
  * 只更新指定来源的反馈，避免标题栏或预览错误掩盖写盘失败。
@@ -200,6 +206,86 @@ function closeSettings() {
       field.scrollTo(left, top)
     }
   }
+}
+
+/**
+ * 把面板放到视口内的指定坐标。模态框默认由浏览器按 `inset: 0; margin: auto` 居中，
+ * 这里改写为显式左上角；顶层元素的包含块是视口，因此不受工作台滚动影响。
+ * @param {number} left 面板左缘的视口坐标。
+ * @param {number} top 面板上缘的视口坐标。
+ * @returns {void} 只更新内联定位，不改变尺寸与内容。
+ */
+function placeDialog(left, top) {
+  Object.assign(settingsDialog.style, {left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto', margin: '0'})
+}
+
+/**
+ * 把面板限制在视口内：拖出窗口的部分只会被裁掉，所以整块面板不越出窗口边界，
+ * 标题栏与关闭按钮始终可见。面板宽高至多占视口的 94% / 91%，总有可放置的范围。
+ * 窗口缩小或拖出过远时据此把面板拉回。
+ * @param {number} left 期望的左缘坐标。
+ * @param {number} top 期望的上缘坐标。
+ * @returns {{left: number, top: number}} 限制并取整后的坐标。
+ */
+function confineDialog(left, top) {
+  const {clientWidth, clientHeight} = document.documentElement
+  // 按实际渲染尺寸（含边框，可能带小数）计算可放置范围，向下取整保证不越出窗口。
+  const {width, height} = settingsDialog.getBoundingClientRect()
+  return {
+    left: Math.floor(Math.max(Math.min(left, clientWidth - width), 0)),
+    top: Math.floor(Math.max(Math.min(top, clientHeight - height), 0))
+  }
+}
+
+/**
+ * 标题栏按下左键开始拖动。关闭按钮等交互元素照常响应点击，不进入拖动；
+ * 阻止默认行为以免拖动时选中标题文字或把焦点移出当前分类。
+ * @param {PointerEvent} event 标题栏上的按下事件。
+ * @returns {void}
+ */
+function startDialogDrag(event) {
+  if (event.button !== 0 || event.target.closest('button,a,input,select,textarea')) return
+  const {left, top} = settingsDialog.getBoundingClientRect()
+  dragOrigin = {x: event.clientX, y: event.clientY, left, top}
+  settingsBar.setPointerCapture(event.pointerId)
+  event.preventDefault()
+}
+
+/**
+ * 拖动中按指针位移平移面板，位置始终经 confineDialog 限制。
+ * 指针捕获保证移出标题栏后仍能收到事件。
+ * @param {PointerEvent} event 指针移动事件。
+ * @returns {void}
+ */
+function moveDialog(event) {
+  if (!dragOrigin) return
+  if (!dialogMoved) {
+    // 位移不足 3px 视为普通单击：面板保持浏览器居中，窗口缩放时仍会自动跟随居中。
+    if (Math.hypot(event.clientX - dragOrigin.x, event.clientY - dragOrigin.y) < 3) return
+    dialogMoved = true
+  }
+  const {left, top} = confineDialog(dragOrigin.left + event.clientX - dragOrigin.x, dragOrigin.top + event.clientY - dragOrigin.y)
+  placeDialog(left, top)
+}
+
+/** 指针释放、取消或捕获丢失（含拖动中关闭面板）时结束拖动，当前位置保留到面板关闭。 */
+function endDialogDrag() {
+  dragOrigin = null
+}
+
+/** 面板关闭后清除内联定位，下次打开重新由浏览器居中。 */
+function resetDialogPosition() {
+  dragOrigin = null
+  dialogMoved = false
+  for (const property of ['left', 'top', 'right', 'bottom', 'margin']) settingsDialog.style.removeProperty(property)
+}
+
+/** 窗口缩放后重新限制已拖动的面板，避免面板被挤出视口；未拖动的面板由浏览器继续居中。 */
+function confineDialogAfterResize() {
+  if (!settingsDialog.open || !dialogMoved) return
+  const {left, top} = settingsDialog.getBoundingClientRect()
+  const placed = confineDialog(left, top)
+  placeDialog(placed.left, placed.top)
 }
 
 /** 兼容旧设置地址。外部切换工作台页面时退出面板，安装期间则还原原地址。 */
@@ -408,6 +494,13 @@ async function initialize() {
   document.querySelector('#settings-open').addEventListener('click', openSettings.bind(null, 'appearance'))
   document.querySelector('#settings-close').addEventListener('click', closeSettings)
   settingsDialog.addEventListener('cancel', cancelSettings)
+  settingsDialog.addEventListener('close', resetDialogPosition)
+  settingsBar.addEventListener('pointerdown', startDialogDrag)
+  settingsBar.addEventListener('pointermove', moveDialog)
+  settingsBar.addEventListener('pointerup', endDialogDrag)
+  settingsBar.addEventListener('pointercancel', endDialogDrag)
+  settingsBar.addEventListener('lostpointercapture', endDialogDrag)
+  window.addEventListener('resize', confineDialogAfterResize)
   navigation.addEventListener('click', selectCategory)
   /** 标题栏主题按钮与设置表单共用同一偏好通道和保存队列，避免写入两份外观状态。 */
   themeToggle?.addEventListener('click', toggleTitlebarMode)
