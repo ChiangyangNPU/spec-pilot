@@ -63,7 +63,7 @@ function initializeKnowledge(bridge) {
   function budget() {
     const encoder = new TextEncoder()
     field('budget').textContent = '标题 ' + encoder.encode(title.value).length + (session.importing ? ' / 140' : ' / 160') +
-      ' · 正文 '+encoder.encode(body.value).length+(session.importing ? ' / 65536' : ' / 4096')+
+      ' · 正文 '+encoder.encode(body.value).length+(session.importing ? ' / 1048576' : ' / 262144')+
       ' · 分类 '+encoder.encode(category.value.trim()).length+' / 48 字节'
   }
 
@@ -106,7 +106,7 @@ function initializeKnowledge(bridge) {
    */
   function edit(entry, history = false) {
     session.importing = false
-    body.maxLength = 4096
+    body.maxLength = 262144
     save.textContent = '保存新版本'
     session.entry = entry
     session.dirty = false
@@ -137,7 +137,7 @@ function initializeKnowledge(bridge) {
     if (!view || view.busy) return
     const target = event?.currentTarget
     if (target !== save && !await discard()) return
-    if (target === save && view.importing && !await confirmAction('导入核对过的文档？每段最多 4096 字节，长文档会保存为多个独立条目，当前运行快照不变。')) return
+    if (target === save && view.importing && !await confirmAction('导入核对过的文档？每段最多 262144 字节，长文档会保存为多个独立条目，当前运行快照不变。')) return
     if (target === apply && !await confirmAction('将当前运行切换至知识 v' + view.data.version + '？已有 Agent 交接将失效，正式文件不变。')) return
     if (view !== session || view.busy) return
     const request = target === save ? {
@@ -195,13 +195,13 @@ function initializeKnowledge(bridge) {
       }
       edit(null)
       view.importing = true
-      body.maxLength = 65536
+      body.maxLength = 1048576
       title.value = result[0]
       body.value = result[1]
       field('heading').textContent = '导入预览 · 核对正文与适用角色'
       save.textContent = '确认导入文档'
       changed()
-      status.textContent = '尚未保存。长文档将按每段最多 4096 字节拆分，请移除敏感内容。'
+      status.textContent = '尚未保存。长文档将按每段最多 262144 字节拆分，请移除敏感内容。'
     } catch (error) {
       if (view === session) status.textContent = typeof error === 'string' ? error : '无法读取文档。'
     } finally {
@@ -292,7 +292,7 @@ function initializeReferences(bridge) {
     return [...choices.querySelectorAll(':checked')].map(box => ({seq: Number(box.value), hash: box.dataset.hash}))
   }
 
-  /** 收起预览时仍显示外发引用，达到四条后阻止继续增加。 */
+  /** 收起预览时仍显示外发引用。条数不设上限，合计体积由 Rust 按单次发送预算复核。 */
   function summarize() {
     const refs = chosen()
     clear.disabled = !refs.length
@@ -300,7 +300,6 @@ function initializeReferences(bridge) {
     const encoder = new TextEncoder()
     let size = 0
     for (const [box,material] of entries) {
-      box.disabled = !box.checked && refs.length >= 4
       if (!box.checked) continue
       size += encoder.encode(material.body).length
       const remove = document.createElement('button')
@@ -312,7 +311,9 @@ function initializeReferences(bridge) {
       }
       preview.append(remove)
     }
-    if (refs.length) preview.prepend('本次引用 '+refs.length+' / 4 · 正文 '+size+' 字节（未含任务和指令）')
+    // 仅正文就已超过单次发送上限时提前提示；任务和角色指令还会占用同一份预算。
+    if (refs.length) preview.prepend('本次引用 '+refs.length+' 条 · 正文 '+size+' 字节（未含任务和指令）'+
+      (size > 1048576 ? '，已超过 1 MiB，发送前会被拒绝，请减少引用' : ''))
   }
 
   /** 清除上一次选择。切换任务、作者、阶段或运行后不得隐式复用。 */
@@ -358,7 +359,7 @@ function initializeReferences(bridge) {
       }
       filterChoices()
       status.textContent = '运行快照 v' + data.baseline + (data.baseline < data.version ? ' · 有新版可手动应用' : '') +
-        (choices.childElementCount ? ' · 最多四条，后续评审及修订沿用相同引用。' : ' · 当前角色没有可引用的条目。')
+        (choices.childElementCount ? ' · 条数不限，合计受单次发送 1 MiB 上限约束，后续评审及修订沿用相同引用。' : ' · 当前角色没有可引用的条目。')
     } catch {
       if (view === current && view.pending === request) status.textContent = '无法读取项目知识，请收起后重试。'
     }

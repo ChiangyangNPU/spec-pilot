@@ -292,7 +292,7 @@
               <div class="tools"><span id="team-context"></span><button id="team-reset" hidden>取消引用</button></div>
               <label>评论位置 <select id="team-target"></select></label>
               <label for="team-note">单行意见 · 最多 480 字节</label>
-              <input id="team-note" maxlength="480" autocomplete="off" placeholder="空间成员可见，请勿填写敏感信息">
+              <input id="team-note" maxlength="262144" autocomplete="off" placeholder="空间成员可见，请勿填写敏感信息">
               <div class="tools"><button id="team-send">发送评论</button><button id="team-issue" hidden>提出阻塞问题</button><small id="team-bytes"></small></div>
             </div>
             <small>最近 20 条 · 标注原发布版本</small>
@@ -560,7 +560,7 @@
         </div>
         <div class="panel">
           <label for="review-note">本机用户 · 审阅意见</label>
-          <textarea rows="3" id="review-note" maxlength="500" placeholder="记录核对内容、环境限制或退回理由。请勿输入凭据。"></textarea>
+          <textarea rows="3" id="review-note" maxlength="262144" placeholder="记录核对内容、环境限制或退回理由。请勿输入凭据。"></textarea>
           <div class="tools"><button type="button" class="primary" id="approve-stage"></button><button type="button" id="revise-review" hidden>要求修改，留在本阶段</button><button type="button" id="reject-stage">退回需求</button></div>
         </div>
       </div>
@@ -589,7 +589,7 @@
             <h2 id="knowledge-heading">新建条目</h2>
             <input type="text" id="knowledge-title" aria-label="知识标题" placeholder="例如，接口命名约定" maxlength="160">
             <input type="text" id="knowledge-category" list="knowledge-categories" aria-label="分类" maxlength="48" placeholder="分类（可选，最多 48 字节）"><datalist id="knowledge-categories"></datalist>
-            <textarea rows="7" id="knowledge-text" aria-label="知识正文" placeholder="记录约束、术语或决策依据。请勿填写密钥。" maxlength="4096"></textarea>
+            <textarea rows="7" id="knowledge-text" aria-label="知识正文" placeholder="记录约束、术语或决策依据。请勿填写密钥。" maxlength="262144"></textarea>
             <div class="tools">
               <select id="knowledge-role" aria-label="适用角色"><option value="">所有角色可用</option></select>
               <label><input type="checkbox" id="knowledge-enabled" checked> 启用</label>
@@ -802,7 +802,7 @@
             <div class="tools" id="debug-points" role="group" aria-label="暂停断点"></div>
           </div>
           <input id="pipe-cause" type="text" maxlength="120" placeholder="修复根因编号" aria-label="修复根因编号" hidden>
-          <textarea id="pipe-note" rows="2" maxlength="500" placeholder="填写技术审阅意见，暂停时填写新的修复指引" aria-label="技术审阅意见"></textarea>
+          <textarea id="pipe-note" rows="2" maxlength="262144" placeholder="填写技术审阅意见，暂停时填写新的修复指引" aria-label="技术审阅意见"></textarea>
           <div class="tools">
             <button type="button" id="pipe-start" class="primary">授权执行</button>
             <button type="button" id="pipe-guide" hidden>提交新指引</button>

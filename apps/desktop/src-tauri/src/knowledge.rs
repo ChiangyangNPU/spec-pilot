@@ -1,5 +1,6 @@
 //! 项目知识 IPC。只接受宿主选择号、版本与显式编辑意图，仅通过原生选择器读取外部文档。
 use crate::project::with_project;
+use specpilot_core::limits::PROMPT_LIMIT;
 use specpilot_storage::knowledge::{Knowledge, Request, Revision};
 use tauri::AppHandle;
 
@@ -35,7 +36,7 @@ pub(crate) async fn knowledge_revision(
 /// 从原生选择结果读取一份有界文本。只返回不带目录的建议标题与标准化正文。
 ///
 /// # Errors
-/// 非普通文件、后缀不符、追加后超限、非 UTF-8、空白文本或空字符均拒绝。
+/// 非普通文件、后缀不符、超过 [`PROMPT_LIMIT`]、非 UTF-8、空白文本或空字符均拒绝。
 fn read_document(path: &std::path::Path) -> Result<(String, String), String> {
     use std::{fs, io::Read};
     let ext = path
@@ -44,14 +45,17 @@ fn read_document(path: &std::path::Path) -> Result<(String, String), String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     let meta = fs::symlink_metadata(path).map_err(|_| "无法读取所选文件。")?;
-    if !matches!(ext.as_str(), "md" | "markdown" | "txt") || !meta.is_file() || meta.len() > 65536 {
-        return Err("请选择最多 64 KiB 的 Markdown 或 TXT 普通文件。".into());
+    if !matches!(ext.as_str(), "md" | "markdown" | "txt")
+        || !meta.is_file()
+        || meta.len() > PROMPT_LIMIT as u64
+    {
+        return Err("请选择最多 1 MiB 的 Markdown 或 TXT 普通文件。".into());
     }
     let mut text = String::new();
     fs::File::open(path)
-        .and_then(|file| file.take(65537).read_to_string(&mut text))
+        .and_then(|file| file.take(PROMPT_LIMIT as u64 + 1).read_to_string(&mut text))
         .map_err(|_| "无法读取 UTF-8 文本。")?;
-    if text.len() > 65536 || text.contains('\0') {
+    if text.len() > PROMPT_LIMIT || text.contains('\0') {
         return Err("文件超限或包含空字符。".into());
     }
     let body = text
@@ -118,7 +122,7 @@ mod tests {
             std::os::unix::fs::symlink(&file, &link).unwrap();
             assert!(read_document(&link).is_err());
         }
-        for data in [vec![0xff], vec![0], vec![32], vec![65; 65537]] {
+        for data in [vec![0xff], vec![0], vec![32], vec![65; PROMPT_LIMIT + 1]] {
             std::fs::write(&file, data).unwrap();
             assert!(read_document(&file).is_err());
         }

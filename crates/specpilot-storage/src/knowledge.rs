@@ -8,7 +8,10 @@ use crate::{
 };
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use specpilot_core::flow::Life;
+use specpilot_core::{
+    flow::Life,
+    limits::{PROMPT_LIMIT, TASK_LIMIT},
+};
 
 /// 人工维护的项目知识。明文只进入项目库、窗口预览与授权后的模型请求。
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -108,6 +111,8 @@ fn fingerprint(item: i64, seq: i64, previous: Option<i64>, text: &str) -> String
 
 impl Material {
     /// 写入和反序列化后使用相同的字节预算，避免把损坏内容带入授权框。
+    ///
+    /// 正文与任务、回复共用单份文本上限。旧值 4096 字节把一份接口约定或决策记录也拦在外面。
     fn valid(&self) -> bool {
         !self.title.trim().is_empty()
             && !self.body.trim().is_empty()
@@ -115,12 +120,15 @@ impl Material {
             && !self.category.chars().any(char::is_control)
             && self.category.trim() == self.category
             && self.title.len() <= 160
-            && self.body.len() <= 4096
+            && self.body.len() <= TASK_LIMIT
             && !self.title.chars().any(char::is_control)
             && !self.body.contains('\0')
     }
 
     /// 以 UTF-8 边界切分正文，后半段有换行时优先保持整行，禁止无声截断。
+    ///
+    /// 整份文档最多 [`PROMPT_LIMIT`]，单段最多 [`TASK_LIMIT`]。绝大多数文档一段即可存下，
+    /// 只有超过单条上限的长文档才会拆成多条。
     ///
     /// # Errors
     /// 文档超限或分段后存在空白条目、非法元数据时返回错误。
@@ -128,18 +136,18 @@ impl Material {
         if self.title.trim().is_empty()
             || self.title.len() > 140
             || self.body.trim().is_empty()
-            || self.body.len() > 65536
+            || self.body.len() > PROMPT_LIMIT
         {
-            return Err("导入需要非空标题和正文，分别最多 140 字节和 64 KiB。".into());
+            return Err("导入需要非空标题和正文，分别最多 140 字节和 1 MiB。".into());
         }
         let mut rest = self.body.as_str();
         let mut chunks = Vec::new();
-        while rest.len() > 4096 {
-            let mut end = 4096;
+        while rest.len() > TASK_LIMIT {
+            let mut end = TASK_LIMIT;
             while !rest.is_char_boundary(end) {
                 end -= 1;
             }
-            if let Some(pos) = rest[..end].rfind('\n').filter(|pos| *pos >= 2048) {
+            if let Some(pos) = rest[..end].rfind('\n').filter(|pos| *pos >= TASK_LIMIT / 2) {
                 end = pos + 1;
             }
             chunks.push(&rest[..end]);
@@ -277,7 +285,7 @@ impl ProjectStore {
         material: Material,
     ) -> Result<(), String> {
         if !material.valid() {
-            return Err("请检查标题、正文和分类，分别最多 160、4096 和 48 字节。".into());
+            return Err("请检查标题、正文和分类，分别最多 160 字节、256 KiB 和 48 字节。".into());
         }
         let entries = self.revisions(version, false)?;
         let seq = version + 1;
@@ -387,15 +395,15 @@ impl ProjectStore {
 
     /// 只将运行快照允许、摘要匹配且属于作者角色的条目交给任务。
     ///
+    /// 条数不设上限。每条正文至多一份单份文本，合计体积由 [`Assignment::prompt`] 的
+    /// 单次发送预算约束，超限时在原生授权前拒绝。
+    ///
     /// # Errors
-    /// 失效、重复、越权或过多引用一律在原生授权前拒绝。
+    /// 失效、重复或越权引用一律在原生授权前拒绝。
     pub fn resolve_knowledge(&self, job: &mut Assignment) -> Result<(), String> {
         job.knowledge.clear();
         if job.references.is_empty() {
             return Ok(());
-        }
-        if job.references.len() > 4 {
-            return Err("每次最多引用四条知识。".into());
         }
         let flow = self
             .head()
@@ -552,12 +560,22 @@ mod tests {
         let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
         assert_eq!(store.knowledge(None).unwrap().version, 0);
         assert!(store.knowledge(save(0, "  ", true)).is_err());
-        assert!(store.knowledge(save(0, &"大".repeat(1400), true)).is_err());
+        assert!(store
+            .knowledge(save(0, &"大".repeat(TASK_LIMIT / 3 + 1), true))
+            .is_err());
+        // 恰好一份单份文本的正文整条保存，不再按 4096 字节拒绝。
+        assert_eq!(
+            store
+                .knowledge(save(0, &"大".repeat(TASK_LIMIT / 3), true))
+                .unwrap()
+                .version,
+            1
+        );
         assert!(serde_json::from_str::<Assignment>(
             r#"{"role":"Developer","task":"test","knowledge":[]}"#
         )
         .is_err());
-        store.knowledge(save(0, "资料", true)).unwrap();
+        store.knowledge(save(1, "资料", true)).unwrap();
         let other = tempfile::tempdir().unwrap();
         let mut local = ProjectStore::open(dir.path(), other.path()).unwrap();
         assert!(local.knowledge(None).unwrap().items.is_empty());
@@ -568,7 +586,7 @@ mod tests {
         assert!(store.knowledge(None).is_err());
     }
 
-    /// 旧版原文与摘要不变。中文拆分可还原，分类在当前版本和冻结后均随条目保存。
+    /// 旧版原文与摘要不变。超过单条上限的中文长文档在字符边界拆分且可还原，分类在当前版本和冻结后均随条目保存。
     #[test]
     fn documents_and_legacy_material() {
         let dir = tempfile::tempdir().unwrap();
@@ -585,7 +603,8 @@ mod tests {
         material = db.knowledge_revision(1).unwrap().material;
         assert!(material.category.is_empty());
         material.category = "接口".into();
-        material.body = "约定".repeat(1600);
+        // 264000 字节略超单条上限，切点落在“约定”两个字之间，必须退到字符边界。
+        material.body = "约定".repeat(44_000);
         let expected = material.body.clone();
         let view = db
             .knowledge(Some(Request::Import {
@@ -593,10 +612,10 @@ mod tests {
                 material,
             }))
             .unwrap();
-        assert_eq!(view.version, 4);
+        assert_eq!(view.version, 3);
         assert_eq!(view.items[0].material.category, "接口");
         assert_eq!(
-            view.items[..3]
+            view.items[..2]
                 .iter()
                 .rev()
                 .map(|e| e.material.body.as_str())
@@ -606,7 +625,7 @@ mod tests {
         assert!(view.pinned.is_empty());
     }
 
-    /// 中间段写入错误必须回滚，失效版本不可导入，分类和全文有独立上限。
+    /// 中间段写入错误必须回滚，失效版本不可导入，分类和整份文档有独立上限。
     #[test]
     fn import_is_atomic() {
         let dir = tempfile::tempdir().unwrap();
@@ -615,7 +634,7 @@ mod tests {
         let mut material = Material {
             title: "分段".into(),
             category: "大".repeat(17),
-            body: "a".repeat(4999),
+            body: "a".repeat(TASK_LIMIT + 1),
             role: None,
             enabled: true,
         };
@@ -632,11 +651,14 @@ mod tests {
         let mut material = Material {
             title: "文档".into(),
             category: String::new(),
-            body: "a".repeat(65537),
+            body: "a".repeat(PROMPT_LIMIT + 1),
             role: None,
             enabled: true,
         };
         assert!(material.parts().is_err());
+        // 恰好 1 MiB 的文档按单条上限正好分成四段。
+        material.body = "a".repeat(PROMPT_LIMIT);
+        assert_eq!(material.parts().unwrap().len(), 4);
         material.body = "合法".into();
         assert!(db
             .knowledge(Some(Request::Import {
@@ -644,5 +666,114 @@ mod tests {
                 material
             }))
             .is_err());
+    }
+
+    /// 引用不再限制条数，五条知识全部随任务发送；合计体积仍由单次发送预算约束。
+    #[test]
+    fn references_are_bounded_by_bytes_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        let mut version = 0;
+        let mut references = Vec::new();
+        let mut first = String::new();
+        for i in 0..5 {
+            let view = store
+                .knowledge(Some(Request::Save {
+                    version,
+                    previous: None,
+                    material: Material {
+                        category: String::new(),
+                        title: format!("资料{i}"),
+                        body: format!("第{i}份资料"),
+                        role: None,
+                        enabled: true,
+                    },
+                }))
+                .unwrap();
+            version = view.version;
+            let hash = view.items[0].hash.clone();
+            if i == 0 {
+                first = hash.clone();
+            }
+            references.push(Reference { seq: version, hash });
+        }
+        store
+            .workflow(
+                Some(workflow::Request {
+                    command: "new".into(),
+                    expected: 0,
+                    control: Control::Create(Strategy::Automatic),
+                }),
+                None,
+            )
+            .unwrap();
+        let mut job = Assignment {
+            provider: Default::default(),
+            task: "核对输出".into(),
+            candidate: None,
+            feedback: None,
+            role: Role::Developer,
+            references,
+            knowledge: vec![],
+        };
+        store.resolve_knowledge(&mut job).unwrap();
+        assert_eq!(job.knowledge.len(), 5);
+        let prompt = job.prompt().unwrap();
+        for i in 0..5 {
+            assert!(prompt.contains(&format!("第{i}份资料")));
+        }
+        assert_eq!(job.label().matches("项目知识").count(), 5);
+        // 重复引用仍被拒绝，不能靠重复条目放大同一条材料。
+        job.references.push(Reference {
+            seq: 1,
+            hash: first,
+        });
+        assert!(store.resolve_knowledge(&mut job).is_err());
+        // 五条满额正文合计 1.25 MiB：条数合法但超过单次发送上限，必须在授权前拒绝。
+        // 运行固定知识版本，改大的条目要显式应用到当前运行后才能被引用。
+        let expected = store.knowledge(None).unwrap().expected;
+        let mut references = Vec::new();
+        for i in 0..5 {
+            let view = store
+                .knowledge(Some(Request::Save {
+                    version,
+                    previous: Some(i + 1),
+                    material: Material {
+                        category: String::new(),
+                        title: format!("资料{i}"),
+                        body: "a".repeat(TASK_LIMIT),
+                        role: None,
+                        enabled: true,
+                    },
+                }))
+                .unwrap();
+            version = view.version;
+            references.push(Reference {
+                seq: version,
+                hash: view.items[0].hash.clone(),
+            });
+        }
+        let mut heavy = Assignment {
+            provider: Default::default(),
+            task: "核对输出".into(),
+            candidate: None,
+            feedback: None,
+            role: Role::Developer,
+            references,
+            knowledge: vec![],
+        };
+        assert!(store.resolve_knowledge(&mut heavy).is_err());
+        store
+            .knowledge(Some(Request::Apply {
+                version,
+                ticket: Ticket {
+                    command: "heavy".into(),
+                    expected,
+                },
+            }))
+            .unwrap();
+        store.resolve_knowledge(&mut heavy).unwrap();
+        assert_eq!(heavy.knowledge.len(), 5);
+        assert!(heavy.prompt().unwrap_err().contains("超过 1 MiB 上限"));
     }
 }

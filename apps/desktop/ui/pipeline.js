@@ -412,6 +412,11 @@ function initializePipeline(bridge, published) {
       status.textContent = '请先发布文件、逐项核对任务并填写技术审阅意见。'
       return
     }
+    // maxlength 按字符计数，汉字占三个字节，提交前按宿主的字节预算核对。
+    if (new TextEncoder().encode(note.value).length > 262144) {
+      status.textContent = '技术审阅意见超过 256 KiB，请精简后重试。'
+      return
+    }
     const review = {revision: view.data.revision, tasks: completed, cause: cause.value, note: note.value}
     if (keep.checked) Object.assign(review,{keep:true,resume:target.value || null})
     const onStarted = new window.__TAURI__.core.Channel()

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::{Action, Artifact, RunRef},
     flow::{Flow, Life},
+    limits::TASK_LIMIT,
     stage_exit, Decision, Stage,
 };
 use specpilot_workspace::{documents, CaseResult, Documents, Evidence, Source, FILES};
@@ -27,7 +28,7 @@ pub struct Vote {
     pub revision: String,
     /// 通过或退回。
     pub accept: bool,
-    /// 本机审阅意见。
+    /// 本机审阅意见，最多一份单份文本（256 KiB）。
     pub note: String,
 }
 
@@ -270,8 +271,9 @@ impl ProjectStore {
                 let source = stage_source(root, &flow)?;
                 let point = inspect(&self.audit, &flow, version, &docs, &source);
                 let note = v.note.trim();
+                // 意见与任务、角色提示词共用单份文本上限，逐条核对的长意见不再被拒。
                 if note.is_empty()
-                    || note.len() > 2048
+                    || note.len() > TASK_LIMIT
                     || point.scope != v.scope
                     || point.revision != v.revision
                     || (v.accept && !point.issues.is_empty())

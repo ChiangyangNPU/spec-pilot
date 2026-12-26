@@ -5,6 +5,7 @@ use crate::{
     workspace::{Permission, Plan, Workspace},
 };
 use serde::Deserialize;
+use specpilot_core::limits::OUTPUT_LIMIT;
 use specpilot_workspace::Source;
 use std::{
     collections::BTreeMap,
@@ -74,11 +75,16 @@ pub fn compiler() -> Result<PathBuf, String> {
         .ok_or_else(|| "未找到 rustc，请先安装 Rust 工具链。".into())
 }
 
-/// 持续读取最多 64 KiB 输出，防止管道反压。溢出必须拒绝比较截断结果。
+/// 持续读取至多 [`OUTPUT_LIMIT`] 加一字节的输出，防止管道反压。多读的一字节用于识别溢出。
+///
+/// 旧上限是 64 KiB：稍大工程的 cargo 诊断就会触顶，整个节点只报“输出超限”，反而看不到
+/// 真正的编译错误。仍须有界，被测程序可能死循环打印。
 fn capture(stream: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
-        stream.take(65537).read_to_end(&mut bytes)?;
+        stream
+            .take(OUTPUT_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)?;
         Ok(bytes)
     })
 }
@@ -128,12 +134,13 @@ fn observe(
             }
             thread::sleep(Duration::from_millis(5));
         }
+        // 溢出必须拒绝比较截断结果，读取失败同样不形成证据。
         let data = handle
             .join()
             .ok()
             .and_then(Result::ok)
-            .filter(|v| v.len() <= 65536)
-            .ok_or("输出超限或读取失败。")?;
+            .filter(|v| v.len() <= OUTPUT_LIMIT)
+            .ok_or_else(|| format!("单个输出通道超过 {} KiB 或读取失败。", OUTPUT_LIMIT / 1024))?;
         if !data.is_empty() {
             log(&String::from_utf8_lossy(&data))
         }

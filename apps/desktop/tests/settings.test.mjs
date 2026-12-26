@@ -1772,6 +1772,33 @@ test('knowledge protects unsaved input and clears on project change', async func
   assert.equal(await page.textContent('#knowledge-list'),'')
 })
 
+/** 引用不再限制条数：五条知识可以全部勾选，界面只提示合计体积，由 Rust 复核单次发送预算。 */
+test('knowledge references are no longer capped at four', async function manyReferences(t) {
+  const page = await open(t, installDesktop, {home:true,project:sampleProject()})
+  await page.click('#home-open')
+  await page.click('a[href="#center"]')
+  await page.click('#new-flow')
+  await page.click('a[href="#knowledge"]')
+  for (let i = 1; i <= 5; i++) {
+    await page.click('#knowledge-new')
+    await page.fill('#knowledge-title','资料'+i)
+    await page.fill('#knowledge-text','第'+i+'份资料')
+    await page.click('#knowledge-save')
+    await page.waitForFunction(() => document.querySelector('#knowledge-status').textContent === '已保存新版本。')
+  }
+  await page.click('#knowledge-apply')
+  await page.click('#decision button[value=accept]')
+  await page.waitForSelector('#knowledge-apply',{state:'hidden'})
+  await page.click('a[href="#agent"]')
+  await page.click('#agent-library summary')
+  await page.waitForSelector('#agent-choices input')
+  assert.equal(await page.locator('#agent-choices input').count(),5)
+  for (const box of await page.locator('#agent-choices input').all()) await box.check()
+  assert.match(await page.textContent('#agent-selected'),/本次引用 5 条/)
+  assert.equal(await page.locator('#agent-choices input:disabled').count(),0)
+  assert.match(await page.textContent('#agent-library-status'),/条数不限/)
+})
+
 /** 运行期间冻结执行器，切换后不得向另一家服务接续上一候选。 */
 test('provider is pinned to each handoff', async function switchProvider(t) {
   const page = await open(t, installDesktop, {home:true, project:sampleProject()})
@@ -3000,7 +3027,10 @@ test('team comments keep the original publication and clear private input on lea
   await page.waitForSelector('#team-note')
   assert.match(await page.textContent('#team-comments'),/历史发布 #1/)
   assert.equal(await page.locator('#team-comments b').count(),0)
+  // 评论与任务共用单份文本上限：旧上限 161 个汉字已放开，只拦超过 256 KiB 的输入。
   await page.fill('#team-note','需'.repeat(161))
+  assert.ok(await page.isEnabled('#team-send'))
+  await page.fill('#team-note','需'.repeat(87382))
   assert.ok(await page.isDisabled('#team-send'))
   await page.selectOption('#team-target','FR-1')
   await page.fill('#team-note','本次意见')

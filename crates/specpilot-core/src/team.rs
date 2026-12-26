@@ -1,5 +1,5 @@
 //! 共享需求的有界协议。凭证与页面可见的快照分离，服务端按已认证主体写入事件。
-use crate::audit::valid_hex;
+use crate::{audit::valid_hex, limits::TASK_LIMIT};
 use serde::{Deserialize, Serialize};
 
 /// 管理员交付给一个成员的连接文件。禁止作为窗口响应或诊断输出。
@@ -158,7 +158,7 @@ pub enum Kind {
 pub struct Note {
     /// 可选需求条目，缺省讨论整份需求。
     pub target: Option<String>,
-    /// 单行纯文本，限制 UTF-8 字节与方向控制。
+    /// 单行纯文本，最多一份单份文本（[`TASK_LIMIT`]），禁止控制符与方向控制。
     pub text: String,
 }
 
@@ -175,7 +175,7 @@ impl Note {
                             .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
                     })
         }) && !self.text.trim().is_empty()
-            && self.text.len() <= 480
+            && self.text.len() <= TASK_LIMIT
             && !self.text.chars().any(|c| {
                 c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
             })

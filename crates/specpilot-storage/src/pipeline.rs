@@ -3,6 +3,7 @@ use crate::{approval::evidence, manuscript::digest, operation::Ticket, project::
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     flow::{Flow, Life, ObservationSet, Proof},
+    limits::{OUTPUT_LIMIT, TASK_LIMIT},
     repair::*,
     Stage,
 };
@@ -77,7 +78,7 @@ pub struct Review {
     pub revision: String,
     /// 人工核实的编码任务，必须与冻结清单完全一致。
     pub tasks: BTreeSet<String>,
-    /// 代码、工时与非功能需求审阅意见。
+    /// 代码、工时与非功能需求审阅意见，最多一份单份文本（256 KiB）。
     pub note: String,
     /// 修复时必须提交的根因编号。
     pub cause: String,
@@ -161,7 +162,7 @@ pub(crate) fn cases(docs: &Documents) -> Result<Vec<Case>, String> {
             || row[4].len() > 4096
             || args.iter().any(|s| s.contains('\0'))
             || !(1..=10000).contains(&expected.ms)
-            || expected.stdout.len() > 65536
+            || expected.stdout.len() > OUTPUT_LIMIT
         {
             return Err("用例参数或断言超出模板范围。".into());
         }
@@ -446,8 +447,11 @@ pub fn execute(
     {
         return Err("编码审阅后文件已变化，请退回重新核对。".into());
     }
+    // 审阅意见先单独核对长度，超限时给出明确原因，不与其他缺项混成一句。
+    if review.note.len() > TASK_LIMIT {
+        return Err("技术审阅意见超过 256 KiB，请精简后重试。".into());
+    }
     if review.note.trim().is_empty()
-        || review.note.len() > 2048
         || review.tasks != docs.coding_tasks()
         || review.tasks.is_empty()
         || [0, 5, 7].iter().any(|i| docs.0[*i].trim().is_empty())

@@ -3,6 +3,7 @@ use crate::project::{with_project, ProjectState};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::valid_hex,
+    limits::TEAM_RESPONSE_LIMIT,
     team::{
         allowed_origin, member_name, Assignment, Change, Decision, Intent, Link, Note, Request,
         Task, Workspace,
@@ -211,12 +212,13 @@ fn exchange(link: &Link, intent: Intent) -> Result<Workspace, String> {
         409 => return Err("空间或评论已有变化，或修订重复，请重新核对并手工合并。".into()),
         _ => return Err(offline.into()),
     }
+    // 响应带着最近二十条评论和全部阻塞问题的原文，预算与服务端的评论上限配套。
     let mut bytes = Vec::new();
     response
-        .take(98305)
+        .take(TEAM_RESPONSE_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| offline)?;
-    if bytes.len() > 98304 {
+    if bytes.len() > TEAM_RESPONSE_LIMIT {
         return Err(invalid.into());
     }
     let workspace: Workspace = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
@@ -410,7 +412,7 @@ impl Session {
             } => {
                 if version != Some(expected) || current.as_ref() != Some(&revision) || !note.valid()
                 {
-                    return Err("请核对需求，评论需为非空单行文字，最多 480 字节。".into());
+                    return Err("请核对需求，评论需为非空单行文字，最多 256 KiB。".into());
                 }
                 let body = material(root)?;
                 if specpilot_storage::manuscript::digest(&body) != revision

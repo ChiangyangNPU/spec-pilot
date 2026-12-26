@@ -8,6 +8,7 @@ use hyper::{
     Method, Request, Response,
 };
 use hyper_util::rt::TokioIo;
+use specpilot_core::limits::TEAM_REQUEST_LIMIT;
 use std::{convert::Infallible, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Semaphore};
 
@@ -31,7 +32,8 @@ async fn dispatch(service: Projects, request: Request<Incoming>) -> Result<Vec<u
         .and_then(|h| h.strip_prefix("Bearer "))
         .ok_or(Error::Denied)?
         .to_owned();
-    let body = Limited::new(request.into_body(), 2048)
+    // 预算按一条满额评论经 JSON 转义后的体积推导，与客户端的评论长度一致。
+    let body = Limited::new(request.into_body(), TEAM_REQUEST_LIMIT)
         .collect()
         .await
         .map_err(|_| Error::Invalid)?

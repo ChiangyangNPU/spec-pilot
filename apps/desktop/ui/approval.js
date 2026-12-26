@@ -70,6 +70,12 @@ function initializeApproval(bridge) {
     }
     const seen = current.point
     const opinion = note.value.trim()
+    // maxlength 按字符计数，汉字占三个字节，提交前再按宿主的字节预算核对一次。
+    if (voting && new TextEncoder().encode(opinion).length > 262144) {
+      status.textContent = '审阅意见超过 256 KiB，请精简后重试。'
+      note.focus()
+      return
+    }
     if (voting) {
       if (!seen || !await confirmAction('确认执行「' + target.textContent + '」并记入当前运行？')) return
       // 原生确认期间可能发生切换或刷新。禁止把旧确认转交给新材料。

@@ -1896,3 +1896,55 @@ fn inspect_serial_dispatch() {
     assert_eq!(frames[6].0, "Execute");
     assert!(store.head().unwrap().1.unwrap().proof.is_some());
 }
+
+/// 受控运行的单路输出上限为 4 MiB：超过旧上限 64 KiB 的输出照常逐字节比较，
+/// 超过新上限时不比较截断结果，整个节点按执行失败处理。
+#[test]
+fn controlled_output_limit() {
+    use specpilot_executor::rust_runner::{Case, Expectation, RustRunner};
+    use specpilot_workspace::Source;
+    let program = r#"fn line() -> String {
+    "0123456789abcdef".repeat(16)
+}
+#[test]
+fn unit() {
+    assert_eq!(line().len(), 256);
+}
+fn main() {
+    let count: usize = std::env::args().nth(1).unwrap().parse().unwrap();
+    for _ in 0..count {
+        println!("{}", line());
+    }
+}
+"#;
+    let source = Source::Single(program.into());
+    let cancel = AtomicBool::new(false);
+    // 每行 257 字节。一千行约 251 KiB，旧上限下会报“输出超限”，现在必须完整比对。
+    let expected = format!("{}\n", "0123456789abcdef".repeat(16)).repeat(1000);
+    let case = Case {
+        id: "lines".into(),
+        args: vec!["1000".into()],
+        expected: Expectation {
+            stdout: expected,
+            exit: 0,
+            ms: 10_000,
+        },
+    };
+    let result = RustRunner::verify(&source, &[case], &cancel, |_| {}).unwrap();
+    assert_eq!(result.results["lines"].0.output.len(), 257_000);
+    assert!(result.results["lines"].1);
+    // 一万七千行约 4.27 MiB，超过单路上限，不得拿截断结果参与比较。
+    let overflow = Case {
+        id: "overflow".into(),
+        args: vec!["17000".into()],
+        expected: Expectation {
+            stdout: String::new(),
+            exit: 0,
+            ms: 10_000,
+        },
+    };
+    let error = RustRunner::verify(&source, &[overflow], &cancel, |_| {})
+        .err()
+        .expect("超限输出必须被拒绝");
+    assert!(error.contains("超过 4096 KiB"), "{error}");
+}

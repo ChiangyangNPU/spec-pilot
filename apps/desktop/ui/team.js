@@ -116,11 +116,11 @@ function initializeTeam(invoke,changed) {
     return !!current?.pending
   }
 
-  /** 按实际 UTF-8 字节反馈剩余容量，服务端复核长度和控制符。 */
+  /** 按实际 UTF-8 字节反馈剩余容量。评论与任务共用单份文本上限，服务端复核长度和控制符。 */
   function countBytes() {
     const size = new TextEncoder().encode(note.value.trim()).length
-    bytes.textContent = size+' / 480 字节'
-    issue.disabled = send.disabled = size === 0 || size > 480
+    bytes.textContent = size+' / 262144 字节'
+    issue.disabled = send.disabled = size === 0 || size > 262144
   }
 
   /** 引用锁定目标，取消后允许改选条目。所有标签均作为纯文本呈现。 */

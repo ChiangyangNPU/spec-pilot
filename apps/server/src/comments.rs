@@ -197,7 +197,10 @@ pub(super) fn discuss(
 mod tests {
     use super::*;
     use crate::Service;
-    use specpilot_core::team::{Decision, Intent, Link, Request};
+    use specpilot_core::{
+        limits::{TASK_LIMIT, TEAM_RESPONSE_LIMIT},
+        team::{Decision, Intent, Link, Request},
+    };
 
     /// 模拟 v3 旧库、任务改派、重复发布相同内容和最长转义文本，检查角色与读取窗口。
     #[test]
@@ -255,7 +258,8 @@ mod tests {
         send(&a, publish(0, "a")).unwrap();
         assert!(send(&a, comment(1, 0, "尚未指派")).is_err());
         send(&a, assign(1, 0, "bob")).unwrap();
-        for bad in [" ", "换\n行", "\u{202e}遮挡", &"应".repeat(161)] {
+        // 比一份单份文本多一字节即拒绝；引号会让 JSON 转义翻倍，用于压满响应预算。
+        for bad in [" ", "换\n行", "\u{202e}遮挡", &"a".repeat(TASK_LIMIT + 1)] {
             assert!(matches!(send(&b, comment(2, 0, bad)), Err(Error::Invalid)));
         }
         assert!(matches!(
@@ -263,7 +267,7 @@ mod tests {
             Err(Error::Denied)
         ));
         for n in 0..21 {
-            send(&b, comment(2, n, &"\"".repeat(480))).unwrap();
+            send(&b, comment(2, n, &"\"".repeat(TASK_LIMIT))).unwrap();
         }
         assert!(matches!(
             send(&b, comment(2, 20, "重放")),
@@ -281,7 +285,8 @@ mod tests {
         assert_eq!(result.publication, 6);
         assert_eq!(result.comments.len(), 20);
         assert!(result.comments.iter().all(|c| c.publication == 1));
-        assert!(serde_json::to_vec(&result).unwrap().len() < 49152);
+        // 二十条满额评论经转义约 10 MiB，远超旧的 96 KiB 响应上限，仍须落在客户端预算内。
+        assert!(serde_json::to_vec(&result).unwrap().len() < TEAM_RESPONSE_LIMIT);
         assert!(result.matches(&a));
     }
 }
