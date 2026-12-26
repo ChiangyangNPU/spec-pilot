@@ -355,6 +355,7 @@ function installDesktop(config = {}) {
         if (window.inspections === 2) throw new Error('temporary failure')
         return config.environment
       case 'update_info':
+        if (config.infoError) throw '无法读取应用版本。'
         return {version: '0.0.1', supported: config.supported ?? true, restriction: config.restriction, build: config.build}
       case 'check_update':
         window.checks++
@@ -754,6 +755,7 @@ test('update checks are desktop-only and opt-in', async t => {
   await web.locator('a[href="#about"]').click()
   assert.equal(await web.locator('#updates').isVisible(), false)
   assert.equal(await web.locator('#build-info').isVisible(), false)
+  assert.equal(await web.locator('#diagnostics').isVisible(), false)
   const page = await open(t, installDesktop)
   await page.locator('a[href="#about"]').click()
   assert.equal(await page.locator('#version').textContent(), 'v0.0.1')
@@ -859,6 +861,56 @@ test('build provenance distinguishes modified and unavailable sources', async fu
     assert.equal(await page.textContent('#build-time'), '未知')
     assert.equal(await page.textContent('#build-profile'), 'Debug')
   }
+})
+
+/**
+ * 关于页按层分组：构建信息紧随版本且独立于更新区，两个开关各归属带操作按钮的分组标题；
+ * 分组之间与分组内部都有可见间距和横线，分组标题大于组内行标题，不出现标题紧贴上一行的情况。
+ */
+test('about page groups build facts and preferences under explicit section headings', async function aboutGrouping(t) {
+  const page = await open(t, installDesktop)
+  await page.locator('a[href="#about"]').click()
+  await page.locator('#build-info').waitFor({state: 'visible'})
+  const layout = await page.evaluate(() => {
+    const node = selector => document.querySelector(selector)
+    const autoCheck = node('[name=autoCheck]').closest('label')
+    const logging = node('[name=logging]').closest('label')
+    const precedes = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    const gap = (upper, lower) => Math.round(lower.getBoundingClientRect().top - upper.getBoundingClientRect().bottom)
+    const rule = target => parseFloat(getComputedStyle(target).borderTopWidth)
+    return {
+      buildFirst: precedes(node('#build-info'), node('#about-links')) && !node('#updates').contains(node('#build-info')),
+      switchesOwned: node('#updates').contains(autoCheck) && node('#diagnostics').contains(logging),
+      buttonsInHeadings: node('#updates .update-header').contains(node('#check-update'))
+        && node('#diagnostics .update-header').contains(node('#open-logs-dir')),
+      gaps: {
+        productToBuild: gap(node('#about .product'), node('#build-info')),
+        linksToUpdates: gap(node('#about-links'), node('#updates')),
+        statusToAutoCheck: gap(node('#update-status'), autoCheck),
+        updatesToDiagnostics: gap(autoCheck, node('#diagnostics')),
+        logsToLogging: gap(node('#diagnostics-status'), logging)
+      },
+      rules: [node('#updates'), autoCheck, node('#diagnostics'), logging].map(rule),
+      headingSize: parseFloat(getComputedStyle(node('#update-heading')).fontSize),
+      rowTitleSize: parseFloat(getComputedStyle(autoCheck.querySelector('strong')).fontSize)
+    }
+  })
+  assert.equal(layout.buildFirst, true)
+  assert.equal(layout.switchesOwned, true)
+  assert.equal(layout.buttonsInHeadings, true)
+  for (const [name, gap] of Object.entries(layout.gaps)) assert.ok(gap >= 16, `${name} 仅间隔 ${gap}px`)
+  assert.ok(layout.gaps.linksToUpdates >= 24 && layout.gaps.updatesToDiagnostics >= 24)
+  assert.ok(layout.rules.every(width => width > 0))
+  assert.ok(layout.headingSize > layout.rowTitleSize)
+})
+
+/** 读取版本失败时提示重新打开应用，空的构建卡与更新区都不显示，仓库链接仍然可用。 */
+test('unreadable version hides build facts and updates behind the reopen hint', async t => {
+  const page = await open(t, installDesktop, {infoError: true})
+  await page.locator('a[href="#about"]').click()
+  await page.waitForFunction(() => document.querySelector('#browser-hint').textContent.includes('无法读取应用版本'))
+  for (const selector of ['#build-info', '#updates']) assert.equal(await page.locator(selector).isVisible(), false)
+  assert.equal(await page.locator('#about-links').isVisible(), true)
 })
 
 /** 使用可控时钟验证启动延时和手动优先。自动检查只能产生提示。 */

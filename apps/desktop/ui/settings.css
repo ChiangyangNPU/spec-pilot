@@ -133,33 +133,38 @@ dd { color: var(--accent); }
 .product img, .brand img { border-radius: 25%; outline: 1px solid var(--line); }
 #version { font-size: 13px; font-weight: 500; color: var(--muted); }
 #about .product p { margin-top: 2px; }
-/* 仓库与联系邮箱：与构建信息一致的双列网格卡片，链接使用主题强调色并支持键盘焦点。 */
-#about-links {
+/* 构建信息与仓库联系方式共用同一张信息卡：双列网格、导航底色，数值列可折行。
+   构建信息紧跟产品头的版本行，两张卡之间只留小间距，读作同一组“应用信息”。 */
+#build-info, #about-links {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 10px 22px;
-  margin: 0 0 24px;
   padding: 14px 16px;
   font-size: 13px;
   background: var(--nav);
   border: 1px solid var(--line);
   border-radius: 12px;
 }
-#about-links dt { color: var(--muted); }
-#about-links dd { margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+#build-info { margin: 0; font-variant-numeric: tabular-nums; }
+#about-links { margin: 12px 0 24px; }
+#build-info dt, #about-links dt { color: var(--muted); }
+#build-info dd, #about-links dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#build-info dd { color: var(--text); }
+#about-links dd { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .about-link { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
 .about-link:hover { text-decoration: underline; }
 .about-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#build-info {
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 8px 22px; margin-bottom: 24px; font-size: 13px;
-  background: var(--nav); font-variant-numeric: tabular-nums;
-}
-#build-info dt { color: var(--muted); }
-#build-info dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 #build-commit { color: var(--accent); user-select: all; }
 #build-changes:not(:empty) { margin-left: 10px; color: var(--remove); }
+/* 功能分组（应用更新、日志与诊断）：顶部横线起组，标题行放操作按钮，其后是状态与结果，
+   末尾横线下方是该组的常驻偏好。组内行标题降一级，不与 15px 的分组标题抢同一层级。 */
+.about-group { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
 .update-header { justify-content: space-between; }
+.about-group .row {
+  margin: 16px 0 0; padding: var(--space) 0 0;
+  border: 0; border-top: 1px solid var(--line);
+}
+.about-group .row strong { font-size: 14px; font-weight: 500; }
 #update-restriction:empty { display: none; }
 #release, dialog { color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
 #release { margin-top: 16px; background: var(--nav); }
@@ -168,7 +173,6 @@ dd { color: var(--accent); }
 #install-update, dialog button[value=install] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 #install-update { margin-top: 18px; }
 .about-foot { padding-top: 20px; border-top: 1px solid var(--line); }
-#about .about-foot { margin-top: 32px; }
 button:disabled, input:disabled { opacity: .58; cursor: default; }
 nav a.has-update::after { content: ''; background: var(--paint); width: 7px; height: 7px; border-radius: 50%; margin-left: auto; }
 dialog { background: var(--bg); max-width: min(400px, 90vw); }

@@ -983,6 +983,15 @@
               <img src="mark.svg" alt="" width="60" height="60">
               <div><h2>SpecPilot <span id="version"></span></h2><p id="host"></p></div>
             </div>
+            <!-- 关于页自上而下分四层：产品头与版本、构建信息和仓库联系两张信息卡、
+                 应用更新与日志诊断两个功能分组、页脚说明。构建信息回答“正在运行哪个程序”，
+                 不依赖在线更新能力，因此放在更新区之外。 -->
+            <dl id="build-info" hidden aria-label="本机构建信息">
+              <dt>Git 提交号</dt>
+              <dd><code id="build-commit"></code><span id="build-changes"></span></dd>
+              <dt>构建时间</dt><dd id="build-time"></dd>
+              <dt>构建类型</dt><dd id="build-profile"></dd>
+            </dl>
             <dl id="about-links" aria-label="项目仓库与联系方式">
               <dt>项目仓库</dt>
               <dd class="about-link-row">
@@ -994,19 +1003,11 @@
                 <a class="about-link" href="mailto:chiangyangnpu@163.com" data-external>chiangyangnpu@163.com</a>
               </dd>
             </dl>
-            <div id="updates" hidden>
-              <dl id="build-info" aria-label="本机构建信息">
-                <dt>Git 提交号</dt>
-                <dd><code id="build-commit"></code><span id="build-changes"></span></dd>
-                <dt>构建时间</dt><dd id="build-time"></dd>
-                <dt>构建类型</dt><dd id="build-profile"></dd>
-              </dl>
-              <label class="row">
-                <span><strong>启动时检查更新</strong><small>下次启动时检查新版本，下载和安装都需你确认。</small></span>
-                <input type="checkbox" role="switch" name="autoCheck">
-              </label>
+            <!-- 两个功能分组结构一致：标题行放操作按钮，其下是状态与结果，
+                 最后一条横线下方是该组的常驻偏好，开关因此归属于各自的标题。 -->
+            <section id="updates" class="about-group" hidden aria-labelledby="update-heading">
               <div class="update-header">
-                <h2>应用更新</h2>
+                <h2 id="update-heading">应用更新</h2>
                 <button type="button" id="check-update">检查更新</button>
               </div>
               <p id="update-status" role="status">可手动检查新版本。</p>
@@ -1017,19 +1018,22 @@
                 <p id="release-notes"></p>
                 <button id="install-update" type="button">下载并安装</button>
               </div>
-            </div>
-            <div id="diagnostics" hidden>
-              <h2>日志与诊断</h2>
+              <label class="row">
+                <span><strong>启动时检查更新</strong><small>下次启动时检查新版本，下载和安装都需你确认。</small></span>
+                <input type="checkbox" role="switch" name="autoCheck">
+              </label>
+            </section>
+            <section id="diagnostics" class="about-group" hidden aria-labelledby="diagnostics-heading">
+              <div class="update-header">
+                <h2 id="diagnostics-heading">日志与诊断</h2>
+                <button type="button" id="open-logs-dir">打开日志文件夹</button>
+              </div>
+              <p id="diagnostics-status" role="status">日志文件位于应用配置目录的 logs 文件夹，按天滚动，自动保留最近 7 天且最多 10 个文件。</p>
               <label class="row">
                 <span><strong>启用本地日志</strong><small>记录关键操作、Agent 执行阶段、IPC 失败与界面异常。日志仅保存在本机文件，不记录 prompt、模型正文与密钥；关闭后立即停止写入。</small></span>
                 <input type="checkbox" role="switch" name="logging">
               </label>
-              <div class="row">
-                <span><strong>日志文件</strong><small>位于应用配置目录的 logs 文件夹，按天滚动，自动保留最近 7 天且最多 10 个文件。</small></span>
-                <button type="button" id="open-logs-dir">打开日志文件夹</button>
-              </div>
-              <p id="diagnostics-status" role="status"></p>
-            </div>
+            </section>
             <p id="browser-hint">请打开桌面应用检查更新。</p>
             <p class="about-foot">终端 Skill 独立使用。按 Ctrl / ⌘ + , 返回外观设置。</p>
           </section>

@@ -41,6 +41,7 @@ function showBuildInfo(build) {
 
 /**
  * 读取本机版本并装配更新面板。启动时的偏好只在本次初始化时读取一次。
+ * 构建信息卡独立于更新面板：只要读到版本就显示，读取失败时连同面板一起保持隐藏。
  * @param {ReturnType<typeof createPreferences>} preferences 已完成恢复的窗口偏好。
  * @returns {Promise<void>} 本机能力与监听器已就绪，启动检查不阻塞主窗口。
  */
@@ -48,6 +49,7 @@ async function initializeUpdates(preferences) {
   const {invoke, state, whenSaved} = preferences
   if (!invoke) return
   const panel = document.querySelector('#updates')
+  const buildInfo = document.querySelector('#build-info')
   const status = document.querySelector('#update-status')
   const button = document.querySelector('#check-update')
   const installButton = document.querySelector('#install-update')
@@ -69,6 +71,8 @@ async function initializeUpdates(preferences) {
   showBuildInfo(info.build)
   document.querySelector('#update-restriction').textContent = info.restriction || ''
   hint.hidden = true
+  // 构建信息说明“正在运行哪个程序”，不依赖在线更新能力：读到版本即显示，更新不可用时仍可离线核对。
+  buildInfo.hidden = false
   panel.hidden = false
   if (!info.supported) {
     button.disabled = auto.disabled = true

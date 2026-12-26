@@ -36,6 +36,8 @@ html:has(#settings-dialog[open]) { overflow: hidden; }
 #settings-form #about p { margin-top: 12px; }
 #settings-form #about #host { margin-top: 2px; }
 #settings-form .about-foot { margin-block: 17px 0; }
+/* 关于页页脚收在最后一个功能分组的偏好行之后，与各分组的起组横线保持同一节奏。 */
+#settings-form #about .about-foot { margin-top: 28px; }
 #settings-form input[role="switch"] { flex: none; }
 #settings-form .row { gap: 12px; }
 #settings-form .row:has(button) { flex-wrap: wrap; }
