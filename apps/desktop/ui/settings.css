@@ -52,9 +52,7 @@ a, button { color: inherit; text-decoration: none; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 :focus-visible, label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 aside { position: fixed; inset: 0 auto 0 0; width: 218px; padding: 28px 16px; background: var(--nav); display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.brand, nav a, button, .row, .segment, .segment label, header, .choice, .bar { display: flex; align-items: center; gap: 10px; }
-.brand { font-size: 20px; letter-spacing: -.6px; font-weight: 700; margin-left: 11px; }
-.brand img { width: 32px; }
+nav a, button, .row, .segment, .segment label, header, .choice, .bar { display: flex; align-items: center; gap: 10px; }
 .caption { color: var(--muted); font-size: 12px; margin: 38px 12px 10px; }
 nav a { color: var(--muted); padding: 11px 14px; margin-bottom: 6px; border-radius: 9px; }
 nav a:hover, button:hover { background: var(--track); }
@@ -130,7 +128,7 @@ dd { color: var(--accent); }
 .product, .update-header, dialog form { display: flex; align-items: center; gap: 16px; }
 .product { margin-bottom: 28px; }
 .product h2 { font-size: 22px; }
-.product img, .brand img { border-radius: 25%; outline: 1px solid var(--line); }
+.product img { border-radius: 25%; outline: 1px solid var(--line); }
 #version { font-size: 13px; font-weight: 500; color: var(--muted); }
 #about .product p { margin-top: 2px; }
 /* 构建信息与仓库联系方式共用同一张信息卡：双列网格、导航底色，数值列可折行。
@@ -265,9 +263,9 @@ html.desktop-shell main {
   /* 滚动容器已在固定标题栏下方，锚点吸附只需与容器顶保留少量间距；标题栏偏移由 body padding 承担。 */
   scroll-padding-top: 12px;
 }
-/* 中间弹性空白承担主要拖拽面积：在 Win/Linux 下把左侧主题键与右侧窗口簇分隔在两端，
-   在 macOS 下把主题键推到右缘。
-   标题栏左侧不再放置图标与页面名：macOS 红绿灯以 Overlay 悬浮在该空白区左侧，
+/* 中间弹性空白承担主要拖拽面积：在 Win/Linux 下把左端的产品图标与主题键、右侧窗口簇分隔在两端，
+   在 macOS 下把主题键与产品图标推到右缘。
+   页面名不进入标题栏：macOS 红绿灯以 Overlay 悬浮在该空白区左侧，
    垂直居中由 tauri.conf.json 的 trafficLightPosition.y 决定（随本高度联动）；
    原生按钮位于 WebView 之上，既不遮挡任何内容，也无需额外左内边距避让。 */
 .titlebar-drag { flex: 1 1 auto; min-width: 16px; }
@@ -285,8 +283,15 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 .win-btn .ic-restore { display: none; }
 .win-btn.maximized .ic-max { display: none; }
 .win-btn.maximized .ic-restore { display: block; }
+/* 产品图标：与关于页同一枚 mark.svg，16px 并用主题描边在深色标题栏上勾出轮廓。
+   它是拖拽区的一部分而不是按钮：Win/Linux 下是标题栏第一个子元素，左留白 14px 与主题键
+   图标的内缩一致，紧邻主题键左侧；macOS 下排到主题键右侧，接替主题键承担与窗口右缘的呼吸距离。 */
+.titlebar-mark {
+  flex: 0 0 auto; align-self: center; width: 16px; height: 16px; margin-left: 14px;
+  border-radius: 25%; outline: 1px solid var(--line); -webkit-user-drag: none; user-select: none;
+}
 /* 标题栏深浅切换键：与窗口按钮同一视觉语言（40px 高、44px 宽的无圆角方块）。
-   DOM 中它是标题栏第一个子元素：Win/Linux 下天然停靠最左缘，与右侧最小化/最大化/关闭
+   DOM 中紧随产品图标：Win/Linux 下停靠标题栏左端，与右侧最小化/最大化/关闭
    按钮隔弹性拖拽区形成镜像；macOS 红绿灯在左，用 order 把它移到标题栏右缘。
    浅色显示月亮（点击进入深色），深色显示太阳（点击回到浅色），显隐只认实际 data-mode。 */
 .titlebar-theme {
@@ -300,13 +305,15 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 .titlebar-theme .ic-sun { display: none; }
 html[data-mode="dark"] .titlebar-theme .ic-moon { display: none; }
 html[data-mode="dark"] .titlebar-theme .ic-sun { display: block; }
-/* macOS 没有自绘窗口按钮簇（红绿灯由系统浮在左侧）：把主题键排到弹性拖拽区之后停靠右缘，
-   并预留与窗口右边缘的呼吸距离；Win/Linux 不命中此规则，主题键保持在最左的镜像位。 */
-html.platform-mac .titlebar-theme { order: 2; margin-right: 10px; }
+/* macOS 没有自绘窗口按钮簇（红绿灯由系统浮在左侧）：主题键排到弹性拖拽区之后，
+   产品图标再排到主题键右侧停靠右缘并预留与窗口右边缘的呼吸距离；
+   Win/Linux 不命中此规则，保持「图标 · 主题键」在左端的镜像位。 */
+html.platform-mac .titlebar-theme { order: 2; }
+html.platform-mac .titlebar-mark { order: 3; margin-left: 0; margin-right: 10px; }
 @media (max-width: 620px) {
   .win-btn { width: 40px; }
   .titlebar-theme { width: 40px; }
-  html.platform-mac .titlebar-theme { margin-right: 6px; }
+  html.platform-mac .titlebar-mark { margin-right: 6px; }
   /* 窄屏（含侧栏转为顶部静态布局）时恢复文档级滚动，避免锁定一屏高后静态侧栏被裁切。 */
   html.desktop-shell body { height: auto; min-height: 100vh; overflow: visible; display: block; }
   html.desktop-shell main { overflow: visible; margin-right: 0; }

@@ -188,10 +188,28 @@ test('桌面壳显示自绘标题栏，并为侧栏与内容让出 40px 空间',
   assert.equal(await page.evaluate(() => Math.round(document.querySelector('main').scrollTop)), 0,
     '切换页面后 main 滚动位置应复位到顶部')
 
-  // 标题栏不再显示应用图标与页面名；页面名只同步到 document.title 供任务栏/窗口菜单使用。
+  // 标题栏不放页面名，页面名只同步到 document.title 供任务栏/窗口菜单使用；
+  // 产品图标是标题栏第一个子元素：贴左端并紧邻主题键左侧。侧栏不再放产品图标与名称。
   assert.equal(await page.locator('.titlebar-leading').count(), 0, '不应存在左侧图标+标题容器')
   assert.equal(await page.locator('#titlebar-title').count(), 0, '标题栏不应渲染页面标题文本')
-  assert.equal(await page.locator('.titlebar-mark').count(), 0, '标题栏不应渲染应用图标')
+  assert.equal(await page.locator('.titlebar-mark').evaluate((el) => el === el.parentElement.firstElementChild), true,
+    '产品图标应是标题栏第一个子元素')
+  assert.equal(await page.locator('.titlebar-mark').getAttribute('data-titlebar-drag'), '', '产品图标应属于拖拽区')
+  const leading = await page.evaluate(() => {
+    const mark = document.querySelector('.titlebar-mark').getBoundingClientRect()
+    const theme = document.getElementById('theme-toggle').getBoundingClientRect()
+    return {
+      markLeft: mark.left, markRight: mark.right, markSize: [mark.width, mark.height],
+      themeLeft: theme.left, loaded: document.querySelector('.titlebar-mark').naturalWidth > 0
+    }
+  })
+  assert.equal(leading.loaded, true, '产品图标应成功加载 mark.svg')
+  assert.deepEqual(leading.markSize, [16, 16], '产品图标应为 16×16')
+  assert.ok(leading.markLeft >= 8 && leading.markLeft <= 20, `产品图标应贴近左端并留白，实际 left=${leading.markLeft}`)
+  assert.ok(leading.markRight <= leading.themeLeft + 1,
+    `产品图标应在主题键左侧，实际 right=${leading.markRight}、主题键 left=${leading.themeLeft}`)
+  assert.equal(await page.locator('aside .brand').count(), 0, '侧栏不应再放产品图标与名称')
+  assert.equal((await page.locator('aside').textContent()).includes('SpecPilot'), false, '侧栏不应出现产品名')
   const heading = (await page.locator('#heading').textContent())?.trim()
   assert.equal(await page.title(), `${heading} · SpecPilot`, 'document.title 应镜像页面一级标题')
 })
@@ -237,6 +255,20 @@ test('拖拽区按下启动拖拽，双击标题只切换一次最大化', async
   await page.waitForTimeout(80)
   const after = await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c.startsWith('toggle')).length)
   assert.equal(after, before + 1, '双击应恰好触发一次 toggleMaximize')
+
+  // 产品图标属于拖拽区而不是按钮：按下同样拖动窗口，双击同样只切换一次最大化。
+  const drags = await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c === 'drag').length)
+  await page.hover('.titlebar-mark')
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForTimeout(50)
+  assert.equal(await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c === 'drag').length), drags + 1,
+    '在产品图标上按下应启动窗口拖拽')
+  const toggles = await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c.startsWith('toggle')).length)
+  await page.locator('.titlebar-mark').dblclick()
+  await page.waitForTimeout(80)
+  assert.equal(await page.evaluate(() => window.__titlebarMock.calls.filter((c) => c.startsWith('toggle')).length), toggles + 1,
+    '双击产品图标应恰好触发一次 toggleMaximize')
 })
 
 test('标题栏颜色复用主题变量，深色/色板/玻璃切换时同帧变化', async (t) => {
@@ -282,33 +314,49 @@ test('macOS 隐藏自绘按钮簇，红绿灯悬浮左侧且主题键停靠标�
   assert.ok(themeBox, '主题键应渲染')
   assert.ok(themeBox.x > 1280 - 200, `主题键应停靠右侧并远离红绿灯区域，实际 x=${themeBox.x}`)
 
-  // macOS 没有窗口控制簇与分隔线：主题键仍可见并作为最右元素保留右侧留白。
+  // macOS 没有窗口控制簇与分隔线：主题键停靠右缘，产品图标排在其右侧并作为最右元素保留右侧留白。
   assert.equal(await page.locator('#theme-toggle').isVisible(), true)
   assert.equal(await page.locator('.titlebar-separator').count(), 0, '分隔线元素应已移除')
-  const themeRight = await page.locator('#theme-toggle').evaluate((el) => el.getBoundingClientRect().right)
-  assert.ok(themeRight <= 1280 - 6, `主题键不应贴死窗口右缘，实际 right=${themeRight}`)
-  // Mac 下主题键应排在弹性拖拽区之后（order 提升），而不是 DOM 首位的左缘。
-  const macOrder = await page.locator('#theme-toggle').evaluate((el) => getComputedStyle(el).order)
-  assert.equal(macOrder, '2', 'macOS 主题键应通过 order 停靠右缘')
+  const right = await page.evaluate(() => {
+    const theme = document.getElementById('theme-toggle')
+    const mark = document.querySelector('.titlebar-mark')
+    const themeRect = theme.getBoundingClientRect()
+    const markRect = mark.getBoundingClientRect()
+    return {
+      themeRight: themeRect.right, themeOrder: getComputedStyle(theme).order,
+      markLeft: markRect.left, markRight: markRect.right, markOrder: getComputedStyle(mark).order
+    }
+  })
+  // 主题键与产品图标都排在弹性拖拽区之后（order 提升），而不是按 DOM 顺序留在左端。
+  assert.equal(right.themeOrder, '2', 'macOS 主题键应通过 order 停靠右缘')
+  assert.equal(right.markOrder, '3', 'macOS 产品图标应通过 order 排到主题键右侧')
+  assert.ok(right.themeRight <= right.markLeft + 1,
+    `产品图标应在主题键右侧，实际主题键 right=${right.themeRight}、图标 left=${right.markLeft}`)
+  assert.ok(right.markRight <= 1280 - 6, `产品图标不应贴死窗口右缘，实际 right=${right.markRight}`)
 })
 
-test('Linux 与 Windows 一致：自绘按钮簇在右，主题键镜像到标题栏最左缘', async (t) => {
+test('Linux 与 Windows 一致：自绘按钮簇在右，产品图标与主题键镜像到标题栏左端', async (t) => {
   const page = await openPage(t, { userAgent: LINUX_UA })
   const classes = await page.evaluate(() => document.documentElement.className)
   assert.ok(classes.includes('platform-linux'), `html 应有 platform-linux 类，实际 ${classes}`)
   assert.equal(await page.locator('.win-controls').isVisible(), true)
 
   const geometry = await page.evaluate(() => {
+    const mark = document.querySelector('.titlebar-mark').getBoundingClientRect()
     const theme = document.getElementById('theme-toggle').getBoundingClientRect()
     const close = document.getElementById('win-close').getBoundingClientRect()
     return {
+      markLeft: mark.left,
+      markRight: mark.right,
       themeLeft: theme.left,
       themeCenterY: theme.top + theme.height / 2,
       closeRight: close.right,
       closeCenterY: close.top + close.height / 2
     }
   })
-  assert.ok(geometry.themeLeft <= 2, `Linux 主题键应贴最左缘，实际 left=${geometry.themeLeft}`)
+  assert.ok(geometry.markLeft >= 8 && geometry.markLeft <= 20, `Linux 产品图标应贴近左端并留白，实际 left=${geometry.markLeft}`)
+  assert.ok(geometry.markRight <= geometry.themeLeft + 1,
+    `Linux 产品图标应在主题键左侧，实际 right=${geometry.markRight}、主题键 left=${geometry.themeLeft}`)
   assert.ok(geometry.closeRight >= 1280 - 2, `关闭键应贴最右缘，实际 right=${geometry.closeRight}`)
   assert.ok(Math.abs(geometry.themeCenterY - geometry.closeCenterY) <= 1, '两侧按钮应在同一水平线')
 })
@@ -337,14 +385,17 @@ test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单�
   const toggle = page.locator('#theme-toggle')
   assert.equal(await toggle.isVisible(), true)
 
-  // Win 平台下主题键镜像到窗口三键的对侧：贴标题栏最左缘，与右侧最小化/关闭键同处一条中线，
-  // 且两者分居窗口左右半区；旧的中间竖分隔线已随镜像布局移除。
+  // Win 平台下产品图标与主题键镜像到窗口三键的对侧：图标贴左端留白、主题键紧随其后，
+  // 与右侧最小化/关闭键同处一条中线，且两者分居窗口左右半区；旧的中间竖分隔线已随镜像布局移除。
   const layout = await page.evaluate(() => {
     const rect = (id) => document.getElementById(id).getBoundingClientRect()
     const theme = rect('theme-toggle')
+    const mark = document.querySelector('.titlebar-mark').getBoundingClientRect()
     const minimize = rect('win-minimize')
     const close = rect('win-close')
     return {
+      markLeft: mark.left,
+      markRight: mark.right,
       themeLeft: theme.left,
       themeCenterX: theme.left + theme.width / 2,
       themeCenterY: theme.top + theme.height / 2,
@@ -356,8 +407,10 @@ test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单�
     }
   })
   assert.equal(layout.separatorCount, 0, '镜像布局不再渲染主题键与窗口键之间的分隔线')
-  assert.equal(layout.themeOrder, '0', 'Win/Linux 下主题键保持 DOM 首位的默认顺序')
-  assert.ok(layout.themeLeft <= 2, `主题键应贴标题栏最左缘，实际 left=${layout.themeLeft}`)
+  assert.equal(layout.themeOrder, '0', 'Win/Linux 下主题键保持默认顺序，紧随产品图标')
+  assert.ok(layout.markLeft >= 8 && layout.markLeft <= 20, `产品图标应贴近左端并留白，实际 left=${layout.markLeft}`)
+  assert.ok(layout.markRight <= layout.themeLeft + 1,
+    `产品图标应在主题键左侧，实际 right=${layout.markRight}、主题键 left=${layout.themeLeft}`)
   assert.ok(Math.abs(layout.themeCenterY - layout.controlsCenterY) <= 1,
     `主题键应与窗口按钮在同一水平线，偏差 ${Math.abs(layout.themeCenterY - layout.controlsCenterY)}px`)
   assert.ok(layout.themeCenterX < 640 && layout.minimizeCenterX > 640,
