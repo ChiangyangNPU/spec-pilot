@@ -1,15 +1,24 @@
 /** 项目知识和运行快照共用的本地全文匹配，不存储搜索记录或构造外部查询。 */
 
+/** 条目的小写文本缓存。条目数不设上限后，避免每次按键都把整库正文重新折叠一遍。 */
+const lowered = new WeakMap()
+
 /**
  * 按空白分词，不区分大小写，所有词都须命中，可跨分类、标题和正文。
+ * 每个条目只折叠一次小写文本，之后的检索只做子串查找。
  * @param {object} material 当前已校验条目。
  * @param {string} query 窗口搜索输入。
  * @returns {string|null} 空串表示仅元数据匹配或无需片段，null 表示不匹配。
  */
 function knowledgeMatch(material,query) {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const body = material.body.toLowerCase()
-  const all = [material.category || '未分类',material.title,body].join('\n').toLowerCase()
+  let text = lowered.get(material)
+  if (!text) {
+    const body = material.body.toLowerCase()
+    text = {body,all:[material.category || '未分类',material.title,body].join('\n').toLowerCase()}
+    lowered.set(material,text)
+  }
+  const {body,all} = text
   if (!terms.every(term => all.includes(term))) return null
   const term = terms.find(word => body.includes(word))
   if (!term) return ''

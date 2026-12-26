@@ -291,8 +291,8 @@
             <div id="team-compose" hidden>
               <div class="tools"><span id="team-context"></span><button id="team-reset" hidden>取消引用</button></div>
               <label>评论位置 <select id="team-target"></select></label>
-              <label for="team-note">单行意见 · 最多 480 字节</label>
-              <input id="team-note" maxlength="262144" autocomplete="off" placeholder="空间成员可见，请勿填写敏感信息">
+              <label for="team-note">评审意见 · 可换行分段 · 最多 256 KiB</label>
+              <textarea id="team-note" rows="3" maxlength="262144" placeholder="空间成员可见，请勿填写敏感信息"></textarea>
               <div class="tools"><button id="team-send">发送评论</button><button id="team-issue" hidden>提出阻塞问题</button><small id="team-bytes"></small></div>
             </div>
             <small>最近 20 条 · 标注原发布版本</small>

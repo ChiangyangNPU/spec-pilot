@@ -3,7 +3,7 @@ use crate::{approval::evidence, manuscript::digest, operation::Ticket, project::
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     flow::{Flow, Life, ObservationSet, Proof},
-    limits::{OUTPUT_LIMIT, TASK_LIMIT},
+    limits::{ARGUMENT_LIMIT, OUTPUT_LIMIT, TASK_LIMIT},
     repair::*,
     Stage,
 };
@@ -140,14 +140,14 @@ pub(crate) fn load(root: &Path) -> Result<(Documents, Source), String> {
     Ok((docs, Source::load(root)?))
 }
 
-/// 仅接受七列冻结用例。参数直接传给已编译程序，无命令行拆词。
+/// 仅接受七列冻结用例。参数直接传给已编译程序，无命令行拆词。条数不设上限。
 ///
 /// # Errors
-/// 数量、字段、JSON 格式、超时或参数预算不符合模板时阻塞执行。
+/// 缺少用例、字段、JSON 格式、超时或参数预算不符合模板时阻塞执行。
 pub(crate) fn cases(docs: &Documents) -> Result<Vec<Case>, String> {
     let rows = docs.plan_rows();
-    if !(1..=32).contains(&rows.len()) {
-        return Err("需要 1 至 32 条冻结用例。".into());
+    if rows.is_empty() {
+        return Err("至少需要一条冻结用例。".into());
     }
     let mut plan = Vec::new();
     for row in rows {
@@ -158,13 +158,17 @@ pub(crate) fn cases(docs: &Documents) -> Result<Vec<Case>, String> {
             .map_err(|_| format!("{} 第五列应为 JSON 字符串数组。", row[0]))?;
         let expected: Expectation = serde_json::from_str(&row[5])
             .map_err(|_| format!("{} 第六列须提供 stdout、exit 和 ms。", row[0]))?;
-        if args.len() > 32
-            || row[4].len() > 4096
+        // 条数不设上限，用例数量只决定整轮耗时。参数不再按个数限制，统一由命令行
+        // 长度预算约束；超出时操作系统本身也无法启动程序，提前给出明确原因。
+        if row[4].len() > ARGUMENT_LIMIT
             || args.iter().any(|s| s.contains('\0'))
             || !(1..=10000).contains(&expected.ms)
             || expected.stdout.len() > OUTPUT_LIMIT
         {
-            return Err("用例参数或断言超出模板范围。".into());
+            return Err(format!(
+                "{} 的参数或断言超出模板范围：参数列最多 30 KiB，每例至多 10 秒，标准输出至多 4 MiB。",
+                row[0]
+            ));
         }
         plan.push(Case {
             id: row[0].clone(),

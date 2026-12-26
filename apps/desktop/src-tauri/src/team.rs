@@ -3,14 +3,14 @@ use crate::project::{with_project, ProjectState};
 use serde::{Deserialize, Serialize};
 use specpilot_core::{
     audit::valid_hex,
-    limits::TEAM_RESPONSE_LIMIT,
+    limits::{TEAM_CONNECT_TIMEOUT, TEAM_RESPONSE_LIMIT, TEAM_TIMEOUT},
     team::{
         allowed_origin, member_name, Assignment, Change, Decision, Intent, Link, Note, Request,
         Task, Workspace,
     },
 };
 use specpilot_executor::git::Repository;
-use std::{io::Read, path::Path, time::Duration};
+use std::{io::Read, path::Path};
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -192,7 +192,9 @@ fn exchange(link: &Link, intent: Intent) -> Result<Workspace, String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::blocking::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(8))
+        // 连接须尽快建立，服务不可达时快速失败；已建立的连接留出传完大响应的时间。
+        .connect_timeout(TEAM_CONNECT_TIMEOUT)
+        .timeout(TEAM_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
@@ -412,7 +414,7 @@ impl Session {
             } => {
                 if version != Some(expected) || current.as_ref() != Some(&revision) || !note.valid()
                 {
-                    return Err("请核对需求，评论需为非空单行文字，最多 256 KiB。".into());
+                    return Err("请核对需求，评论不能为空或含控制符，最多 256 KiB。".into());
                 }
                 let body = material(root)?;
                 if specpilot_storage::manuscript::digest(&body) != revision

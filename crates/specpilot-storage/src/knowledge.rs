@@ -109,6 +109,45 @@ fn fingerprint(item: i64, seq: i64, previous: Option<i64>, text: &str) -> String
     ))
 }
 
+/// 读取一行存储记录。列顺序固定为修订号、条目号、前驱、启用标记、正文与摘要，
+/// 单条回读与列表查询共用，见 [`ProjectStore::knowledge_revision`]。
+fn stored(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(i64, i64, Option<i64>, bool, String, String)> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+    ))
+}
+
+/// 把一行存储记录还原为修订并复核摘要，历史正文只在本地显示。
+///
+/// # Errors
+/// 编码失败、启用标记与正文不一致或摘要不符时拒绝返回。
+fn decode_revision(
+    row: &(i64, i64, Option<i64>, bool, String, String),
+) -> Result<Revision, String> {
+    let (seq, item, previous, enabled, text, hash) = row;
+    let material: Material = serde_json::from_str(text).map_err(|_| "知识格式无效。")?;
+    if !material.valid()
+        || material.enabled != *enabled
+        || fingerprint(*item, *seq, *previous, text) != *hash
+    {
+        return Err("知识版本校验失败。".into());
+    }
+    Ok(Revision {
+        item: *item,
+        seq: *seq,
+        previous: *previous,
+        hash: hash.clone(),
+        material,
+    })
+}
+
 impl Material {
     /// 写入和反序列化后使用相同的字节预算，避免把损坏内容带入授权框。
     ///
@@ -220,39 +259,20 @@ impl ProjectStore {
     /// # Errors
     /// 未知版本、启用标记与正文不一致或正文损坏时拒绝返回。
     pub fn knowledge_revision(&self, seq: i64) -> Result<Revision, String> {
-        let (item, previous, enabled, text, hash): (i64, Option<i64>, bool, String, String) = self
+        let row = self
             .db
             .query_row(
-                "SELECT item,previous,enabled,material,hash FROM knowledge WHERE seq=?",
+                "SELECT seq,item,previous,enabled,material,hash FROM knowledge WHERE seq=?",
                 [seq],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
+                stored,
             )
             .map_err(|_| "知识版本不存在。")?;
-        let material: Material = serde_json::from_str(&text).map_err(|_| "知识格式无效。")?;
-        if !material.valid()
-            || material.enabled != enabled
-            || fingerprint(item, seq, previous, &text) != hash
-        {
-            return Err("知识版本校验失败。".into());
-        }
-        Ok(Revision {
-            item,
-            seq,
-            previous,
-            hash,
-            material,
-        })
+        decode_revision(&row)
     }
 
     /// 以每条知识在上界内的最后一版构造列表。已停用过的旧引用不会因重启用自动恢复。
+    ///
+    /// 条目数不设配额，因此一次查询取回全部候选行，再逐行复核摘要，不按条目逐次查询。
     ///
     /// # Errors
     /// 存储损坏或无法完整读取时拒绝部分列表。
@@ -260,21 +280,38 @@ impl ProjectStore {
         let mut stmt = self
             .db
             .prepare(
-                "SELECT k.seq FROM knowledge k WHERE k.seq IN
-            (SELECT max(seq) FROM knowledge WHERE seq<=? GROUP BY item)
+                "SELECT k.seq,k.item,k.previous,k.enabled,k.material,k.hash FROM knowledge k
+            WHERE k.seq IN (SELECT max(seq) FROM knowledge WHERE seq<=? GROUP BY item)
             AND (?=0 OR (k.enabled=1 AND NOT EXISTS
             (SELECT 1 FROM knowledge n WHERE n.item=k.item AND n.seq>k.seq AND n.enabled=0)))
             ORDER BY k.seq DESC",
             )
             .map_err(|_| "无法查询项目知识。")?;
         let rows = stmt
-            .query_map(params![limit, active], |row| row.get::<_, i64>(0))
+            .query_map(params![limit, active], stored)
             .map_err(|_| "知识列表不可用。")?;
-        rows.map(|seq| self.knowledge_revision(seq.map_err(|_| "知识序号无效。")?))
-            .collect()
+        rows.map(|row| {
+            row.map_err(|_| "知识序号无效。".to_owned())
+                .and_then(|row| decode_revision(&row))
+        })
+        .collect()
     }
 
-    /// 在核对旧版本和总量后追加一条修订，更新与停用均保留完整历史。
+    /// 判断条目在指定修订号之后是否已有更新的修订。
+    ///
+    /// # Errors
+    /// 查询失败时拒绝保存。
+    fn superseded(&self, item: i64, seq: i64) -> Result<bool, String> {
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM knowledge WHERE item=?1 AND seq>?2)",
+                params![item, seq],
+                |row| row.get(0),
+            )
+            .map_err(|_| "无法查询项目知识。".into())
+    }
+
+    /// 在核对旧版本后追加一条修订，更新与停用均保留完整历史。条目数不设配额。
     ///
     /// # Errors
     /// 过期、无变化、无效正文或写入失败时不覆盖既有条目。
@@ -287,35 +324,30 @@ impl ProjectStore {
         if !material.valid() {
             return Err("请检查标题、正文和分类，分别最多 160 字节、256 KiB 和 48 字节。".into());
         }
-        let entries = self.revisions(version, false)?;
         let seq = version + 1;
         let item = if let Some(prior) = previous {
-            let current = entries
-                .iter()
-                .find(|e| e.seq == prior)
-                .ok_or("该条目已有更新，请刷新。")?;
+            // 只回读被替换的那一版并复核摘要，不为了保存一条而加载整个知识库。
+            let stale = "该条目已有更新，请刷新。";
+            let current = self.knowledge_revision(prior).map_err(|_| stale)?;
+            if self.superseded(current.item, prior)? {
+                return Err(stale.into());
+            }
             if current.material == material {
                 return Err("本次没有修改。".into());
             }
             current.item
         } else {
-            if entries.len() >= 128 {
-                return Err("当前项目最多 128 条知识。".into());
-            }
             seq
         };
         append_material(&self.db, seq, item, previous, &material)
     }
 
-    /// 先校验整个文档与可用容量，再在单一事务内创建连续的新条目。
+    /// 先校验整个文档，再在单一事务内创建连续的新条目。条目数不设配额。
     ///
     /// # Errors
     /// 任意段失败时回滚，绝不留下部分条目。
     fn import_document(&mut self, mut version: i64, material: Material) -> Result<i64, String> {
         let parts = material.parts()?;
-        if self.revisions(version, false)?.len() + parts.len() > 128 {
-            return Err("剩余知识条目不足，项目上限为 128 条。".into());
-        }
         let tx = self.db.transaction().map_err(|_| "无法开始导入。")?;
         for part in parts {
             version += 1;
@@ -775,5 +807,60 @@ mod tests {
         store.resolve_knowledge(&mut heavy).unwrap();
         assert_eq!(heavy.knowledge.len(), 5);
         assert!(heavy.prompt().unwrap_err().contains("超过 1 MiB 上限"));
+    }
+
+    /// 条目数不设配额：超过旧的 128 条仍可继续保存，长文档照常导入，修改旧条目只回读被替换的那一版。
+    #[test]
+    fn entries_are_not_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(dir.path(), dir.path()).unwrap();
+        let mut version = 0;
+        for i in 0..130 {
+            let view = store
+                .knowledge(Some(Request::Save {
+                    version,
+                    previous: None,
+                    material: Material {
+                        category: String::new(),
+                        title: format!("条目{i}"),
+                        body: format!("第{i}条"),
+                        role: None,
+                        enabled: true,
+                    },
+                }))
+                .unwrap();
+            version = view.version;
+        }
+        assert_eq!(version, 130);
+        // 修改最早的一条：只回读该版本，条目数不变，也不串到别的条目。
+        let view = store
+            .knowledge(Some(Request::Save {
+                version,
+                previous: Some(1),
+                material: Material {
+                    category: String::new(),
+                    title: "条目0".into(),
+                    body: "第0条·已修订".into(),
+                    role: None,
+                    enabled: true,
+                },
+            }))
+            .unwrap();
+        assert_eq!((view.version, view.items.len()), (131, 130));
+        assert_eq!(view.items[0].item, 1);
+        let view = store
+            .knowledge(Some(Request::Import {
+                version: 131,
+                material: Material {
+                    category: String::new(),
+                    title: "长文档".into(),
+                    body: "a".repeat(PROMPT_LIMIT),
+                    role: None,
+                    enabled: true,
+                },
+            }))
+            .unwrap();
+        assert_eq!((view.version, view.items.len()), (135, 134));
+        assert_eq!(view.items[0].material.title, "长文档 · 4/4");
     }
 }

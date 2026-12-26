@@ -259,7 +259,15 @@ mod tests {
         assert!(send(&a, comment(1, 0, "尚未指派")).is_err());
         send(&a, assign(1, 0, "bob")).unwrap();
         // 比一份单份文本多一字节即拒绝；引号会让 JSON 转义翻倍，用于压满响应预算。
-        for bad in [" ", "换\n行", "\u{202e}遮挡", &"a".repeat(TASK_LIMIT + 1)] {
+        // 换行用于分段，是唯一放行的控制符；回车、制表符、空字符与方向覆盖仍拒绝。
+        for bad in [
+            " ",
+            "回\r车",
+            "制\t表",
+            "\0空字符",
+            "\u{202e}遮挡",
+            &"a".repeat(TASK_LIMIT + 1),
+        ] {
             assert!(matches!(send(&b, comment(2, 0, bad)), Err(Error::Invalid)));
         }
         assert!(matches!(
@@ -267,7 +275,17 @@ mod tests {
             Err(Error::Denied)
         ));
         for n in 0..21 {
-            send(&b, comment(2, n, &"\"".repeat(TASK_LIMIT))).unwrap();
+            // 最后一条换成多段文本：换行原样保存，客户端的讨论校验同样接受。
+            let text = if n == 20 {
+                "第一段\n\n第二段\n- 要点".to_owned()
+            } else {
+                "\"".repeat(TASK_LIMIT)
+            };
+            let view = send(&b, comment(2, n, &text)).unwrap();
+            if n == 20 {
+                assert_eq!(view.comments[0].note.text, "第一段\n\n第二段\n- 要点");
+                assert!(view.discussion_valid());
+            }
         }
         assert!(matches!(
             send(&b, comment(2, 20, "重放")),
@@ -285,7 +303,7 @@ mod tests {
         assert_eq!(result.publication, 6);
         assert_eq!(result.comments.len(), 20);
         assert!(result.comments.iter().all(|c| c.publication == 1));
-        // 二十条满额评论经转义约 10 MiB，远超旧的 96 KiB 响应上限，仍须落在客户端预算内。
+        // 十九条满额评论加一条分段评论，经转义约 9.5 MiB，远超旧的 96 KiB 响应上限，仍须落在客户端预算内。
         assert!(serde_json::to_vec(&result).unwrap().len() < TEAM_RESPONSE_LIMIT);
         assert!(result.matches(&a));
     }

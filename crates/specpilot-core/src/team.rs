@@ -158,7 +158,7 @@ pub enum Kind {
 pub struct Note {
     /// 可选需求条目，缺省讨论整份需求。
     pub target: Option<String>,
-    /// 单行纯文本，最多一份单份文本（[`TASK_LIMIT`]），禁止控制符与方向控制。
+    /// 纯文本，可含换行分段，最多一份单份文本（[`TASK_LIMIT`]），禁止其余控制符与方向控制。
     pub text: String,
 }
 
@@ -177,7 +177,10 @@ impl Note {
         }) && !self.text.trim().is_empty()
             && self.text.len() <= TASK_LIMIT
             && !self.text.chars().any(|c| {
-                c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                // 换行用于分段，是唯一放行的控制符。网页输入框按规范把回车归一为换行，
+                // 其他来源带回车、制表符的文本一律拒绝，服务端因此只需保存一种换行。
+                (c.is_control() && c != '\n')
+                    || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
             })
     }
 }
@@ -195,7 +198,7 @@ pub enum Change {
     Reply {
         /// 原始评论编号。
         parent: i64,
-        /// 单行明文。
+        /// 可分段的明文。
         note: Note,
     },
     /// 当前评审人变更问题状态。

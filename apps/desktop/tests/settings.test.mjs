@@ -3050,6 +3050,37 @@ test('team comments keep the original publication and clear private input on lea
   assert.equal(await page.inputValue('#team-note'),'')
 })
 
+/** 评论可以分段：回车换行而不提交，换行随原文发送，评论、阻塞问题与引用上下文都保留段落。 */
+test('team comments accept paragraphs and keep line breaks', async function teamParagraphs(t) {
+  const revision = 'a'.repeat(64)
+  const team = {origin:'https://example.org',local:revision,targets:['FR-1','FR-2'],workspace:{
+    member:'alice',role:'Publisher',space:'c'.repeat(32),publication:5,
+    entries:[{member:'alice',author:'alice',reviewer:'bob',kind:'Assigned',version:6,revision,at:200}],
+    comments:[{id:1,publication:5,revision,at:100,member:'bob',note:{text:'第一段\n\n第二段',target:null}}],
+    issues:[{root:{id:2,kind:'Issue',publication:5,revision,at:100,member:'bob',note:{text:'问题一\n问题二',target:null}},resolved:false}]
+  }}
+  const page = await open(t,installDesktop,{home:true,project:sampleProject(),team})
+  await page.click('#home-open')
+  await page.click('a[href="#team"]')
+  await page.click('#team-connect')
+  await page.waitForSelector('#team-note')
+  assert.equal(await page.evaluate(() => document.querySelector('#team-note').tagName),'TEXTAREA')
+  assert.equal(await page.textContent('#team-comments p'),'第一段\n\n第二段')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#team-issues li')).whiteSpace),'pre-wrap')
+  await page.click('#team-issues button')
+  assert.match(await page.textContent('#team-context'),/问题一\n问题二/)
+  // 回车只换行，不触发发送。
+  await page.fill('#team-note','第一段')
+  await page.press('#team-note','Enter')
+  await page.keyboard.type('第二段')
+  assert.equal(await page.inputValue('#team-note'),'第一段\n第二段')
+  assert.equal(await page.evaluate(() => window.teamCalls.length),1)
+  await page.click('#team-send')
+  const action = await page.evaluate(() => window.teamCalls.at(-1).action)
+  assert.equal(action.kind,'Discuss')
+  assert.deepEqual(action.change,{kind:'Reply',parent:2,note:{target:null,text:'第一段\n第二段'}})
+})
+
 /** 待办只读本机，能定位团队面板和审批入口，不代替用户发起连接、评审或恢复。 */
 test('inbox shows local blockers and last team snapshot without network calls', async function readInbox(t) {
   const inbox = {local:{run:6,stage:'Design',status:'Active',review:{Check:{action:'冻结设计',issues:2}}},team:{Checked:{version:9,task:'Review'}}}

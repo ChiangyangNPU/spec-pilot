@@ -8,8 +8,8 @@ use hyper::{
     Method, Request, Response,
 };
 use hyper_util::rt::TokioIo;
-use specpilot_core::limits::TEAM_REQUEST_LIMIT;
-use std::{convert::Infallible, net::Ipv4Addr, sync::Arc, time::Duration};
+use specpilot_core::limits::{TEAM_REQUEST_LIMIT, TEAM_TIMEOUT};
+use std::{convert::Infallible, net::Ipv4Addr, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
 
 /// 只从管理员启动时指定的库选择，网络请求没有文件系统寻址权。
@@ -105,6 +105,7 @@ pub async fn serve_projects(listener: TcpListener, projects: Vec<Service>) -> Re
         let (stream, _) = listener.accept().await.map_err(|_| Error::Storage)?;
         let service = service.clone();
         // 连接超时丢弃响应。已进入数据库的写操作可能成功，客户端必须重新读取。
+        // 时限与桌面客户端共用同一常量，慢速链路上的大响应不会在传输途中被切断。
         tokio::spawn(async move {
             let _permit = permit;
             let handler = service_fn(move |request| respond(service.clone(), request));
@@ -112,7 +113,7 @@ pub async fn serve_projects(listener: TcpListener, projects: Vec<Service>) -> Re
                 .keep_alive(false)
                 .max_buf_size(16384)
                 .serve_connection(TokioIo::new(stream), handler);
-            let _ = tokio::time::timeout(Duration::from_secs(10), conn).await;
+            let _ = tokio::time::timeout(TEAM_TIMEOUT, conn).await;
         });
     }
 }

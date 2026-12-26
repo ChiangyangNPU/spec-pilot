@@ -1948,3 +1948,39 @@ fn main() {
         .expect("超限输出必须被拒绝");
     assert!(error.contains("超过 4096 KiB"), "{error}");
 }
+
+/// 冻结用例不再限制条数和参数个数：四十二条用例、六千字节的参数照常逐例运行并通过。
+#[test]
+fn large_case_table() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut store = start_project(root, Strategy::Automatic);
+    // 参数超过旧的 4096 字节列上限，仍远低于操作系统命令行长度。
+    let arg = format!("{}尾", "a".repeat(6000));
+    let mut body = String::from(
+        "# 行为计划\n| TC-1 | FR-1、NFR-1、AC-1、AC-3、IF-1 | 本机 | 回显 | [\"hello\"] | {\"stdout\":\"hello\\n\",\"exit\":0,\"ms\":2000} | 内容或时延不符 |\n| TC-2 | FR-2、NFR-1、AC-2、AC-3、IF-1 | 本机 | 缺参 | [] | {\"stdout\":\"\",\"exit\":2,\"ms\":2000} | 空输出或错误码不符 |\n",
+    );
+    let mut first = String::from("TC-1");
+    let mut second = String::from("TC-1、TC-2");
+    for i in 3..=42 {
+        body.push_str(&format!(
+            "| TC-{i} | FR-1、NFR-1、AC-1、AC-3、IF-1 | 本机 | 回显 | [\"{arg}\"] | {{\"stdout\":\"{arg}\\n\",\"exit\":0,\"ms\":10000}} | 内容或时延不符 |\n"
+        ));
+        first.push_str(&format!("、TC-{i}"));
+        second.push_str(&format!("、TC-{i}"));
+    }
+    // 覆盖矩阵须与用例来源逐条对应，新增用例沿用 TC-1 的来源。
+    body.push_str(&format!(
+        "## 需求覆盖矩阵\n| FR-1 | {first} |\n| FR-2 | TC-2 |\n| NFR-1 | {second} |\n"
+    ));
+    let old = artifact(root, 4).unwrap();
+    publish(root, 4, &old, &body).unwrap();
+    approve(root, &mut store);
+    approve(root, &mut store);
+    verify(root, &mut store, false).unwrap();
+    let proof = store.head().unwrap().1.unwrap().proof.unwrap();
+    assert_eq!(proof.results.len(), 42);
+    assert!(proof.results.values().all(|ok| *ok));
+    approve(root, &mut store);
+    assert_eq!(store.head().unwrap().1.unwrap().status, Life::Delivered);
+}
