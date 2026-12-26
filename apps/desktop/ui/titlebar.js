@@ -112,8 +112,8 @@
   })
   void syncMaximized()
 
-  // 同步系统窗口标题：标题栏视觉上只保留拖拽区与右侧操作簇，但任务栏、Alt+Tab
-  // 与 macOS 窗口菜单/调度中心仍需要“页面 · 产品”标题。导航模块只更新 #heading，
+  // 同步系统窗口标题：标题栏视觉上只保留拖拽区、左侧主题键（Win/Linux）与右侧窗口簇，
+  // 但任务栏、Alt+Tab 与 macOS 窗口菜单/调度中心仍需要“页面 · 产品”标题。导航模块只更新 #heading，
   // 这里用观察器解耦跟随，标题为空时回退完整产品名。
   const heading = document.getElementById('heading')
   if (heading) {

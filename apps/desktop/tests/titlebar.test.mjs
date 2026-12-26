@@ -17,6 +17,8 @@ const url = new URL('../ui/index.html', import.meta.url).href
 const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 /** 固定 macOS UA，验证红绿灯避让且不渲染自绘按钮。 */
 const MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+/** 固定 Linux UA，验证与 Windows 相同的左侧镜像布局和自绘按钮簇。 */
+const LINUX_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
 let browser
 
@@ -124,6 +126,68 @@ test('桌面壳显示自绘标题栏，并为侧栏与内容让出 40px 空间',
     assert.equal(await page.locator(`#${id}`).isVisible(), true, `${id} 应可见`)
   }
 
+  // 桌面壳为固定视口骨架：body 锁定一屏且不滚动，主内容收敛到 main 内滚动，
+  // main 右缘与窗口边缘保留 12px 呼吸带，让滚动条离开最右缘。
+  const skeleton = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    const bodyRect = document.body.getBoundingClientRect()
+    return {
+      bodyOverflow: getComputedStyle(document.body).overflow,
+      bodyFillsViewport: Math.abs(bodyRect.height - window.innerHeight) < 1,
+      mainOverflowY: getComputedStyle(main).overflowY,
+      mainRight: main.getBoundingClientRect().right,
+      innerWidth: window.innerWidth,
+      standardScrollbarWidth: getComputedStyle(document.documentElement).scrollbarWidth,
+      webkitBarWidth: getComputedStyle(main, '::-webkit-scrollbar').width,
+      scrollbarButtonDisplay: getComputedStyle(main, '::-webkit-scrollbar-button').display
+    }
+  })
+  assert.equal(skeleton.bodyOverflow, 'hidden', '桌面壳 body 不应产生文档级滚动')
+  assert.equal(skeleton.bodyFillsViewport, true, 'body 应锁定为一屏高（100vh）')
+  assert.equal(skeleton.mainOverflowY, 'auto', 'main 应成为页面级滚动容器')
+  assert.equal(skeleton.standardScrollbarWidth, 'auto',
+    '不应设置标准 scrollbar-width：它会在新版 Chromium/Edge 触发带箭头的 Fluent 滚动条')
+  assert.equal(skeleton.webkitBarWidth, '12px', '应通过 ::-webkit-scrollbar 声明 12px 细轨道')
+  assert.equal(skeleton.scrollbarButtonDisplay, 'none', '自定义滚动条不应渲染上下单步箭头')
+  assert.ok(skeleton.innerWidth - skeleton.mainRight >= 11,
+    `main 右缘应与窗缘保留约 12px 呼吸带，实际间距 ${skeleton.innerWidth - skeleton.mainRight}`)
+
+  // 展开全部工作区制造长内容后，滚动应发生在 main 内，document 自身不滚动。
+  await page.evaluate(() => document.querySelectorAll('section.workspace').forEach((section) => { section.hidden = false }))
+  await page.waitForTimeout(60)
+  const scrollTarget = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    return {
+      mainScrollable: main.scrollHeight - main.clientHeight > 4,
+      docScrollable: document.documentElement.scrollHeight - document.documentElement.clientHeight > 4
+    }
+  })
+  assert.equal(scrollTarget.mainScrollable, true, '长内容应能在 main 内滚动')
+  assert.equal(scrollTarget.docScrollable, false, 'body 锁定后 document 不应出现窗口级滚动')
+
+  // 导航切换页面后 main 必须主动回到顶部：注入不随 section 切换隐藏的高占位，保证 main 始终可滚，
+  // 这样若复位代码只调 window.scrollTo（在固定视口骨架下为空操作），scrollTop 会停留在 700 而非被高度 clamp 归零。
+  await page.evaluate(() => {
+    const spacer = document.createElement('div')
+    spacer.id = 'test-scroll-spacer'
+    spacer.style.height = '3000px'
+    document.querySelector('main').appendChild(spacer)
+    document.querySelector('main').scrollTop = 700
+  })
+  const targetHash = await page.evaluate(() => {
+    const link = [...document.querySelectorAll('aside a[href^="#"]')]
+      .find((item) => item.getAttribute('href') !== window.location.hash && !item.closest('dialog'))
+    if (!link) return null
+    const hash = link.getAttribute('href')
+    link.click()
+    return hash
+  })
+  assert.ok(targetHash, '侧栏应存在与当前页不同的导航链接')
+  await page.waitForFunction((hash) => window.location.hash === hash, targetHash, { timeout: 2000 })
+  await page.waitForTimeout(120)
+  assert.equal(await page.evaluate(() => Math.round(document.querySelector('main').scrollTop)), 0,
+    '切换页面后 main 滚动位置应复位到顶部')
+
   // 标题栏不再显示应用图标与页面名；页面名只同步到 document.title 供任务栏/窗口菜单使用。
   assert.equal(await page.locator('.titlebar-leading').count(), 0, '不应存在左侧图标+标题容器')
   assert.equal(await page.locator('#titlebar-title').count(), 0, '标题栏不应渲染页面标题文本')
@@ -218,11 +282,35 @@ test('macOS 隐藏自绘按钮簇，红绿灯悬浮左侧且主题键停靠标�
   assert.ok(themeBox, '主题键应渲染')
   assert.ok(themeBox.x > 1280 - 200, `主题键应停靠右侧并远离红绿灯区域，实际 x=${themeBox.x}`)
 
-  // macOS 没有窗口控制簇：分隔线隐藏，主题键仍可见并作为最右元素保留右侧留白。
+  // macOS 没有窗口控制簇与分隔线：主题键仍可见并作为最右元素保留右侧留白。
   assert.equal(await page.locator('#theme-toggle').isVisible(), true)
-  assert.equal(await page.locator('.titlebar-separator').isVisible(), false)
+  assert.equal(await page.locator('.titlebar-separator').count(), 0, '分隔线元素应已移除')
   const themeRight = await page.locator('#theme-toggle').evaluate((el) => el.getBoundingClientRect().right)
   assert.ok(themeRight <= 1280 - 6, `主题键不应贴死窗口右缘，实际 right=${themeRight}`)
+  // Mac 下主题键应排在弹性拖拽区之后（order 提升），而不是 DOM 首位的左缘。
+  const macOrder = await page.locator('#theme-toggle').evaluate((el) => getComputedStyle(el).order)
+  assert.equal(macOrder, '2', 'macOS 主题键应通过 order 停靠右缘')
+})
+
+test('Linux 与 Windows 一致：自绘按钮簇在右，主题键镜像到标题栏最左缘', async (t) => {
+  const page = await openPage(t, { userAgent: LINUX_UA })
+  const classes = await page.evaluate(() => document.documentElement.className)
+  assert.ok(classes.includes('platform-linux'), `html 应有 platform-linux 类，实际 ${classes}`)
+  assert.equal(await page.locator('.win-controls').isVisible(), true)
+
+  const geometry = await page.evaluate(() => {
+    const theme = document.getElementById('theme-toggle').getBoundingClientRect()
+    const close = document.getElementById('win-close').getBoundingClientRect()
+    return {
+      themeLeft: theme.left,
+      themeCenterY: theme.top + theme.height / 2,
+      closeRight: close.right,
+      closeCenterY: close.top + close.height / 2
+    }
+  })
+  assert.ok(geometry.themeLeft <= 2, `Linux 主题键应贴最左缘，实际 left=${geometry.themeLeft}`)
+  assert.ok(geometry.closeRight >= 1280 - 2, `关闭键应贴最右缘，实际 right=${geometry.closeRight}`)
+  assert.ok(Math.abs(geometry.themeCenterY - geometry.closeCenterY) <= 1, '两侧按钮应在同一水平线')
 })
 
 test('macOS 红绿灯在自绘标题栏内垂直居中：trafficLightPosition.y 与标题栏高度联动', () => {
@@ -249,22 +337,32 @@ test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单�
   const toggle = page.locator('#theme-toggle')
   assert.equal(await toggle.isVisible(), true)
 
-  // Win 平台下主题键位于弹性拖拽区之后，竖分隔线夹在主题键与最小化键之间。
+  // Win 平台下主题键镜像到窗口三键的对侧：贴标题栏最左缘，与右侧最小化/关闭键同处一条中线，
+  // 且两者分居窗口左右半区；旧的中间竖分隔线已随镜像布局移除。
   const layout = await page.evaluate(() => {
     const rect = (id) => document.getElementById(id).getBoundingClientRect()
-    const separator = document.querySelector('.titlebar-separator')
-    const separatorRect = separator.getBoundingClientRect()
+    const theme = rect('theme-toggle')
+    const minimize = rect('win-minimize')
+    const close = rect('win-close')
     return {
-      themeRight: rect('theme-toggle').right,
-      separatorLeft: separatorRect.left,
-      separatorRight: separatorRect.right,
-      minimizeLeft: rect('win-minimize').left,
-      separatorDisplay: getComputedStyle(separator).display
+      themeLeft: theme.left,
+      themeCenterX: theme.left + theme.width / 2,
+      themeCenterY: theme.top + theme.height / 2,
+      minimizeCenterX: minimize.left + minimize.width / 2,
+      closeRight: close.right,
+      controlsCenterY: close.top + close.height / 2,
+      separatorCount: document.querySelectorAll('.titlebar-separator').length,
+      themeOrder: getComputedStyle(document.getElementById('theme-toggle')).order
     }
   })
-  assert.notEqual(layout.separatorDisplay, 'none', 'Win/Linux 下应显示主题键与窗口键之间的分隔线')
-  assert.ok(layout.themeRight <= layout.separatorLeft + 0.5, '主题键应位于分隔线左侧')
-  assert.ok(layout.separatorRight <= layout.minimizeLeft + 0.5, '分隔线应位于最小化键左侧')
+  assert.equal(layout.separatorCount, 0, '镜像布局不再渲染主题键与窗口键之间的分隔线')
+  assert.equal(layout.themeOrder, '0', 'Win/Linux 下主题键保持 DOM 首位的默认顺序')
+  assert.ok(layout.themeLeft <= 2, `主题键应贴标题栏最左缘，实际 left=${layout.themeLeft}`)
+  assert.ok(Math.abs(layout.themeCenterY - layout.controlsCenterY) <= 1,
+    `主题键应与窗口按钮在同一水平线，偏差 ${Math.abs(layout.themeCenterY - layout.controlsCenterY)}px`)
+  assert.ok(layout.themeCenterX < 640 && layout.minimizeCenterX > 640,
+    '主题键应在左半区、最小化键应在右半区，形成镜像对望')
+  assert.ok(layout.closeRight >= 1280 - 2, `关闭键仍应贴最右缘，实际 right=${layout.closeRight}`)
 
   // 初始浅色：显示月亮、隐藏太阳，aria-pressed 反映“当前非深色”。
   const initial = await page.evaluate(() => ({

@@ -51,18 +51,18 @@
 <!-- 偏好恢复完成后再启用输入，避免旧值覆盖用户操作。 -->
 <body inert>
   <!-- 自定义桌面标题栏：仅 Tauri 壳内由 titlebar.js 移除 hidden 并显示；浏览器预览与自动化模拟环境保持隐藏。
-       标题栏不放置应用图标与页面名：左侧整条弹性区域负责拖拽/双击，右侧为主题与窗口操作簇；
-       页面名只同步到 document.title，供任务栏、Alt+Tab 与系统窗口菜单显示。颜色全部取自主题 CSS 变量。 -->
+       标题栏不放置应用图标与页面名：Win/Linux 下主题键镜像到窗口控制簇的对侧（最左缘），
+       与右上角最小化/最大化/关闭按钮隔整条弹性拖拽区相望；macOS 红绿灯在左，主题键由 CSS
+       order 停靠右缘。页面名只同步到 document.title，供任务栏、Alt+Tab 与系统窗口菜单显示。颜色全部取自主题 CSS 变量。 -->
   <div class="titlebar" id="titlebar" hidden>
-    <div class="titlebar-drag" data-titlebar-drag></div>
-    <!-- 深浅快捷切换：三平台统一位于右侧操作簇，Win/Linux 紧贴最小化按钮左侧；
+    <!-- 深浅快捷切换：Win/Linux 位于标题栏最左（窗口三键的镜像位），macOS 由 platform-mac 规则移到右缘；
          图标由 html[data-mode] 经 CSS 切换，业务逻辑统一走 settings.js 的偏好通道。 -->
     <button type="button" id="theme-toggle" class="titlebar-theme" aria-pressed="false"
             aria-label="切换到深色模式" title="切换浅色 / 深色（跟随系统请在设置 → 外观中选择）">
       <svg class="ic-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>
       <svg class="ic-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
     </button>
-    <span class="titlebar-separator" aria-hidden="true"></span>
+    <div class="titlebar-drag" data-titlebar-drag></div>
     <div class="win-controls" role="group" aria-label="窗口控制">
       <button type="button" id="win-minimize" class="win-btn" tabindex="-1" aria-label="最小化窗口">
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg>

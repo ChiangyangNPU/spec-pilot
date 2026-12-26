@@ -102,8 +102,12 @@ function initializeNavigator(links, locked, settings) {
       focus = node.querySelector(':scope > summary') ?? node
     }
     focus.focus({preventScroll:true})
-    if (focus.id === 'heading') window.scrollTo(0,0)
-    else focus.scrollIntoView({block:'center'})
+    if (focus.id === 'heading') {
+      window.scrollTo(0,0)
+      // 桌面壳把页面级滚动收敛到 main（body 锁定不滚动），window 复位之外需同步复位 main；
+      // 浏览器预览下 main 不滚动，该调用为空操作。
+      document.querySelector('main')?.scrollTo({top:0})
+    } else focus.scrollIntoView({block:'center'})
   }
 
   /** 仅接受已注册页面，跨页沿用既有片段事件和未保存草稿的保护逻辑。 */

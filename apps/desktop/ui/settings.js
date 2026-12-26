@@ -215,6 +215,9 @@ function showSection() {
   selectSection(links, active)
   document.querySelector('#heading').textContent = active.textContent
   window.scrollTo(0, 0)
+  // 桌面壳下页面级滚动容器是 main（见 settings.css 的 .desktop-shell 固定视口骨架），
+  // window 在该骨架下不滚动，需同步把 main 复位到顶部；浏览器预览下此调用为空操作。
+  document.querySelector('main')?.scrollTo({top:0})
 }
 
 /** 让键盘和鼠标使用相同的分类切换路径，阻止浏览器滚动到同名锚点。 */

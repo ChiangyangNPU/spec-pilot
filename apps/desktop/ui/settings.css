@@ -23,6 +23,29 @@
 * { box-sizing: border-box; }
 [hidden], #notice:empty { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, sans-serif; }
+/* 全局滚动条皮肤（对齐 TMD：透明轨道融入所在表面，滑块从 --muted 派生并跟随深浅主题）。
+   只使用 ::-webkit-scrollbar 系列：Tauri 三端 WebView（Windows WebView2、macOS WKWebView、
+   Linux WebKitGTK）与测试/预览用的 Chrome/Edge 均为 WebKit 系内核，全部支持。
+   注意不要加回标准属性 scrollbar-width/scrollbar-color：在新版 Chromium/Edge（Fluent 滚动条）
+   上，一旦出现标准滚动条属性就会切换到带上下单步箭头的新式渲染，且 ::-webkit-scrollbar-button
+   的 display:none 无法去掉箭头（2026-12 五组对照实验确认：纯 webkit 自定义无箭头，标准属性/混合
+   写法有箭头）。12px 轨道内用 3px 透明边框 + background-clip:padding-box 把滑块收成约 6px 的
+   悬浮圆角条，避免 Windows 原生宽滚动条紧贴窗口右缘的粗重观感。所有滚动容器（主区/侧栏/代码块/
+   对话框）一处生效。 */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--muted) 32%, transparent);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted) 52%, transparent); }
+::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--muted) 66%, transparent); }
+/* 去掉 Chromium 在 Windows/Linux 上为自定义滚动条保留的上下单步箭头，只保留圆角胶囊滑块，
+   观感对齐 TMD/VS Code；点击轨道翻页、滚轮与键盘滚动均不受影响。 */
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: transparent; }
 button, input { font: inherit; accent-color: var(--accent); }
 a, label, button, input { cursor: pointer; }
 a, button { color: inherit; text-decoration: none; }
@@ -218,10 +241,28 @@ html.desktop-shell { --titlebar-height: 40px; scroll-padding-top: var(--titlebar
   -webkit-user-select: none; user-select: none;
 }
 html.desktop-shell .titlebar:not([hidden]) { display: flex; }
-/* 固定侧栏从标题栏下沿开始；主内容经 body 顶部内边距整体下移。 */
-html.desktop-shell body { padding-top: var(--titlebar-height); }
+/* 固定侧栏从标题栏下沿开始。桌面壳采用固定视口应用骨架：body 锁定为一屏高且自身不滚动，
+   主内容区 main 成为页面级滚动容器（与 TMD 的 html/body overflow:hidden + 工作区内部滚动同构）；
+   main 右侧保留 12px 外边距作为呼吸带，把滚动条推离窗口最右缘，不再与右上角窗口按钮同列贴边。
+   浏览器预览与自动化环境不挂 .desktop-shell，仍保持文档级滚动，原有测试与预览习惯不变。 */
+html.desktop-shell body {
+  padding-top: var(--titlebar-height);
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
 html.desktop-shell aside { top: var(--titlebar-height); }
-/* 整条弹性空白承担主要拖拽面积，并把右侧操作簇推到右端。
+html.desktop-shell main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-right: 12px;
+  /* 滚动容器已在固定标题栏下方，锚点吸附只需与容器顶保留少量间距；标题栏偏移由 body padding 承担。 */
+  scroll-padding-top: 12px;
+}
+/* 中间弹性空白承担主要拖拽面积：在 Win/Linux 下把左侧主题键与右侧窗口簇分隔在两端，
+   在 macOS 下把主题键推到右缘。
    标题栏左侧不再放置图标与页面名：macOS 红绿灯以 Overlay 悬浮在该空白区左侧，
    垂直居中由 tauri.conf.json 的 trafficLightPosition.y 决定（随本高度联动）；
    原生按钮位于 WebView 之上，既不遮挡任何内容，也无需额外左内边距避让。 */
@@ -240,7 +281,9 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 .win-btn .ic-restore { display: none; }
 .win-btn.maximized .ic-max { display: none; }
 .win-btn.maximized .ic-restore { display: block; }
-/* 标题栏深浅切换键：与窗口按钮同一视觉语言，三平台统一停靠在右侧操作簇。
+/* 标题栏深浅切换键：与窗口按钮同一视觉语言（40px 高、44px 宽的无圆角方块）。
+   DOM 中它是标题栏第一个子元素：Win/Linux 下天然停靠最左缘，与右侧最小化/最大化/关闭
+   按钮隔弹性拖拽区形成镜像；macOS 红绿灯在左，用 order 把它移到标题栏右缘。
    浅色显示月亮（点击进入深色），深色显示太阳（点击回到浅色），显隐只认实际 data-mode。 */
 .titlebar-theme {
   display: flex; align-items: center; justify-content: center;
@@ -253,17 +296,14 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 .titlebar-theme .ic-sun { display: none; }
 html[data-mode="dark"] .titlebar-theme .ic-moon { display: none; }
 html[data-mode="dark"] .titlebar-theme .ic-sun { display: block; }
-/* 主题键与最小化键之间的竖向分隔线，仅 Win/Linux 显示；macOS 无窗口按钮簇，
-   分隔线隐藏，主题键作为标题栏最右元素并预留与窗口边缘的呼吸距离。 */
-.titlebar-separator {
-  display: none; flex: 0 0 auto; align-self: center;
-  width: 1px; height: 18px; margin: 0 2px; background: var(--line);
-}
-html.platform-win .titlebar-separator,
-html.platform-linux .titlebar-separator { display: block; }
-html.platform-mac .titlebar-theme { margin-right: 10px; }
+/* macOS 没有自绘窗口按钮簇（红绿灯由系统浮在左侧）：把主题键排到弹性拖拽区之后停靠右缘，
+   并预留与窗口右边缘的呼吸距离；Win/Linux 不命中此规则，主题键保持在最左的镜像位。 */
+html.platform-mac .titlebar-theme { order: 2; margin-right: 10px; }
 @media (max-width: 620px) {
   .win-btn { width: 40px; }
   .titlebar-theme { width: 40px; }
   html.platform-mac .titlebar-theme { margin-right: 6px; }
+  /* 窄屏（含侧栏转为顶部静态布局）时恢复文档级滚动，避免锁定一屏高后静态侧栏被裁切。 */
+  html.desktop-shell body { height: auto; min-height: 100vh; overflow: visible; display: block; }
+  html.desktop-shell main { overflow: visible; margin-right: 0; }
 }
