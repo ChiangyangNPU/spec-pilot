@@ -3,7 +3,7 @@ aside { overflow-y: auto; }
 nav .caption { margin-top: 25px; }
 nav a { padding-block: 8px; margin-bottom: 3px; }
 #context { display: block; flex-shrink: 0; margin: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#quick-mode, .workspace select { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+.workspace select { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
 #notice { margin-bottom: 12px; }
 main:has(.workspace:not([hidden])) > * { max-width: 1100px; }
 .workspace { overflow-wrap: anywhere; }

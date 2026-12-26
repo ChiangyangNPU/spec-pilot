@@ -43,7 +43,8 @@ const notice = document.querySelector('#notice')
 const saving = document.querySelector('#saving')
 const reset = document.querySelector('#reset')
 const policy = document.querySelector('#policy')
-const quickMode = document.querySelector('#quick-mode')
+/** 标题栏右侧的深浅快捷切换按钮；浏览器预览下标题栏整体隐藏，但元素仍在 DOM 中。 */
+const themeToggle = document.querySelector('#theme-toggle')
 const navigation = document.querySelector('#settings-nav')
 const categories = [...navigation.querySelectorAll('a')]
 const links = [...document.querySelectorAll('aside nav a')]
@@ -213,7 +214,6 @@ function showSection() {
   const active = links.find(link => link.hash === workspaceHash) || links[0]
   selectSection(links, active)
   document.querySelector('#heading').textContent = active.textContent
-  quickMode.hidden = !document.querySelector(active.hash).classList.contains('workspace')
   window.scrollTo(0, 0)
 }
 
@@ -258,7 +258,6 @@ function pinSystemPalette(event) {
 
 /** 从偏好状态回填开关和单选组。直接设置属性以避免触发表单 change 事件和重复保存。 */
 function reflect() {
-  quickMode.value = state.mode
   for (const [name, value] of Object.entries(state)) {
     if (name === 'palette') continue
     const input = form.elements.namedItem(name)
@@ -266,6 +265,37 @@ function reflect() {
     else input.value = value
   }
   reflectPalette()
+}
+
+/**
+ * 同步标题栏主题按钮的无障碍状态与提示文案。
+ * 月亮/太阳图标的显隐完全由 CSS 依据 html[data-mode] 切换；这里只维护
+ * aria-pressed 与 aria-label/title，并用属性观察覆盖“跟随系统”时系统外观
+ * 变化只调用 applyMode、不经过 reflect() 的路径。
+ * @returns {void}
+ */
+function syncThemeToggle() {
+  if (!themeToggle) return
+  const dark = document.documentElement.dataset.mode === 'dark'
+  themeToggle.setAttribute('aria-pressed', String(dark))
+  const label = dark ? '切换到浅色模式' : '切换到深色模式'
+  themeToggle.setAttribute('aria-label', label)
+  themeToggle.title = `${label}（跟随系统请在设置 → 外观中选择）`
+}
+
+/**
+ * 标题栏按钮的单键切换：以当前实际明暗（html[data-mode]，system 已解析为
+ * light/dark）为准翻转，并构造对应模式单选框复用 changePreference 通道，
+ * 使偏好状态、原生外观同步、写盘与设置表单回填与在设置页操作完全一致。
+ * 翻转会把 mode 固定为明确的 light/dark；需要“跟随系统”的用户仍在设置 → 外观选择。
+ * @returns {void}
+ */
+function toggleTitlebarMode() {
+  const next = document.documentElement.dataset.mode === 'dark' ? 'light' : 'dark'
+  const radio = form.querySelector(`[name="mode"][value="${next}"]`)
+  if (!radio) return
+  radio.checked = true
+  changePreference({target: radio})
 }
 
 /** 慢写入在标题行反馈，短写入只标注忙碌状态，避免一帧提示挤动整个表单。 */
@@ -376,12 +406,13 @@ async function initialize() {
   document.querySelector('#settings-close').addEventListener('click', closeSettings)
   settingsDialog.addEventListener('cancel', cancelSettings)
   navigation.addEventListener('click', selectCategory)
-  /** 使用同一组外观输入和保存队列，避免同时写入两份偏好。 */
-  function switchMode() {
-    form.elements.mode.value = quickMode.value
-    changePreference({target: form.querySelector('[name=mode]:checked')})
-  }
-  quickMode.addEventListener('change', switchMode)
+  /** 标题栏主题按钮与设置表单共用同一偏好通道和保存队列，避免写入两份外观状态。 */
+  themeToggle?.addEventListener('click', toggleTitlebarMode)
+  // data-mode 是实际明暗的唯一渲染数据源；观察它可同时覆盖用户切换、原生回包与系统媒体变化。
+  new MutationObserver(syncThemeToggle).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-mode']
+  })
+  syncThemeToggle()
   form.addEventListener('click', pinSystemPalette)
   form.addEventListener('change', changePreference)
   reset.addEventListener('click', resetSection)

@@ -505,19 +505,20 @@ test('TMD choices persist one snapshot per action and preserve independent setti
 test('system base palette tracks effective color and can be pinned in place', async function pinPreset(t) {
   const page = await open(t, installDesktop)
   // 出厂默认已是 system + default（简约白），先显式切到松石制造非默认起点，
-  // 再走“选简约白 → 快捷菜单恢复跟随系统”的原有路径，保证每次点击都是真实变更。
+  // 再走“选简约白 → 外观页恢复跟随系统”的路径，保证每次点击都是真实变更。
   await page.check('[name=palette][value=pine]')
   await page.check('[name=palette][value=default]')
   await page.click('#settings-close')
-  await page.selectOption('#quick-mode', 'system')
+  // 页面头部的快捷下拉已移除，“跟随系统”统一在设置 → 外观中选择。
+  await page.click('#settings-open')
+  await page.check('[name=mode][value=system]')
   await page.emulateMedia({colorScheme:'dark'})
   await page.waitForSelector('html[data-mode=dark]')
-  await page.click('#settings-open')
   assert.equal(await page.isChecked('[name=palette][value=dark]'), true)
   assert.equal(await page.isChecked('[name=mode][value=system]'), true)
   assert.equal(await page.evaluate(() => window.writes.length), 3)
   await page.click('[name=palette][value=dark]', {clickCount:2})
-  assert.equal(await page.inputValue('#quick-mode'), 'dark')
+  assert.equal(await page.isChecked('[name=mode][value=dark]'), true)
   assert.deepEqual(await page.evaluate(() => [window.writes.length, window.disk.mode, window.disk.palette]), [4,'dark','default'])
   await page.check('[name=mode][value=system]')
   await page.emulateMedia({colorScheme:'light'})
@@ -1193,7 +1194,7 @@ test('workbench is the default and shares project and appearance', async functio
   await page.click('#home-open')
   assert.equal(await page.textContent('#home-name'), '<b>工程')
   assert.equal(await page.textContent('#home-total'), '1 / 2')
-  await page.selectOption('#quick-mode', 'dark')
+  await page.evaluate(() => document.getElementById('theme-toggle').click())
   await page.waitForSelector('html[data-mode=dark]')
   await page.click('#home-open')
   assert.equal(await page.textContent('#context'), '<b>工程')
@@ -2331,7 +2332,7 @@ test('session organization survives pagination, search, archive and conflicts', 
 test('quick navigation respects composition, focus, keyboard and modal boundaries', async function keyboard(t) {
   const page = await open(t,installDesktop,{home:true,project:sampleProject()})
   await page.setViewportSize({width:640,height:540})
-  await page.selectOption('#quick-mode','dark')
+  await page.evaluate(() => document.getElementById('theme-toggle').click())
   await page.waitForSelector('html[data-mode=dark]')
   await page.focus('#home-open')
   await page.keyboard.press('Meta+k')
@@ -3179,7 +3180,9 @@ test('workbench connects pages without connecting teams and keeps designer draft
   await page.click('#recipe-focus')
   assert.equal(await page.isVisible('#recipe-phases'),false)
   for (const mode of ['dark','light']) {
-    await page.selectOption('#quick-mode',mode)
+    // 标题栏单键按当前实际明暗翻转，初始为浅色，两轮顺序恰好是 dark 再 light。
+    await page.evaluate(() => document.getElementById('theme-toggle').click())
+    await page.waitForSelector(`html[data-mode=${mode}]`)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),640)
     await page.click('a[href="#home"]')
     await page.click('#home-links [data-page="team"]')

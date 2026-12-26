@@ -196,7 +196,7 @@ test('标题栏颜色复用主题变量，深色/色板/玻璃切换时同帧变
   assert.ok(glass.backdrop && glass.backdrop !== 'none', `玻璃主题应有 backdrop-filter，实际 ${glass.backdrop}`)
 })
 
-test('macOS 隐藏自绘按钮簇并为红绿灯预留左侧空间', async (t) => {
+test('macOS 隐藏自绘按钮簇并为红绿灯预留左侧空间，主题键停靠标题栏右缘', async (t) => {
   const page = await openPage(t, { userAgent: MAC_UA })
   const mac = await page.evaluate(() => ({
     classes: document.documentElement.className,
@@ -207,6 +207,72 @@ test('macOS 隐藏自绘按钮簇并为红绿灯预留左侧空间', async (t) =
   assert.equal(mac.controlsDisplay, 'none')
   assert.ok(parseInt(mac.paddingLeft, 10) >= 70, `应为红绿灯预留至少 70px，实际 ${mac.paddingLeft}`)
   assert.equal(await page.locator('#titlebar').isVisible(), true)
+
+  // macOS 没有窗口控制簇：分隔线隐藏，主题键仍可见并作为最右元素保留右侧留白。
+  assert.equal(await page.locator('#theme-toggle').isVisible(), true)
+  assert.equal(await page.locator('.titlebar-separator').isVisible(), false)
+  const themeRight = await page.locator('#theme-toggle').evaluate((el) => el.getBoundingClientRect().right)
+  assert.ok(themeRight <= 1280 - 6, `主题键不应贴死窗口右缘，实际 right=${themeRight}`)
+})
+
+test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单同步且不触发拖拽', async (t) => {
+  const page = await openPage(t)
+  const toggle = page.locator('#theme-toggle')
+  assert.equal(await toggle.isVisible(), true)
+
+  // Win 平台下主题键位于弹性拖拽区之后，竖分隔线夹在主题键与最小化键之间。
+  const layout = await page.evaluate(() => {
+    const rect = (id) => document.getElementById(id).getBoundingClientRect()
+    const separator = document.querySelector('.titlebar-separator')
+    const separatorRect = separator.getBoundingClientRect()
+    return {
+      themeRight: rect('theme-toggle').right,
+      separatorLeft: separatorRect.left,
+      separatorRight: separatorRect.right,
+      minimizeLeft: rect('win-minimize').left,
+      separatorDisplay: getComputedStyle(separator).display
+    }
+  })
+  assert.notEqual(layout.separatorDisplay, 'none', 'Win/Linux 下应显示主题键与窗口键之间的分隔线')
+  assert.ok(layout.themeRight <= layout.separatorLeft + 0.5, '主题键应位于分隔线左侧')
+  assert.ok(layout.separatorRight <= layout.minimizeLeft + 0.5, '分隔线应位于最小化键左侧')
+
+  // 初始浅色：显示月亮、隐藏太阳，aria-pressed 反映“当前非深色”。
+  const initial = await page.evaluate(() => ({
+    mode: document.documentElement.dataset.mode,
+    moon: getComputedStyle(document.querySelector('#theme-toggle .ic-moon')).display,
+    sun: getComputedStyle(document.querySelector('#theme-toggle .ic-sun')).display,
+    pressed: document.getElementById('theme-toggle').getAttribute('aria-pressed')
+  }))
+  assert.equal(initial.mode, 'light')
+  assert.notEqual(initial.moon, 'none')
+  assert.equal(initial.sun, 'none')
+  assert.equal(initial.pressed, 'false')
+
+  // 单击翻转到深色：图标互换、无障碍状态与设置表单的深色单选框同步。
+  await toggle.click()
+  await page.waitForSelector('html[data-mode=dark]')
+  await page.waitForTimeout(30)
+  const dark = await page.evaluate(() => ({
+    moon: getComputedStyle(document.querySelector('#theme-toggle .ic-moon')).display,
+    sun: getComputedStyle(document.querySelector('#theme-toggle .ic-sun')).display,
+    pressed: document.getElementById('theme-toggle').getAttribute('aria-pressed'),
+    label: document.getElementById('theme-toggle').getAttribute('aria-label'),
+    radio: document.querySelector('[name=mode][value=dark]').checked
+  }))
+  assert.equal(dark.moon, 'none')
+  assert.notEqual(dark.sun, 'none')
+  assert.equal(dark.pressed, 'true')
+  assert.equal(dark.label, '切换到浅色模式')
+  assert.equal(dark.radio, true, '翻转结果应回填设置表单的深色模式单选框')
+
+  // 再次单击回到浅色。
+  await toggle.click()
+  await page.waitForSelector('html[data-mode=light]')
+  assert.equal(await page.locator('[name=mode][value=light]').isChecked(), true)
+
+  // 按钮属于交互控件，按下/单击都不应被标题栏拖拽判定吞掉。
+  assert.equal(await page.evaluate(() => window.__titlebarMock.calls.includes('drag')), false)
 })
 
 test('普通浏览器无窗口 API 时标题栏保持隐藏且不占用布局', async (t) => {

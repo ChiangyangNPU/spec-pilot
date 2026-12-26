@@ -245,9 +245,33 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 .win-btn .ic-restore { display: none; }
 .win-btn.maximized .ic-max { display: none; }
 .win-btn.maximized .ic-restore { display: block; }
+/* 标题栏深浅切换键：与窗口按钮同一视觉语言，三平台统一停靠在右侧操作簇。
+   浅色显示月亮（点击进入深色），深色显示太阳（点击回到浅色），显隐只认实际 data-mode。 */
+.titlebar-theme {
+  display: flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; width: 44px; padding: 0; border: none; border-radius: 0;
+  background: transparent; color: var(--text); opacity: .82; cursor: default;
+}
+.titlebar-theme:hover { background: color-mix(in srgb, var(--muted) 22%, transparent); opacity: 1; }
+.titlebar-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; opacity: 1; }
+.titlebar-theme svg { display: block; width: 15px; height: 15px; }
+.titlebar-theme .ic-sun { display: none; }
+html[data-mode="dark"] .titlebar-theme .ic-moon { display: none; }
+html[data-mode="dark"] .titlebar-theme .ic-sun { display: block; }
+/* 主题键与最小化键之间的竖向分隔线，仅 Win/Linux 显示；macOS 无窗口按钮簇，
+   分隔线隐藏，主题键作为标题栏最右元素并预留与窗口边缘的呼吸距离。 */
+.titlebar-separator {
+  display: none; flex: 0 0 auto; align-self: center;
+  width: 1px; height: 18px; margin: 0 2px; background: var(--line);
+}
+html.platform-win .titlebar-separator,
+html.platform-linux .titlebar-separator { display: block; }
+html.platform-mac .titlebar-theme { margin-right: 10px; }
 @media (max-width: 620px) {
   .titlebar-leading { padding-left: 10px; }
   html.platform-mac .titlebar-leading { padding-left: 70px; }
   .titlebar-title { max-width: 46vw; }
   .win-btn { width: 40px; }
+  .titlebar-theme { width: 40px; }
+  html.platform-mac .titlebar-theme { margin-right: 6px; }
 }
