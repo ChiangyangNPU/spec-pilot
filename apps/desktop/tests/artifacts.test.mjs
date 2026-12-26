@@ -1,5 +1,5 @@
 /**
- * 仅在临时仓库验证归档与清理。测试不连接发布服务、不读取密钥或开发机缓存。
+ * 仅在临时仓库验证归档与清理，并静态核对安装向导语言。测试不连接发布服务、不读取密钥或开发机缓存。
  */
 import assert from 'node:assert/strict'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
@@ -215,6 +215,14 @@ function fresh(t) {
   assert.deepEqual(cleanCache(root), [])
 }
 
+/** Tauri 2 默认只编入英文；打包配置须显式带简体中文，并由系统语言自动选择而不弹语言框。 */
+function installerLanguages() {
+  const config = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  const nsis = config.bundle.windows.nsis
+  assert.deepEqual(nsis.languages, ['SimpChinese', 'English'])
+  assert.equal(nsis.displayLanguageSelector, false)
+}
+
 test('最新验证包原子替换与失败保留', latest)
 test('安装包固定替换与历史清理，更新包独立归档', installers)
 test('独占执行与异常释放锁', locking)
@@ -223,3 +231,4 @@ test('预览、手动清理和深度清理', preview)
 test('不穿过链接且先完成全部检查', links)
 test('缺少 Cargo 标记时保护同名目录', unmarked)
 test('全新仓库按需创建归档目录且不建缓存目录', fresh)
+test('安装向导编入简体中文与英文且不弹语言选择框', installerLanguages)

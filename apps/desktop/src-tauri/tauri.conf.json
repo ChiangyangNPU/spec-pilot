@@ -35,6 +35,15 @@
       "dmg",
       "nsis"
     ],
+    "windows": {
+      "nsis": {
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    },
     "icon": [
       "icons/icon.png",
       "icons/icon.icns",
