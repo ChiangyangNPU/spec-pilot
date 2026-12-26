@@ -51,7 +51,7 @@
 <!-- 偏好恢复完成后再启用输入，避免旧值覆盖用户操作。 -->
 <body inert>
   <!-- 自定义桌面标题栏：仅 Tauri 壳内由 titlebar.js 移除 hidden 并显示；浏览器预览与自动化模拟环境保持隐藏。
-       标题栏只放产品图标与主题键，不放页面名：Win/Linux 下图标紧贴主题键左侧停靠最左缘（窗口三键的对侧），
+       标题栏只放产品图标与主题键，不放页面名：Win/Linux 下图标停靠最左缘、与主题键留出间隙（窗口三键的对侧），
        与右上角最小化/最大化/关闭按钮隔整条弹性拖拽区相望；macOS 红绿灯在左，主题键由 CSS
        order 停靠右缘，产品图标排在其右侧贴窗口右缘。页面名只同步到 document.title，供任务栏、
        Alt+Tab 与系统窗口菜单显示。颜色全部取自主题 CSS 变量。 -->
@@ -59,7 +59,7 @@
     <!-- 产品图标：不是按钮，属于拖拽区——按下拖动窗口，双击最大化或还原。
          DOM 中排在主题键之前：Win/Linux 天然位于主题键左侧；macOS 由 platform-mac 规则移到主题键右侧。 -->
     <img class="titlebar-mark" src="mark.svg" width="16" height="16" alt="SpecPilot" draggable="false" data-titlebar-drag>
-    <!-- 深浅快捷切换：Win/Linux 紧随产品图标位于标题栏左端（窗口三键的镜像位），macOS 由 platform-mac 规则移到右缘；
+    <!-- 深浅快捷切换：Win/Linux 下排在产品图标之后、位于标题栏左端（窗口三键的镜像位），macOS 由 platform-mac 规则移到右缘；
          图标由 html[data-mode] 经 CSS 切换，业务逻辑统一走 settings.js 的偏好通道。 -->
     <button type="button" id="theme-toggle" class="titlebar-theme" aria-pressed="false"
             aria-label="切换到深色模式" title="切换浅色 / 深色（跟随系统请在设置 → 外观中选择）">

@@ -112,6 +112,21 @@ async function openPage(t, { userAgent = WIN_UA, mockShell = true } = {}) {
   return page
 }
 
+/**
+ * 断言产品图标与主题键之间留出 8px 间隙。主题键的悬停与焦点底色铺满整个按钮盒，
+ * 间隙消失时高亮方块会贴住图标；Win/Linux 下主题键在图标右侧，macOS 下在左侧。
+ * @param {import('playwright').Page} page 已注入模拟桌面壳的工作台页面。
+ * @returns {Promise<void>} 间隙偏离 8px 超过 1px 时断言失败。
+ */
+async function assertMarkThemeGap(page) {
+  const gap = await page.evaluate(() => {
+    const mark = document.querySelector('.titlebar-mark').getBoundingClientRect()
+    const theme = document.getElementById('theme-toggle').getBoundingClientRect()
+    return theme.left >= mark.right ? theme.left - mark.right : mark.left - theme.right
+  })
+  assert.ok(Math.abs(gap - 8) <= 1, `主题键应与产品图标留出 8px 间隙、悬停底色不贴图标，实际 ${gap}px`)
+}
+
 test('桌面壳显示自绘标题栏，并为侧栏与内容让出 40px 空间', async (t) => {
   const page = await openPage(t)
   const box = await page.locator('#titlebar').boundingBox()
@@ -189,7 +204,7 @@ test('桌面壳显示自绘标题栏，并为侧栏与内容让出 40px 空间',
     '切换页面后 main 滚动位置应复位到顶部')
 
   // 标题栏不放页面名，页面名只同步到 document.title 供任务栏/窗口菜单使用；
-  // 产品图标是标题栏第一个子元素：贴左端并紧邻主题键左侧。侧栏不再放产品图标与名称。
+  // 产品图标是标题栏第一个子元素：贴左端、位于主题键左侧并留出间隙。侧栏不再放产品图标与名称。
   assert.equal(await page.locator('.titlebar-leading').count(), 0, '不应存在左侧图标+标题容器')
   assert.equal(await page.locator('#titlebar-title').count(), 0, '标题栏不应渲染页面标题文本')
   assert.equal(await page.locator('.titlebar-mark').evaluate((el) => el === el.parentElement.firstElementChild), true,
@@ -208,6 +223,7 @@ test('桌面壳显示自绘标题栏，并为侧栏与内容让出 40px 空间',
   assert.ok(leading.markLeft >= 8 && leading.markLeft <= 20, `产品图标应贴近左端并留白，实际 left=${leading.markLeft}`)
   assert.ok(leading.markRight <= leading.themeLeft + 1,
     `产品图标应在主题键左侧，实际 right=${leading.markRight}、主题键 left=${leading.themeLeft}`)
+  await assertMarkThemeGap(page)
   assert.equal(await page.locator('aside .brand').count(), 0, '侧栏不应再放产品图标与名称')
   assert.equal((await page.locator('aside').textContent()).includes('SpecPilot'), false, '侧栏不应出现产品名')
   const heading = (await page.locator('#heading').textContent())?.trim()
@@ -332,6 +348,7 @@ test('macOS 隐藏自绘按钮簇，红绿灯悬浮左侧且主题键停靠标�
   assert.equal(right.markOrder, '3', 'macOS 产品图标应通过 order 排到主题键右侧')
   assert.ok(right.themeRight <= right.markLeft + 1,
     `产品图标应在主题键右侧，实际主题键 right=${right.themeRight}、图标 left=${right.markLeft}`)
+  await assertMarkThemeGap(page)
   assert.ok(right.markRight <= 1280 - 6, `产品图标不应贴死窗口右缘，实际 right=${right.markRight}`)
 })
 
@@ -357,6 +374,7 @@ test('Linux 与 Windows 一致：自绘按钮簇在右，产品图标与主题�
   assert.ok(geometry.markLeft >= 8 && geometry.markLeft <= 20, `Linux 产品图标应贴近左端并留白，实际 left=${geometry.markLeft}`)
   assert.ok(geometry.markRight <= geometry.themeLeft + 1,
     `Linux 产品图标应在主题键左侧，实际 right=${geometry.markRight}、主题键 left=${geometry.themeLeft}`)
+  await assertMarkThemeGap(page)
   assert.ok(geometry.closeRight >= 1280 - 2, `关闭键应贴最右缘，实际 right=${geometry.closeRight}`)
   assert.ok(Math.abs(geometry.themeCenterY - geometry.closeCenterY) <= 1, '两侧按钮应在同一水平线')
 })
@@ -385,7 +403,7 @@ test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单�
   const toggle = page.locator('#theme-toggle')
   assert.equal(await toggle.isVisible(), true)
 
-  // Win 平台下产品图标与主题键镜像到窗口三键的对侧：图标贴左端留白、主题键紧随其后，
+  // Win 平台下产品图标与主题键镜像到窗口三键的对侧：图标贴左端留白、主题键隔开间隙紧随其后，
   // 与右侧最小化/关闭键同处一条中线，且两者分居窗口左右半区；旧的中间竖分隔线已随镜像布局移除。
   const layout = await page.evaluate(() => {
     const rect = (id) => document.getElementById(id).getBoundingClientRect()
@@ -411,6 +429,7 @@ test('标题栏主题按钮在浅色/深色间翻转，图标、aria 与表单�
   assert.ok(layout.markLeft >= 8 && layout.markLeft <= 20, `产品图标应贴近左端并留白，实际 left=${layout.markLeft}`)
   assert.ok(layout.markRight <= layout.themeLeft + 1,
     `产品图标应在主题键左侧，实际 right=${layout.markRight}、主题键 left=${layout.themeLeft}`)
+  await assertMarkThemeGap(page)
   assert.ok(Math.abs(layout.themeCenterY - layout.controlsCenterY) <= 1,
     `主题键应与窗口按钮在同一水平线，偏差 ${Math.abs(layout.themeCenterY - layout.controlsCenterY)}px`)
   assert.ok(layout.themeCenterX < 640 && layout.minimizeCenterX > 640,

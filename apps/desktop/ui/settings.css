@@ -233,6 +233,8 @@ dialog p { margin-top: 12px; }
 :root { --titlebar-height: 0px; }
 html.desktop-shell { --titlebar-height: 40px; scroll-padding-top: var(--titlebar-height); }
 .titlebar {
+  /* 产品图标与主题键之间的间隙：主题键的悬停与焦点底色铺满整个按钮盒，不留间隙会贴住图标。 */
+  --titlebar-gap: 8px;
   display: none;
   position: fixed; inset: 0 0 auto 0; z-index: 900;
   height: var(--titlebar-height);
@@ -285,14 +287,17 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 .win-btn.maximized .ic-restore { display: block; }
 /* 产品图标：与关于页同一枚 mark.svg，16px 并用主题描边在深色标题栏上勾出轮廓。
    它是拖拽区的一部分而不是按钮：Win/Linux 下是标题栏第一个子元素，左留白 14px 与主题键
-   图标的内缩一致，紧邻主题键左侧；macOS 下排到主题键右侧，接替主题键承担与窗口右缘的呼吸距离。 */
+   图标的内缩一致，朝向主题键的一侧再留 --titlebar-gap，主题键的悬停底色不会贴住图标；
+   macOS 下排到主题键右侧，间隙换到左侧，并接替主题键承担与窗口右缘的呼吸距离。 */
 .titlebar-mark {
-  flex: 0 0 auto; align-self: center; width: 16px; height: 16px; margin-left: 14px;
+  flex: 0 0 auto; align-self: center; width: 16px; height: 16px;
+  margin-left: 14px; margin-right: var(--titlebar-gap);
   border-radius: 25%; outline: 1px solid var(--line); -webkit-user-drag: none; user-select: none;
 }
 /* 标题栏深浅切换键：与窗口按钮同一视觉语言（40px 高、44px 宽的无圆角方块）。
-   DOM 中紧随产品图标：Win/Linux 下停靠标题栏左端，与右侧最小化/最大化/关闭
-   按钮隔弹性拖拽区形成镜像；macOS 红绿灯在左，用 order 把它移到标题栏右缘。
+   DOM 中排在产品图标之后，两者之间的间隙由产品图标的外边距提供：
+   Win/Linux 下停靠标题栏左端，与右侧最小化/最大化/关闭按钮隔弹性拖拽区形成镜像；
+   macOS 红绿灯在左，用 order 把它移到标题栏右缘。
    浅色显示月亮（点击进入深色），深色显示太阳（点击回到浅色），显隐只认实际 data-mode。 */
 .titlebar-theme {
   display: flex; align-items: center; justify-content: center;
@@ -306,10 +311,11 @@ html.platform-win .win-controls, html.platform-linux .win-controls { display: fl
 html[data-mode="dark"] .titlebar-theme .ic-moon { display: none; }
 html[data-mode="dark"] .titlebar-theme .ic-sun { display: block; }
 /* macOS 没有自绘窗口按钮簇（红绿灯由系统浮在左侧）：主题键排到弹性拖拽区之后，
-   产品图标再排到主题键右侧停靠右缘并预留与窗口右边缘的呼吸距离；
+   产品图标再排到主题键右侧停靠右缘，朝向主题键的左侧同样留 --titlebar-gap，
+   右侧预留与窗口右边缘的呼吸距离；
    Win/Linux 不命中此规则，保持「图标 · 主题键」在左端的镜像位。 */
 html.platform-mac .titlebar-theme { order: 2; }
-html.platform-mac .titlebar-mark { order: 3; margin-left: 0; margin-right: 10px; }
+html.platform-mac .titlebar-mark { order: 3; margin-left: var(--titlebar-gap); margin-right: 10px; }
 @media (max-width: 620px) {
   .win-btn { width: 40px; }
   .titlebar-theme { width: 40px; }
