@@ -1,7 +1,7 @@
 //! 仅为原生确认过的项目根提供固定 Git 动作。没有通用命令、任意目标目录或远端操作。
 use crate::tree::Tree;
 use serde::{Deserialize, Serialize};
-use specpilot_core::limits::{ARGUMENT_LIMIT, EDIT_LIMIT, FILE_LIMIT, PROJECT_FILES};
+use specpilot_core::limits::{ARGUMENT_LIMIT, EDIT_LIMIT, FILE_LIMIT, GIT_TIMEOUT, PROJECT_FILES};
 use std::{
     env,
     io::Read,
@@ -170,7 +170,7 @@ impl Repository {
             let mut bytes = Vec::new();
             output.read_to_end(&mut bytes).map(|_| bytes)
         });
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + GIT_TIMEOUT;
         let exit = loop {
             if let Some(code) = tree
                 .child

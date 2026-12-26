@@ -97,22 +97,16 @@ impl Recipe {
                 "缩短模板名称并移除控制字符。",
             ));
         }
-        if !(1..=4).contains(&self.parallel) {
+        // 并发数只要求为正整数，上界由字段类型决定；实际并发不会超过同时就绪的节点数。
+        if self.parallel == 0 {
             errors.push(issue(
                 None,
-                "Agent 并发上限须在 1 至 4 之间。",
+                "Agent 并发上限须为正整数。",
                 "在模板工具栏调整并发数。",
             ));
         }
-        if self.reviews.len() > 4
-            || self.steps.len() > 64
-            || self.steps.iter().any(|s| s.needs.len() > 64)
-        {
-            return Err(vec![issue(
-                None,
-                "模板超过四个阶段或 64 个节点的范围。",
-                "移除重复评审、节点或依赖。",
-            )]);
+        if self.reviews.len() > 4 {
+            return Err(vec![issue(None, "模板超过四个阶段。", "移除重复评审。")]);
         }
         for (i, item) in self.reviews.iter().enumerate() {
             let question = &item.question;

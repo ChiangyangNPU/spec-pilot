@@ -88,7 +88,9 @@ pub struct Recipe {
     /// 用户可选的单行名称。身份只由版号决定，空名称保留旧记录的编码。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// 当前实例内同时运行的最大角色任务数，范围 1 至 4。
+    /// 当前实例内同时运行的最大角色任务数，正整数，至多 255（字段类型为 u8）。
+    ///
+    /// 实际并发不会超过同时就绪的 Agent 节点数；父图的值约束所有后代。旧值 1 至 4。
     #[serde(default = "serial")]
     pub parallel: u8,
     /// 每个阶段最多一项。无评审的旧图维持原序列化结果和断点摘要。
@@ -170,21 +172,22 @@ impl Recipe {
     /// 从项目级版本读取器收集引用闭包，重复引用仍按调用次数检查展开预算。
     ///
     /// # Errors
-    /// 严格递减的版本关系、每层图结构、深度、节点总量或历史记录任一异常即拒绝。
+    /// 严格递减的版本关系、每层图结构、嵌套层数、节点总量或历史记录任一异常即拒绝。
     pub fn resolve(
         &self,
         mut fetch: impl FnMut(i64) -> Result<Recipe, String>,
     ) -> Result<Library, String> {
+        use crate::limits::{FLOW_DEPTH, FLOW_NODES};
         let mut library = Library::new();
-        let mut remaining = 64usize;
+        let mut remaining = FLOW_NODES;
         let mut pending = vec![(self.clone(), 0)];
         while let Some((graph, depth)) = pending.pop() {
-            if depth > 3 {
-                return Err("子流程最多嵌套 3 层。".into());
+            if depth > FLOW_DEPTH {
+                return Err(format!("子流程最多嵌套 {FLOW_DEPTH} 层。"));
             }
             remaining = remaining
                 .checked_sub(graph.steps.len())
-                .ok_or("流程展开不能超过 64 个节点。")?;
+                .ok_or_else(|| format!("流程展开不能超过 {FLOW_NODES} 个节点。"))?;
             graph.validate()?;
             if depth > 0 && !graph.reviews.is_empty() {
                 return Err(
@@ -439,22 +442,23 @@ mod subflow_tests {
         graph
     }
 
-    /// 不允许自引用、错版引用、丢失历史、过深嵌套或重复调用绕过总预算。
+    /// 不允许自引用、错版引用、丢失历史；嵌套与展开到达兜底时拒绝。
+    /// 六十四层链状引用与四千余个展开节点照常解析，旧的 3 层、64 个节点会提前触顶。
     #[test]
     fn bounded_resolution() {
+        use crate::limits::{FLOW_DEPTH, FLOW_NODES};
         let mut root = nested(2, 1);
         assert!(root.expand(&Library::new(), |_| panic!()).is_err());
         assert!(root.resolve(|_| Ok(Recipe::default())).is_err());
         root.steps[2].subflow = Some(2);
         assert!(root.resolve(|_| panic!()).is_err());
-        assert!(nested(4, 1).resolve(|v| Ok(nested(v, 1))).is_ok());
-        assert!(nested(5, 1)
-            .resolve(|v| Ok(nested(v, 1)))
-            .unwrap_err()
-            .contains("3 层"));
-        assert!(nested(4, 4)
-            .resolve(|v| Ok(nested(v, 4)))
-            .unwrap_err()
-            .contains("64"));
+        let chain =
+            |levels: i64| nested(FLOW_DEPTH as i64 + levels, 1).resolve(|v| Ok(nested(v, 1)));
+        assert_eq!(chain(1).unwrap().len(), FLOW_DEPTH);
+        assert!(chain(2).unwrap_err().contains("嵌套"));
+        // 每层引用四次：六层共四千零九十四个节点，恰好落在预算之内；七层成倍超出。
+        assert_eq!(nested(6, 4).resolve(|v| Ok(nested(v, 4))).unwrap().len(), 5);
+        let error = nested(7, 4).resolve(|v| Ok(nested(v, 4))).unwrap_err();
+        assert!(error.contains(&FLOW_NODES.to_string()), "{error}");
     }
 }

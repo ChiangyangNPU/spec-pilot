@@ -72,6 +72,19 @@ fn hard_budget() {
     assert!(r.apply(7, &Change::Retest(duplicate)).is_err());
 }
 
+/// 修复指引是单份人工文本：超过旧的 1024 字节照常重开周期，超过一份单份文本被拒。
+#[test]
+fn long_guidance_reopens_the_cycle() {
+    let mut r = start();
+    for n in 1..=5 {
+        r.apply(n.into(), &Change::Retest(sample(n))).unwrap();
+    }
+    let over = "a".repeat(crate::limits::TASK_LIMIT + 1);
+    assert!(r.apply(6, &Change::Guide(over)).is_err());
+    r.apply(6, &Change::Guide("长".repeat(1000))).unwrap();
+    assert_eq!(r.state().cycle, 2);
+}
+
 /// 连续同根因与人工确认的波动分别触发提前暂停。
 #[test]
 fn early_stop() {

@@ -1512,9 +1512,12 @@ fn parallel_subflows() {
     child.steps[3].needs.push(first);
     db.recipe(root, Some(child), true).unwrap();
     let mut graph = parent(1, 2);
-    for cap in [0, 5] {
+    // 并发数只要求为正整数：零被拒，超过旧的 4 以及字段类型的上界 255 都照常预演。
+    graph.parallel = 0;
+    assert!(db.recipe(root, Some(graph.clone()), true).is_err());
+    for cap in [5, 255] {
         graph.parallel = cap;
-        assert!(db.recipe(root, Some(graph.clone()), true).is_err());
+        assert!(db.recipe(root, Some(graph.clone()), false).is_ok());
     }
     graph.parallel = 3;
     db.recipe(root, Some(graph), true).unwrap();

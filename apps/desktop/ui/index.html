@@ -340,7 +340,7 @@
           <label>模板名称 <input id="recipe-title" type="text" maxlength="80" placeholder="可选，随版本保存"></label>
           <select id="recipe-template" aria-label="流程模板"><option value="basic">基础</option><option value="strict">严格追踪</option><option value="cargo">仅 Cargo</option></select>
           <button id="recipe-use">套用模板</button>
-          <label>Agent 并发上限 <select id="recipe-parallel"><option value="1">1 · 串行</option><option>2</option><option>3</option><option>4</option></select></label>
+          <label title="正整数，至多 255。实际并发不会超过同时就绪的 Agent 节点数">Agent 并发上限 <input id="recipe-parallel" type="number" min="1" max="255" step="1" aria-label="Agent 并发上限"></label>
           <button id="recipe-reload">重新加载</button>
           <div class="recipe-actions">
             <button id="recipe-diagnose">诊断草稿</button>

@@ -201,7 +201,8 @@ function initializeRecipe(bridge) {
     }
     board.record()
     switch (event.currentTarget.id) {
-      case 'recipe-parallel': graph.parallel = Number(field('parallel').value); break
+      // 并发数是正整数，上界由宿主字段类型（u8）决定；留空或越界时在这里收敛，保存时由宿主校验非零。
+      case 'recipe-parallel': graph.parallel = Math.min(255, Math.max(0, Math.trunc(Number(field('parallel').value)) || 0)); break
       case 'recipe-use': {
         view.positions = {}
         view.groups = []

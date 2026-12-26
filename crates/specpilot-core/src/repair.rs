@@ -1,4 +1,5 @@
 //! 缺陷组的确定性修复状态机。只处理已核验的业务事件，不启动进程、不提供任意清零操作。
+use crate::limits::TASK_LIMIT;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -149,9 +150,12 @@ pub struct Repair {
     guidance: BTreeSet<String>,
 }
 
-/// 拒绝空引用和超长记录。
+/// 拒绝空引用和超过一份单份文本的记录。
+///
+/// 用例编号与证据引用由计划表展开而来，远低于此；人工指引是单份人工文本，与其他人工
+/// 文本同一上限。旧值 1024 字节。
 fn present(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 1024
+    !value.trim().is_empty() && value.len() <= TASK_LIMIT
 }
 
 /// 校验来源用例和首次证据，未执行项不能生成可结算缺陷。
