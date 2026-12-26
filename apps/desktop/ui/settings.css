@@ -110,6 +110,23 @@ dd { color: var(--accent); }
 .product img, .brand img { border-radius: 25%; outline: 1px solid var(--line); }
 #version { font-size: 13px; font-weight: 500; color: var(--muted); }
 #about .product p { margin-top: 2px; }
+/* 仓库与联系邮箱：与构建信息一致的双列网格卡片，链接使用主题强调色并支持键盘焦点。 */
+#about-links {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 22px;
+  margin: 0 0 24px;
+  padding: 14px 16px;
+  font-size: 13px;
+  background: var(--nav);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+#about-links dt { color: var(--muted); }
+#about-links dd { margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.about-link { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
+.about-link:hover { text-decoration: underline; }
+.about-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #build-info {
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px 22px; margin-bottom: 24px; font-size: 13px;
@@ -184,3 +201,53 @@ dialog p { margin-top: 12px; }
 #active-repairs > div { margin-top: 12px; padding: 12px; background: var(--nav); border-radius: 10px; overflow-wrap: anywhere; }
 #active-repairs p { white-space: pre-line; }
 #active-repairs textarea { display: block; width: 100%; min-height: 72px; margin: 12px 0; padding: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 6px; font: inherit; resize: vertical; }
+
+/* ---------------- 自定义桌面标题栏（仅 Tauri 壳显示，逻辑见 titlebar.js） ----------------
+   --titlebar-height 默认 0：浏览器预览与自动化环境不显示标题栏，吸顶元素仍贴视口顶；
+   titlebar.js 识别到桌面壳后在 <html> 加 .desktop-shell，高度变量与布局避让同时生效。 */
+:root { --titlebar-height: 0px; }
+html.desktop-shell { --titlebar-height: 40px; scroll-padding-top: var(--titlebar-height); }
+.titlebar {
+  display: none;
+  position: fixed; inset: 0 0 auto 0; z-index: 900;
+  height: var(--titlebar-height);
+  align-items: stretch;
+  background: var(--nav);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+  -webkit-user-select: none; user-select: none;
+}
+html.desktop-shell .titlebar:not([hidden]) { display: flex; }
+/* 固定侧栏从标题栏下沿开始；主内容经 body 顶部内边距整体下移。 */
+html.desktop-shell body { padding-top: var(--titlebar-height); }
+html.desktop-shell aside { top: var(--titlebar-height); }
+.titlebar-leading { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; padding: 0 10px 0 12px; }
+.titlebar-mark { width: 17px; height: 17px; border-radius: 5px; flex: none; }
+.titlebar-title {
+  min-width: 0; max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px; font-weight: 600; letter-spacing: .2px; color: var(--muted);
+}
+/* 中间弹性空白承担主要拖拽面积。 */
+.titlebar-drag { flex: 1 1 auto; min-width: 16px; }
+/* macOS 不显示自绘按钮簇，红绿灯以 Overlay 悬浮在左上，标题内容让出其宽度。 */
+html.platform-mac .titlebar-leading { padding-left: 78px; }
+.win-controls { display: none; align-items: stretch; flex: 0 0 auto; }
+html.platform-win .win-controls, html.platform-linux .win-controls { display: flex; }
+.win-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 46px; padding: 0; border: none; border-radius: 0;
+  background: transparent; color: var(--text); opacity: .82; cursor: default;
+}
+.win-btn:hover { background: color-mix(in srgb, var(--muted) 22%, transparent); opacity: 1; }
+.win-btn.win-close:hover { background: #e81123; color: #fff; opacity: 1; }
+.win-btn svg { width: 11px; height: 11px; stroke-width: 1; }
+/* 最大化与还原图标按窗口状态二选一。 */
+.win-btn .ic-restore { display: none; }
+.win-btn.maximized .ic-max { display: none; }
+.win-btn.maximized .ic-restore { display: block; }
+@media (max-width: 620px) {
+  .titlebar-leading { padding-left: 10px; }
+  html.platform-mac .titlebar-leading { padding-left: 70px; }
+  .titlebar-title { max-width: 46vw; }
+  .win-btn { width: 40px; }
+}

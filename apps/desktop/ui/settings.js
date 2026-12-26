@@ -22,6 +22,22 @@ async function confirmAction(message) {
 
 const {state, defaults, save, invoke} = preferences
 const settingsDialog = document.querySelector('#settings-dialog')
+
+/**
+ * 关于页的 GitHub、Gitee 仓库与邮箱链接不在 WebView 内导航：桌面端统一调用
+ * `open_external` 命令，交给系统默认浏览器或邮件客户端处理；普通浏览器预览
+ * 没有桌面桥，保持 <a> 原生跳转行为。IPC 失败只输出英文告警，不打断设置操作。
+ */
+document.querySelectorAll('a[data-external]').forEach(link => {
+  link.addEventListener('click', event => {
+    if (!invoke) return
+    event.preventDefault()
+    invoke('open_external', {url: link.href}).catch(error => {
+      console.warn('Failed to open external link:', error)
+    })
+  })
+})
+
 const form = document.querySelector('#settings-form')
 const notice = document.querySelector('#notice')
 const saving = document.querySelector('#saving')

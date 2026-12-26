@@ -123,6 +123,105 @@ pub(crate) fn preview_strategy(strategy: StrategyChoice) -> [&'static str; 4] {
     .map(|stage| decision_label(stage_exit(stage, strategy, true)))
 }
 
+/// 允许交给系统默认程序打开的链接协议，其余协议一律拒绝。
+const EXTERNAL_SCHEMES: &[&str] = &["http", "https", "mailto"];
+
+/// 打开关于页中的外部链接（GitHub、Gitee 仓库与联系邮箱）。
+///
+/// 界面不直接让 WebView 导航到外站，而是统一调用本命令，由系统默认浏览器或
+/// 邮件客户端处理。链接先经过 [`validate_external_url`] 白名单校验，再以独立
+/// 参数启动平台打开器，不经过 shell 解释，避免借链接注入系统命令。
+///
+/// # Errors
+///
+/// 协议不在白名单、URL 结构不完整、含控制字符或系统打开器无法启动时，
+/// 返回可直接显示的中文提示。
+#[tauri::command]
+pub(crate) fn open_external(url: String) -> Result<(), String> {
+    let target = validate_external_url(&url)?;
+    launch_external(&target)
+}
+
+/// 校验外部链接形态，返回去除首尾空白后的规范文本。
+///
+/// 网页链接（http/https）必须包含主机名；邮箱链接（mailto）必须包含
+/// `本地名@域名` 且域名含点。`file:`、`javascript:`、`data:` 等协议与
+/// 缺少协议的字符串均被拒绝。
+///
+/// # Errors
+///
+/// 输入为空、含控制字符或双引号、协议非法、协议不在白名单或结构不完整时
+/// 返回中文错误，错误文案可直接展示给用户。
+fn validate_external_url(url: &str) -> Result<String, String> {
+    let target = url.trim();
+    if target.is_empty() || target.chars().any(|c| c.is_control() || c == '"') {
+        return Err("链接为空或包含非法字符，已阻止打开。".into());
+    }
+    let (scheme, rest) = target
+        .split_once(':')
+        .ok_or_else(|| "链接缺少协议，已阻止打开。".to_string())?;
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return Err("链接协议无效，已阻止打开。".into());
+    }
+    if !EXTERNAL_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()) {
+        return Err("仅支持打开网页（http/https）或邮箱（mailto）链接。".into());
+    }
+    if scheme.eq_ignore_ascii_case("mailto") {
+        // 去掉 ?subject= 等邮件头参数后再校验收件人。
+        let address = rest.split(['?', '#']).next().unwrap_or_default();
+        let mut parts = address.splitn(2, '@');
+        let local = parts.next().unwrap_or_default();
+        let domain = parts.next().unwrap_or_default();
+        if local.is_empty()
+            || !domain.contains('.')
+            || domain.starts_with('.')
+            || domain.ends_with('.')
+        {
+            return Err("邮箱地址无效，已阻止打开。".into());
+        }
+    } else {
+        let authority = rest
+            .strip_prefix("//")
+            .ok_or_else(|| "网页链接格式无效，缺少主机名。".to_string())?;
+        let host = authority.split(['/', '?', '#']).next().unwrap_or_default();
+        // 剥离可能存在的 userinfo@ 与 :端口，只校验主机部分非空。
+        let host_part = host.rsplit('@').next().unwrap_or(host);
+        let hostname = host_part.split(':').next().unwrap_or(host_part);
+        if hostname.is_empty() {
+            return Err("网页链接缺少主机名，已阻止打开。".into());
+        }
+    }
+    Ok(target.to_string())
+}
+
+/// 按平台启动系统默认打开器。只判断进程能否启动，不等待也不检查退出状态，
+/// 与日志目录打开策略一致：部分系统的打开器即使成功也可能返回非零退出码。
+///
+/// # Errors
+///
+/// 打开器进程无法创建时记录英文警告并返回中文提示。
+fn launch_external(target: &str) -> Result<(), String> {
+    let launched = if cfg!(target_os = "windows") {
+        // rundll32 的 FileProtocolHandler 按协议分派默认浏览器或邮件客户端；
+        // 链接作为单个 argv 传入，不经过 cmd.exe，规避命令拼接注入。
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", target])
+            .spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(target).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(target).spawn()
+    };
+    launched.map(|_| ()).map_err(|error| {
+        crate::log_warn!("Failed to launch external link handler: {error}");
+        "无法调用系统打开程序，请检查默认浏览器或邮件客户端设置。".to_string()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     //! IPC 协议和中文输出回归，不需要启动 WebView。
@@ -143,6 +242,43 @@ mod tests {
             );
         }
         assert!(serde_json::from_str::<StrategyChoice>(r#""unknown""#).is_err());
+    }
+
+    /// 外链只放行 http/https/mailto，且网页须有主机、邮箱须有完整域名，
+    /// 危险协议和畸形地址一律拒绝。
+    #[test]
+    fn external_url_validation_uses_scheme_allowlist_and_shape_checks() {
+        for valid in [
+            "https://github.com/ChiangyangNPU/spec-pilot",
+            "http://gitee.com/chiangyangNPU/spec-pilot",
+            "mailto:chiangyangnpu@163.com",
+            "  https://example.org/path?q=1#frag  ",
+            "mailto:user.name@sub.example.com?subject=hi",
+        ] {
+            assert!(
+                validate_external_url(valid).is_ok(),
+                "valid link should be accepted: {valid}"
+            );
+        }
+        for invalid in [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+            "data:text/html,<script>alert(1)</script>",
+            "https://",
+            "not-a-link",
+            "mailto:nobody",
+            "mailto:a@",
+            "mailto:a@example",
+            "https://example.org/\nSet-Cookie:x",
+            "https://example.org/\"quoted",
+        ] {
+            assert!(
+                validate_external_url(invalid).is_err(),
+                "invalid link should be rejected: {invalid:?}"
+            );
+        }
     }
 }
 

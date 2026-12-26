@@ -74,6 +74,7 @@ function installDesktop(config = {}) {
   window.cancelled = []
   window.frontendLogs = []
   window.openedLogs = 0
+  window.externalLinks = []
 
   /**
    * 按命令模拟异步响应。首个请求可由测试主动释放，避免依赖机器执行速度。
@@ -398,6 +399,10 @@ function installDesktop(config = {}) {
         window.openedLogs++
         if (config.openLogsError) return false
         return true
+      case 'open_external':
+        window.externalLinks.push(args.url)
+        if (config.externalOpenError) throw '无法调用系统打开程序。'
+        return null
       default:
         throw new Error('未知命令 ' + name)
     }
@@ -786,6 +791,39 @@ test('open logs directory surfaces a native failure and re-enables the button', 
   await page.click('#open-logs-dir')
   await page.waitForFunction(() => document.querySelector('#diagnostics-status')?.textContent.includes('无法打开'))
   assert.equal(await page.locator('#open-logs-dir').isDisabled(), false)
+})
+
+/** 关于页固定展示 GitHub/Gitee 仓库与邮箱；桌面端点击经 open_external 转交系统程序且不离开当前页。 */
+test('about panel exposes repository and email links through native opener', async t => {
+  const page = await open(t, installDesktop)
+  await page.locator('a[href="#about"]').click()
+  const hrefs = await page.locator('#about-links a[data-external]').evaluateAll(nodes =>
+    nodes.map(anchor => anchor.getAttribute('href')))
+  assert.deepEqual(hrefs, [
+    'https://github.com/ChiangyangNPU/spec-pilot',
+    'https://gitee.com/chiangyangNPU/spec-pilot',
+    'mailto:chiangyangnpu@163.com'
+  ])
+  await page.click('#about-links a[href="https://github.com/ChiangyangNPU/spec-pilot"]')
+  await page.click('#about-links a[href="https://gitee.com/chiangyangNPU/spec-pilot"]')
+  await page.click('#about-links a[href="mailto:chiangyangnpu@163.com"]')
+  await page.waitForFunction(() => window.externalLinks.length === 3)
+  assert.deepEqual(await page.evaluate(() => window.externalLinks), [
+    'https://github.com/ChiangyangNPU/spec-pilot',
+    'https://gitee.com/chiangyangNPU/spec-pilot',
+    'mailto:chiangyangnpu@163.com'
+  ])
+  assert.match(page.url(), /\/index\.html$/)
+})
+
+/** 普通浏览器没有桌面桥：链接仍以真实 href 渲染，点击保持浏览器原生导航语义。 */
+test('about panel links keep native anchors in browser preview', async t => {
+  const page = await open(t)
+  await page.locator('a[href="#about"]').click()
+  const links = page.locator('#about-links a[data-external]')
+  assert.equal(await links.count(), 3)
+  assert.equal(await links.first().getAttribute('target'), null)
+  assert.equal(await page.locator('#about-links a[href^="mailto:"]').count(), 1)
 })
 
 /** 无在线更新能力的平台仍可核对发行构建，窄窗口完整显示本地时间且不修改偏好。 */

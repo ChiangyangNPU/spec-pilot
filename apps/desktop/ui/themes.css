@@ -79,7 +79,7 @@ html:is([data-palette="glass"], [data-palette="liquid"]) body {
   min-height: 100vh;
   background-image: var(--wallpaper); background-attachment: fixed; background-size: cover;
 }
-html:is([data-palette="glass"], [data-palette="liquid"]) :is(aside, dialog) {
+html:is([data-palette="glass"], [data-palette="liquid"]) :is(aside, dialog, .titlebar) {
   background-color: var(--rail); border-color: var(--edge); box-shadow: var(--shine);
   -webkit-backdrop-filter: var(--lens); backdrop-filter: var(--lens);
 }

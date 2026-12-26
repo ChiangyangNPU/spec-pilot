@@ -46,9 +46,31 @@
   <script src="project.js" defer></script>
   <script src="navigation.js" defer></script>
   <script src="settings.js" defer></script>
+  <script src="titlebar.js" defer></script>
 </head>
 <!-- 偏好恢复完成后再启用输入，避免旧值覆盖用户操作。 -->
 <body inert>
+  <!-- 自定义桌面标题栏：仅 Tauri 壳内由 titlebar.js 移除 hidden 并显示；浏览器预览与自动化模拟环境保持隐藏。
+       颜色全部取自主题 CSS 变量，切换明暗或色板时与内容区同帧变色。 -->
+  <div class="titlebar" id="titlebar" hidden>
+    <div class="titlebar-leading" data-titlebar-drag>
+      <img class="titlebar-mark" src="mark.svg" alt="" width="18" height="18">
+      <span class="titlebar-title" id="titlebar-title" data-titlebar-drag>项目首页</span>
+    </div>
+    <div class="titlebar-drag" data-titlebar-drag></div>
+    <div class="win-controls" role="group" aria-label="窗口控制">
+      <button type="button" id="win-minimize" class="win-btn" tabindex="-1" aria-label="最小化窗口">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg>
+      </button>
+      <button type="button" id="win-maximize" class="win-btn" tabindex="-1" aria-label="最大化或还原窗口">
+        <svg class="ic-max" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg>
+        <svg class="ic-restore" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor"/><path d="M2.5 2.5v-2h7v7h-2" fill="none" stroke="currentColor"/></svg>
+      </button>
+      <button type="button" id="win-close" class="win-btn win-close" tabindex="-1" aria-label="关闭窗口">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0 0 10"/></svg>
+      </button>
+    </div>
+  </div>
   <!-- 液态玻璃 Pro 的局部透镜。保持 SVG 挂载，使用随包位移图，不依赖网络。 -->
   <svg id="theme-filters" width="0" height="0" aria-hidden="true" focusable="false">
     <filter id="specpilot-lens" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
@@ -957,6 +979,17 @@
               <img src="mark.svg" alt="" width="60" height="60">
               <div><h2>SpecPilot <span id="version"></span></h2><p id="host"></p></div>
             </div>
+            <dl id="about-links" aria-label="项目仓库与联系方式">
+              <dt>项目仓库</dt>
+              <dd class="about-link-row">
+                <a class="about-link" href="https://github.com/ChiangyangNPU/spec-pilot" data-external>GitHub</a>
+                <a class="about-link" href="https://gitee.com/chiangyangNPU/spec-pilot" data-external>Gitee</a>
+              </dd>
+              <dt>联系邮箱</dt>
+              <dd>
+                <a class="about-link" href="mailto:chiangyangnpu@163.com" data-external>chiangyangnpu@163.com</a>
+              </dd>
+            </dl>
             <div id="updates" hidden>
               <dl id="build-info" aria-label="本机构建信息">
                 <dt>Git 提交号</dt>

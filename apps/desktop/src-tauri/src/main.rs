@@ -74,6 +74,17 @@ fn main() {
         .manage(templates::ImportState::default())
         .manage(updater::UpdateState::default())
         .setup(|app| {
+            // Windows/Linux 隐藏系统标题栏，由页面顶部的自绘标题栏（ui/titlebar.js）承接
+            // 拖拽、双击最大化与最小化/关闭按钮，使标题栏颜色直接跟随主题变量，避免与
+            // 内容区色差。此处在窗口首次 show（前端 set_appearance）之前执行，不会闪现原
+            // 生标题栏。macOS 保留红绿灯，由 tauri.conf.json 的 Overlay + hiddenTitle 让
+            // 网页内容延伸到标题栏区域，并由前端为红绿灯预留左侧空间。
+            #[cfg(not(target_os = "macos"))]
+            if let Some(main_window) = app.get_webview_window("main") {
+                if let Err(error) = main_window.set_decorations(false) {
+                    crate::log_warn!("Failed to hide native title bar: {error}");
+                }
+            }
             // Tauri 权威路径与启动期按平台规则推导的路径应当一致；记录实际值便于排查目录问题。
             match app.path().app_config_dir() {
                 Ok(dir) => {
@@ -89,6 +100,7 @@ fn main() {
             commands::save_settings,
             commands::set_appearance,
             commands::preview_strategy,
+            commands::open_external,
             logger::open_logs_dir,
             logger::report_frontend_log,
             repair::preview_repair,
