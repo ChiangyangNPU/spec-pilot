@@ -1519,8 +1519,9 @@ test('oversized project files stay read only in the workbench', async function o
   const page = await open(t,installDesktop,{home:true,project:sampleProject(),cargo})
   await page.click('#home-open')
   await page.click('a[href="#pipeline"]')
-  assert.match(await page.textContent('#pipe-file'),/src\/table\.rs · 过大/)
+  // 先选中再核对标签：文件下拉框在页面读取完成后才填充，直接读取文字会与加载竞争。
   await page.selectOption('#pipe-file','9')
+  assert.equal(await page.locator('#pipe-file option:checked').textContent(),'src/table.rs · 过大')
   assert.equal(await page.inputValue('#pipe-text'),'')
   assert.equal(await page.locator('#pipe-text').isEditable(),false)
   assert.match(await page.textContent('#pipe-help'),/5242880 字节/)
